@@ -116,3 +116,17 @@ fn lone_target_catches_drop_outside_its_rect() {
     file_drop::flush();
     assert_eq!(take_log(), ["only:enter:1", "only:drop:/tmp/x.png"]);
 }
+
+#[test]
+fn unmounted_target_stops_receiving_drops() {
+    // The second frame re-renders the target (its bounds arrived): a cleanup registered only
+    // on the first render was dropped then, so every mount left its target registered.
+    let (mut ui, mut text) = mount(one);
+    frame(&mut ui, &mut text);
+    take_log();
+    ui.dispose();
+    file_drop::hover(PathBuf::from("/tmp/x.png"), Offset::new(10.0, 10.0));
+    file_drop::drop_file(PathBuf::from("/tmp/x.png"), Offset::new(10.0, 10.0));
+    file_drop::flush();
+    assert!(take_log().is_empty(), "an unmounted target still got the drop");
+}

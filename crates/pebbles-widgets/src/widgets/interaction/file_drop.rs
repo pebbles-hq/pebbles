@@ -240,9 +240,11 @@ fn render_file_drop_target(t: &FileDropTarget) -> Element {
             id
         });
         id_sig.set(id);
-        create_cleanup(move || TARGETS.with(|t| t.borrow_mut().retain(|r| r.id != id)));
     }
     let id = id_sig.peek();
+    // Registered every render: a cleanup only lives until the component's next render, so one
+    // registered on the first render alone never fired and every mount left its target behind.
+    create_cleanup(move || TARGETS.with(|t| t.borrow_mut().retain(|r| r.id != id)));
     let rect = use_bounds();
     TARGETS.with(|regs| {
         let mut regs = regs.borrow_mut();
