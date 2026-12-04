@@ -22,7 +22,7 @@ use crate::components::icon;
 use crate::overlay::{hide_overlay, is_open as overlay_is_open, show_overlay_guarded, window_size};
 use crate::theme::{mix, theme};
 use crate::widgets::{
-    Container, GestureDetector, Opacity, SingleChildScrollView, column, gap_h, gap_w, row, spacer, text,
+    Container, GestureDetector, Opacity, SingleChildScrollView, column, expanded, gap_h, gap_w, row, text,
 };
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
@@ -116,6 +116,7 @@ pub struct Select {
     on_cleared: Option<Rc<dyn Fn()>>,
     style: Option<crate::style::Style>,
     size: crate::theme::ControlSize,
+    autofocus: bool,
 }
 
 /// Create a [`Select`] over `options` — any mix of `&str`/`String` (icon-less) and
@@ -183,6 +184,11 @@ impl Select {
         self.style = Some(s);
         self
     }
+    /// Grab keyboard focus on mount (like `text_field(..).autofocus()`).
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
 }
 
 struct Props {
@@ -197,6 +203,7 @@ struct Props {
     on_cleared: Option<Rc<dyn Fn()>>,
     style: Option<crate::style::Style>,
     size: crate::theme::ControlSize,
+    autofocus: bool,
 }
 
 impl IntoWidget for Select {
@@ -215,6 +222,7 @@ impl IntoWidget for Select {
                 on_cleared: self.on_cleared,
                 style: self.style,
                 size: self.size,
+                autofocus: self.autofocus,
             },
         )
         .into_widget()
@@ -457,7 +465,7 @@ fn render_select(p: &Props) -> AnyWidget {
             })
         },
         None,
-        false,
+        p.autofocus,
     );
     {
         let pick_opt = {
@@ -519,8 +527,10 @@ fn render_select(p: &Props) -> AnyWidget {
         trigger_kids.push(icon(li).size(sm.icon).color(c.muted_foreground).into_widget());
         trigger_kids.push(gap_w(8.0).into_widget());
     }
-    trigger_kids.push(text(label.clone()).size(sm.font).color(label_color).into_widget());
-    trigger_kids.push(spacer().into_widget());
+    // The label takes the room the icons leave and ellipsizes, so the chevron stays inside.
+    trigger_kids
+        .push(expanded(text(label.clone()).size(sm.font).color(label_color).ellipsis()).into_widget());
+    trigger_kids.push(gap_w(6.0).into_widget());
     if p.clearable && has_value {
         let on_cleared = p.on_cleared.clone();
         trigger_kids.push(

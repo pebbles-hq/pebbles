@@ -115,6 +115,7 @@ impl Ui {
 
     /// Primary button pressed down at `point`.
     pub fn dispatch_pointer_down(&mut self, point: Offset) -> bool {
+        crate::focus::note_pointer_press();
         self.fire_pointer(point, PointerButton::Primary, |l| &l.on_pointer_down)
     }
 
@@ -887,7 +888,10 @@ impl Ui {
     /// viewport's bar is still reachable over a nested scroll view of the other axis
     /// (an editor's vertical bar over its horizontally scrolling text).
     fn scrollbar_at(&self, point: Offset) -> Option<RenderId> {
-        let hits = self.render.hit_test(point);
+        self.scrollbar_in(&self.render.hit_test(point), point)
+    }
+
+    fn scrollbar_in(&self, hits: &[RenderId], point: Offset) -> Option<RenderId> {
         hits.iter().rev().copied().find(|&rid| {
             let local = point - self.render.absolute_offset(rid);
             let size = self.render.size_of(rid);
@@ -926,9 +930,34 @@ impl Ui {
     /// Update the scrollbar hover state for the pointer at `point` (hover colour on the
     /// bar under it, cleared elsewhere). Returns whether anything needs a repaint.
     pub fn update_scrollbar_hover(&mut self, point: Offset) -> bool {
-        let now = if self.scrollbar_drag.is_some() { self.scrollbar_hover } else { self.scrollbar_at(point) };
+        let dragging = self.scrollbar_drag.is_some();
+        let hits = self.render.hit_test(point);
+        // The `OnHover` bar shows while the pointer is over its viewport (kept during a drag).
+        let over = if dragging {
+            self.viewport_hover
+        } else {
+            hits.iter().rev().copied().find(|&rid| {
+                self.render
+                    .object_ref(rid)
+                    .downcast_ref::<RenderScroll>()
+                    .is_some_and(|s| s.scrollbar.policy == pebbles_render::ScrollbarPolicy::OnHover)
+            })
+        };
+        let mut changed = false;
+        if over != self.viewport_hover {
+            for (rid, on) in [(self.viewport_hover, false), (over, true)] {
+                let Some(rid) = rid.filter(|r| self.render.contains(*r)) else { continue };
+                if let Some(s) = self.render.object_mut(rid).downcast_mut::<RenderScroll>() {
+                    s.viewport_hover = on;
+                }
+                self.render.mark_needs_paint(rid);
+            }
+            self.viewport_hover = over;
+            changed = true;
+        }
+        let now = if dragging { self.scrollbar_hover } else { self.scrollbar_in(&hits, point) };
         if now == self.scrollbar_hover {
-            return false;
+            return changed;
         }
         let set = |ui: &mut Self, rid: RenderId, on: bool| {
             if !ui.render.contains(rid) {

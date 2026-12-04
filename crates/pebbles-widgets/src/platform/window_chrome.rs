@@ -36,6 +36,22 @@ pub const RESIZE_CORNER: f64 = 12.0;
 /// double-click toggles maximised, a right-click opens the window menu. Put buttons
 /// and menus *above* it (they claim their own presses first).
 pub fn window_drag_area(id: WindowId, child: impl IntoWidget) -> AnyWidget {
+    pebbles_core::component_props(render_drag_area, DragArea { id, child: child.into_widget() }).into_widget()
+}
+
+struct DragArea {
+    id: WindowId,
+    child: AnyWidget,
+}
+
+fn render_drag_area(p: &DragArea) -> AnyWidget {
+    let (id, child) = (p.id, p.child.clone());
+    // A drag area at the window's top edge is its title bar: tell the overlay layer where
+    // it ends so tooltips stay clear of the caption buttons.
+    let key = pebbles_core::create_signal(()).raw_id();
+    let b = pebbles_core::use_bounds();
+    crate::overlay::set_chrome_bottom(key, if b.y0 <= 1.0 { b.y1 } else { 0.0 });
+    pebbles_core::create_cleanup(move || crate::overlay::set_chrome_bottom(key, 0.0));
     GestureDetector::new(child)
         // Start the move once the press becomes a drag (past the pan slop), so a click
         // or a double-click on the bar stays a click.

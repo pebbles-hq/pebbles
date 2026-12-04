@@ -15,7 +15,7 @@ use pebbles_foundation::{Color, Offset, Rect};
 use pebbles_render::{Border, BoxShadow, PointerEvent};
 
 use crate::Side;
-use crate::overlay::{hide_passive, show_passive, window_size};
+use crate::overlay::{chrome_bottom, hide_passive, show_passive, window_size};
 use crate::theme::theme;
 use crate::widgets::{Container, GestureDetector, text};
 use pebbles_core::bounds::focus_bounds;
@@ -145,7 +145,8 @@ fn estimate_chip_size(p: &Props) -> (f64, f64) {
 /// Compute the chip's top-left for `side`, flipping to the opposite side when the chip
 /// would exit the window and clamping into an 8px margin. `(ax, ay)` is the anchor
 /// point, `(cw, ch)` the chip size, `gap` the offset from the anchor, `(ww, wh)` the
-/// window (a non-positive dimension disables the corresponding flip/clamp — headless).
+/// window (a non-positive dimension disables the corresponding flip/clamp — headless);
+/// `top_min` the lowest edge of the window chrome the chip must stay below (0 = none).
 /// Pure — the C2 geometry under test.
 #[allow(clippy::too_many_arguments)] // geometry helper: 8 scalar inputs read clearer than a struct
 pub(crate) fn chip_anchor(
@@ -157,9 +158,11 @@ pub(crate) fn chip_anchor(
     gap: f64,
     ww: f64,
     wh: f64,
+    top_min: f64,
 ) -> (f64, f64) {
+    // Keep the chip below a client-drawn title bar (`top_min`), never over its caption buttons.
     let fits = |s: Side| match s {
-        Side::Top => ay - gap - ch >= 0.0,
+        Side::Top => ay - gap - ch >= top_min,
         Side::Bottom => ay + gap + ch <= wh,
         Side::Left => ax - gap - cw >= 0.0,
         Side::Right => ax + gap + cw <= ww,
@@ -177,7 +180,8 @@ pub(crate) fn chip_anchor(
         left = left.clamp(8.0, (ww - cw - 8.0).max(8.0));
     }
     if wh > 0.0 {
-        top = top.clamp(8.0, (wh - ch - 8.0).max(8.0));
+        let lo = top_min.max(8.0);
+        top = top.clamp(lo, (wh - ch - 8.0).max(lo));
     }
     (left, top)
 }
@@ -225,13 +229,16 @@ fn render_tooltip(p: &Props) -> AnyWidget {
     // hide when focus leaves. `focus_showing` gates the hide so we don't fight hover.
     let focus_showing = create_signal(false);
     if p.show_on_focus && anchored {
-        let inside = focus_bounds().is_some_and(|fb| own.contains(fb.center()));
+        // Keyboard focus only (`:focus-visible`): clicking the target focuses it too, and
+        // that must not bring the tip back right after the press dismissed it.
+        let inside = focus_bounds().is_some_and(|fb| own.contains(fb.center()))
+            && pebbles_core::focus::focus_by_keyboard();
         if inside {
             let props = build_props();
             let (cw, ch) = estimate_chip_size(&props);
             let (ww, wh) = window_size();
             let (ax, ay) = side_anchor(side, own);
-            let (left, top) = chip_anchor(side, ax, ay, cw, ch, 8.0, ww, wh);
+            let (left, top) = chip_anchor(side, ax, ay, cw, ch, 8.0, ww, wh, chrome_bottom());
             show_passive(crate::widgets::ignore_pointer(chip(&props)).into_widget(), left, top);
             if !focus_showing.peek() {
                 focus_showing.set(true);
@@ -249,7 +256,7 @@ fn render_tooltip(p: &Props) -> AnyWidget {
             let props = build_props();
             let (cw, ch) = estimate_chip_size(&props);
             let (ww, wh) = window_size();
-            let (left, top) = chip_anchor(side, ax, ay, cw, ch, gap, ww, wh);
+            let (left, top) = chip_anchor(side, ax, ay, cw, ch, gap, ww, wh, chrome_bottom());
             show_passive(crate::widgets::ignore_pointer(chip(&props)).into_widget(), left, top);
         }
     };
@@ -266,7 +273,13 @@ fn render_tooltip(p: &Props) -> AnyWidget {
                     (e.global.x, e.global.y, 12.0)
                 };
                 let show_chip = show_chip.clone();
-                animation::set_timeout(key, delay, move || show_chip(ax, ay, gap));
+                // A press while waiting answers the tip: don't show it afterwards.
+                let armed_at = pebbles_core::focus::press_count();
+                animation::set_timeout(key, delay, move || {
+                    if pebbles_core::focus::press_count() == armed_at {
+                        show_chip(ax, ay, gap)
+                    }
+                });
             }
         }))
         .on_hover_exit(move || {
@@ -297,7 +310,7 @@ mod tests {
     #[test]
     fn bottom_side_sits_below_and_centers() {
         // Plenty of room: Bottom keeps the side, top is anchor+gap, centered on x.
-        let (left, top) = chip_anchor(Side::Bottom, 100.0, 100.0, 80.0, 28.0, 12.0, 400.0, 400.0);
+        let (left, top) = chip_anchor(Side::Bottom, 100.0, 100.0, 80.0, 28.0, 12.0, 400.0, 400.0, 0.0);
         assert_eq!(top, 112.0, "chip top = anchor + gap");
         assert_eq!(left, 60.0, "centered: anchor - cw/2");
     }
@@ -305,29 +318,40 @@ mod tests {
     #[test]
     fn top_near_the_edge_flips_to_bottom() {
         // Anchor near the top: Side::Top doesn't fit (would go negative) → flips down.
-        let (_left, top) = chip_anchor(Side::Top, 100.0, 10.0, 80.0, 28.0, 12.0, 400.0, 400.0);
+        let (_left, top) = chip_anchor(Side::Top, 100.0, 10.0, 80.0, 28.0, 12.0, 400.0, 400.0, 0.0);
         assert_eq!(top, 22.0, "flipped below: anchor + gap");
     }
 
     #[test]
     fn right_near_the_edge_flips_to_left() {
         // Anchor near the right edge: Side::Right overflows → flips left.
-        let (left, _top) = chip_anchor(Side::Right, 395.0, 200.0, 80.0, 28.0, 12.0, 400.0, 400.0);
+        let (left, _top) = chip_anchor(Side::Right, 395.0, 200.0, 80.0, 28.0, 12.0, 400.0, 400.0, 0.0);
         assert_eq!(left, 303.0, "flipped left: anchor - gap - cw");
     }
 
     #[test]
     fn lateral_clamp_keeps_the_chip_in_the_window() {
         // Bottom side, anchor hard against the left: centered x would be negative → clamped.
-        let (left, _top) = chip_anchor(Side::Bottom, 2.0, 100.0, 80.0, 28.0, 12.0, 400.0, 400.0);
+        let (left, _top) = chip_anchor(Side::Bottom, 2.0, 100.0, 80.0, 28.0, 12.0, 400.0, 400.0, 0.0);
         assert_eq!(left, 8.0, "clamped to the 8px left margin");
     }
 
     #[test]
     fn headless_window_disables_flip_and_clamp() {
         // ww/wh <= 0 (no window): keep the requested side, no clamp.
-        let (left, top) = chip_anchor(Side::Top, 100.0, 100.0, 80.0, 28.0, 12.0, 0.0, 0.0);
+        let (left, top) = chip_anchor(Side::Top, 100.0, 100.0, 80.0, 28.0, 12.0, 0.0, 0.0, 0.0);
         assert_eq!(top, 60.0, "Top: anchor - gap - ch");
         assert_eq!(left, 60.0);
+    }
+
+    #[test]
+    fn a_top_chip_never_covers_the_title_bar() {
+        // Title bar ends at y=40; the trigger sits just under it. Top would put the chip at
+        // 9..37 (over the caption buttons), so it flips below the trigger.
+        let (_l, top) = chip_anchor(Side::Top, 100.0, 45.0, 80.0, 28.0, 12.0, 400.0, 400.0, 40.0);
+        assert_eq!(top, 57.0);
+        // A trigger inside the bar: below it, clear of the bar's own controls.
+        let (_l, top) = chip_anchor(Side::Top, 100.0, 10.0, 80.0, 28.0, 12.0, 400.0, 400.0, 40.0);
+        assert!(top >= 22.0);
     }
 }

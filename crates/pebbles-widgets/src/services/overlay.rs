@@ -56,6 +56,33 @@ pub fn window_size_of(window: u32) -> (f64, f64) {
     WINDOW.with(|m| m.borrow().get(&window).map(|s| s.peek())).unwrap_or((0.0, 0.0))
 }
 
+thread_local! {
+    /// Bottom edge of each client-drawn title bar, keyed by `(window, drag-area key)`;
+    /// see [`set_chrome_bottom`].
+    static CHROME: RefCell<HashMap<(u32, u64), f64>> = RefCell::new(HashMap::new());
+}
+
+/// Record that the current window has a title bar (a [`window_drag_area`](crate::window_chrome::window_drag_area))
+/// whose bottom edge is at `y` — tooltips keep out of it so they never cover the caption
+/// buttons. `key` identifies the reporter; `y <= 0` removes it.
+pub(crate) fn set_chrome_bottom(key: u64, y: f64) {
+    let w = current_window();
+    CHROME.with(|c| {
+        let mut c = c.borrow_mut();
+        if y > 0.0 {
+            c.insert((w, key), y)
+        } else {
+            c.remove(&(w, key))
+        };
+    });
+}
+
+/// The bottom edge of the current window's client-drawn title bar (0 when it has none).
+pub fn chrome_bottom() -> f64 {
+    let w = current_window();
+    CHROME.with(|c| c.borrow().iter().filter(|((cw, _), _)| *cw == w).map(|(_, y)| *y).fold(0.0, f64::max))
+}
+
 /// Whether an overlay is currently open in the current window.
 pub fn is_open() -> bool {
     overlay_signal().peek().is_some()
@@ -273,6 +300,9 @@ pub struct PassiveEntry {
     pub content: AnyWidget,
     pub left: f64,
     pub top: f64,
+    /// Window-space y the content's BOTTOM should sit at if it has to flip above its
+    /// anchor (see [`show_passive_flip`]).
+    pub above: Option<f64>,
 }
 
 thread_local! {
@@ -288,7 +318,14 @@ fn passive_signal() -> Signal<Option<PassiveEntry>> {
 /// Show click-through `content` at window position `(left, top)` in the current
 /// window's passive layer, replacing any current passive entry.
 pub fn show_passive(content: AnyWidget, left: f64, top: f64) {
-    passive_signal().set(Some(PassiveEntry { content, left, top }));
+    passive_signal().set(Some(PassiveEntry { content, left, top, above: None }));
+}
+
+/// Like [`show_passive`], for content anchored below something (a completion list under
+/// the caret line): if it would run past the window bottom it flips so its bottom edge
+/// sits at `above` (the anchor's top). Either way it is shifted to stay inside the window.
+pub fn show_passive_flip(content: AnyWidget, left: f64, top: f64, above: f64) {
+    passive_signal().set(Some(PassiveEntry { content, left, top, above: Some(above) }));
 }
 
 /// Dismiss the current window's passive overlay, if any.
@@ -311,6 +348,45 @@ pub fn census_overlays() -> usize {
 #[cfg(debug_assertions)]
 pub fn census_passive() -> usize {
     PASSIVE.with(|p| p.borrow().values().filter(|s| s.peek().is_some()).count())
+}
+
+const FIT_MARGIN: f64 = 8.0;
+
+/// Where a `w x h` popup requested at `(left, top)` goes inside a `ww x wh` window: it
+/// flips so its bottom sits at `above` when it would overflow the bottom and fits there,
+/// then is shifted back inside an 8px margin (a coordinate already left of / above the
+/// margin is kept). Pure, so the placement rules are unit-tested.
+pub(crate) fn fit_rect(
+    (left, top): (f64, f64),
+    (w, h): (f64, f64),
+    (ww, wh): (f64, f64),
+    above: Option<f64>,
+) -> (f64, f64) {
+    let mut y = top;
+    if let Some(a) = above
+        && y + h > wh - FIT_MARGIN
+        && a - h >= FIT_MARGIN
+    {
+        y = a - h;
+    }
+    let x = left.min(ww - w - FIT_MARGIN).max(FIT_MARGIN.min(left));
+    let y = y.min(wh - h - FIT_MARGIN).max(FIT_MARGIN.min(y));
+    (x, y)
+}
+
+/// `content` at `(left, top)` in the window, measured and kept inside it ([`fit_rect`]):
+/// popups never run past an edge whatever their real size turns out to be.
+fn fit_in_window(content: AnyWidget, left: f64, top: f64, above: Option<f64>) -> AnyWidget {
+    Positioned::fill(
+        crate::widgets::custom_single_child_layout(content).child_constraints(|c| c.loosen()).position(
+            move |win, child| {
+                let (x, y) =
+                    fit_rect((left, top), (child.width, child.height), (win.width, win.height), above);
+                pebbles_foundation::Offset::new(x, y)
+            },
+        ),
+    )
+    .into_widget()
 }
 
 /// Wraps the app root and renders the active overlay above it. The shell installs
@@ -414,7 +490,7 @@ fn render_host(p: &Props) -> crate::widgets::Stack {
     //
     // Passive layer (tooltips / hover cards): click-through, no scrim.
     if let Some(entry) = passive_signal().get() {
-        kids.push(Positioned::new(entry.content).left(entry.left).top(entry.top).into_widget());
+        kids.push(fit_in_window(entry.content, entry.left, entry.top, entry.above));
     }
     // Skip (and let the shell's gc_dead drop) an overlay whose opener unmounted
     // EARLIER IN THIS SAME REBUILD PASS — building its content here would read the
@@ -439,22 +515,50 @@ fn render_host(p: &Props) -> crate::widgets::Stack {
         // at that exact moment and inflates nothing instead of reading disposed
         // signals. (The filter above + the shell's frame gc_dead handle the other
         // two orderings.)
-        let panel = Positioned::new(guarded(entry.content, entry.alive.clone()))
-            .left(entry.left)
-            .top(entry.top)
-            .into_widget();
+        let panel = fit_in_window(guarded(entry.content, entry.alive.clone()), entry.left, entry.top, None);
         kids.push(scrim);
         kids.push(panel);
         if let Some(child) = &entry.child {
-            kids.push(
-                Positioned::new(guarded(child.content.clone(), entry.alive.clone()))
-                    .left(child.left)
-                    .top(child.top)
-                    .into_widget(),
-            );
+            kids.push(fit_in_window(
+                guarded(child.content.clone(), entry.alive.clone()),
+                child.left,
+                child.top,
+                None,
+            ));
         }
     }
     // Toasts paint topmost (over modals and popovers) so notifications are always visible.
     kids.extend(crate::toast::overlay_children());
     stack(kids).alignment(Alignment::TOP_LEFT).fit(StackFit::Expand)
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::fit_rect;
+
+    const WIN: (f64, f64) = (400.0, 300.0);
+
+    #[test]
+    fn inside_the_window_is_unchanged() {
+        assert_eq!(fit_rect((50.0, 60.0), (100.0, 80.0), WIN, None), (50.0, 60.0));
+    }
+
+    #[test]
+    fn past_the_right_edge_shifts_left() {
+        // A 340-wide list at x=300 in a 400 window: pulled back to ww - w - 8.
+        assert_eq!(fit_rect((300.0, 60.0), (340.0, 80.0), WIN, None).0, 52.0);
+    }
+
+    #[test]
+    fn past_the_bottom_flips_above_when_there_is_room() {
+        // Anchored below y=250 (top of line = 230): 120 tall doesn't fit below, fits above.
+        assert_eq!(fit_rect((10.0, 252.0), (100.0, 120.0), WIN, Some(230.0)), (10.0, 110.0));
+        // No anchor given: just shifted up inside the margin.
+        assert_eq!(fit_rect((10.0, 252.0), (100.0, 120.0), WIN, None), (10.0, 172.0));
+    }
+
+    #[test]
+    fn too_big_for_either_side_keeps_below_and_clamps() {
+        assert_eq!(fit_rect((10.0, 40.0), (100.0, 400.0), WIN, Some(30.0)).1, 8.0f64.min(40.0));
+    }
 }

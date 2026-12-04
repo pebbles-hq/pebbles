@@ -62,7 +62,7 @@ pub use window::{
 pub use image_view::ImageView;
 pub use modifiers::ModifierExt;
 pub use native_menu::{MenuBar, NativeEntry, NativeMenu, menu, menu_bar};
-pub use overlay::{OverlayHost, hide_overlay, hide_passive, show_overlay, show_passive};
+pub use overlay::{OverlayHost, hide_overlay, hide_passive, show_overlay, show_passive, show_passive_flip};
 pub use sheet::{Sheet, SheetId, close_sheet, sheet};
 pub use side::Side;
 pub use style::{Style, StyleExt, style, styled, styles};

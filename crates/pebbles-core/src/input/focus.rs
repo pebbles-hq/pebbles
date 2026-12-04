@@ -68,6 +68,12 @@ struct FocusManager {
 }
 
 thread_local! {
+    /// Whether the last input to touch focus was the keyboard (Tab, a key) rather than a
+    /// pointer press: CSS `:focus-visible`. Widgets that explain themselves on focus (tooltips)
+    /// show only for keyboard focus, so clicking a button doesn't pop its hint.
+    static KEYBOARD_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Primary presses seen so far; a delayed hint armed before a press is stale after it.
+    static PRESSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MGR: RefCell<Option<FocusManager>> = const { RefCell::new(None) };
 }
 
@@ -422,6 +428,7 @@ pub fn census_registrations() -> usize {
 /// Route a keyboard edit intent to the focused editor. Returns whether it was
 /// handled; `false` means the key should bubble to app-level shortcuts.
 pub fn dispatch_key(key: KeyInput) -> bool {
+    KEYBOARD_FOCUS.with(|k| k.set(true));
     let focused = focus_signal().peek();
     // Editors take precedence (they consume all text intents).
     let editor = with_mgr(|m| focused.and_then(|k| m.edit.get(&k).cloned()));
@@ -466,12 +473,29 @@ pub fn activate_focused() -> bool {
     }
 }
 
+/// Record a primary pointer press (called by [`Ui::dispatch_pointer_down`](crate::Ui)).
+pub fn note_pointer_press() {
+    KEYBOARD_FOCUS.with(|k| k.set(false));
+    PRESSES.with(|p| p.set(p.get() + 1));
+}
+
+/// Whether focus last moved by keyboard (`:focus-visible`), not by a pointer press.
+pub fn focus_by_keyboard() -> bool {
+    KEYBOARD_FOCUS.with(|k| k.get())
+}
+
+/// How many primary presses have happened (see [`note_pointer_press`]).
+pub fn press_count() -> u64 {
+    PRESSES.with(|p| p.get())
+}
+
 /// Move focus to the next focusable in `window` (Tab). `forward = false` moves to the
 /// previous. Traversal stays within the one window so Tab never jumps to another, and
 /// within the focused node's **focus scope** (the trap: Tab cycles inside the
 /// innermost enclosing [`create_focus_scope`] — dialogs and sheets contain focus).
 /// With nothing focused, cycles the root scope (nodes outside any scope).
 pub fn focus_move(window: u32, forward: bool) -> bool {
+    KEYBOARD_FOCUS.with(|k| k.set(true));
     let next = with_mgr(|m| {
         let nodes: Vec<FocusKey> = m.order.iter().copied().filter(|&(w, _)| w == window).collect();
         if nodes.is_empty() {

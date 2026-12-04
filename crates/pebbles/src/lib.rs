@@ -133,7 +133,7 @@ pub mod prelude {
     // (tooltips / hover cards) + toasts
     pub use pebbles_widgets::{
         OverlayHost, Toast, ToastId, ToastVariant, dismiss_toast, hide_overlay, hide_passive, show_overlay,
-        show_passive, toast,
+        show_passive, show_passive_flip, toast,
     };
 
     // the global right-click menu (the fallback when nothing claims a right-click)

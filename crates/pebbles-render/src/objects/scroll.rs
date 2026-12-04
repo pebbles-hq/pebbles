@@ -95,6 +95,10 @@ pub enum ScrollbarPolicy {
     Always,
     /// Never draw a scrollbar.
     Hidden,
+    /// Only while the pointer is over the viewport (or the bar is being dragged), like
+    /// VS Code's tab strip: no bar painted over the content at rest. [`RenderScroll`]
+    /// only; a [`RenderList`](super::list::RenderList) treats it as `Auto`.
+    OnHover,
 }
 
 /// Customizable scrollbar appearance.
@@ -374,6 +378,8 @@ pub struct RenderScroll {
     bar_grab: Option<f64>,
     /// Whether the pointer is over the scrollbar strip (hover state).
     bar_hover: bool,
+    /// Whether the pointer is over the viewport (what shows an `OnHover` bar).
+    pub viewport_hover: bool,
 }
 
 impl RenderScroll {
@@ -408,6 +414,7 @@ impl RenderScroll {
             was_moving: false,
             bar_grab: None,
             bar_hover: false,
+            viewport_hover: false,
         }
     }
 
@@ -712,7 +719,12 @@ impl RenderScroll {
 
     /// Whether a scrollbar thumb is currently drawn (content overflows).
     pub fn scrollable(&self) -> bool {
-        self.max_offset > 0.5 && self.scrollbar.policy != ScrollbarPolicy::Hidden
+        self.max_offset > 0.5
+            && match self.scrollbar.policy {
+                ScrollbarPolicy::Hidden => false,
+                ScrollbarPolicy::OnHover => self.viewport_hover || self.dragging,
+                _ => true,
+            }
     }
 
     /// The bar geometry along the axis: `(track_start, track_len, thumb_start, thumb_len)`.
