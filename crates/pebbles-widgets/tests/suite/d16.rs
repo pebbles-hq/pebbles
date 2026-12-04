@@ -169,3 +169,42 @@ fn an_autofocus_select_takes_the_keyboard_on_mount() {
     h.frames(2);
     assert!(overlay::is_open(), "Enter opened the menu, so the select had focus");
 }
+
+/// Gravel's side panel: header + `expanded(scroll_view(fields…))` beside an editor. The wheel
+/// scrolls it over plain rows, a text field and a select alike (needs a `settle`: the offset
+/// moves by spring animation).
+#[test]
+fn the_wheel_scrolls_a_side_panel_scroll_view_over_fields_and_selects() {
+    use pebbles_widgets::{expanded, text_field};
+    fn root() -> impl IntoWidget {
+        row(pebbles_core::children![
+            expanded(container()),
+            container().width(260.0).child(column(pebbles_core::children![
+                text("PROPERTIES"),
+                expanded(scroll_view(
+                    column(
+                        (0..30)
+                            .map(|i| match i {
+                                1 => container().height(28.0).child(text_field().value("x")).into_widget(),
+                                3 => container().height(28.0).child(select(["Yes", "No"]).width(200.0)).into_widget(),
+                                _ => gap_h(30.0).into_widget(),
+                            })
+                            .collect::<Vec<_>>()
+                    )
+                    .main_axis_size(pebbles_foundation::MainAxisSize::Min)
+                )),
+            ])),
+        ])
+    }
+    let mut h = Harness::new().window(500.0, 300.0);
+    h.mount(root);
+    h.frames(3);
+    let id = h.find_all::<RenderScroll>().into_iter().next().unwrap();
+    for y in [150.0, 60.0 + 30.0 + 14.0, 60.0 + 3.0 * 30.0 + 14.0] {
+        let before = h.object::<RenderScroll>(id).offset;
+        h.scroll(Offset::new(380.0, y), 60.0);
+        h.settle();
+        let after = h.object::<RenderScroll>(id).offset;
+        assert!(after > before + 10.0, "wheel at y={y} didn't scroll: {before} -> {after}");
+    }
+}
