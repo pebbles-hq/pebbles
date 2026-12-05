@@ -298,6 +298,33 @@ impl FocusNode {
         });
     }
 
+    /// Make this node a Tab stop: it joins the traversal order (and its focus scope)
+    /// like any [`register`](Self::register)ed widget. Code editors register only a key
+    /// handler, so Tab skips them unless they opt in here. Idempotent; called each render.
+    pub fn join_focus_order(&self) {
+        let key = self.key();
+        with_mgr(|m| {
+            if !m.order.contains(&key) {
+                m.order.push(key);
+            }
+            m.scope_of.insert(key, current_scope());
+        });
+    }
+
+    /// Whether Tab / Shift+Tab in this (code-editor) node indent (`true`, what
+    /// [`register_code_editor`](Self::register_code_editor) sets) or move focus on
+    /// (`false`: a single-line or form-field editor). Call after the register call.
+    pub fn set_wants_tab(&self, yes: bool) {
+        let key = self.key();
+        with_mgr(|m| {
+            if yes {
+                m.wants_tab.insert(key);
+            } else {
+                m.wants_tab.remove(&key);
+            }
+        });
+    }
+
     /// Register a NON-editor key handler: while focused, keys route to `handler` (after
     /// editors), which returns whether it consumed the key. For focusable widgets that
     /// want arrow-key navigation (charts, custom lists) without being text editors.

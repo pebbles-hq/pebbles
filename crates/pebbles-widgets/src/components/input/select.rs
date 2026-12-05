@@ -117,6 +117,8 @@ pub struct Select {
     style: Option<crate::style::Style>,
     size: crate::theme::ControlSize,
     autofocus: bool,
+    arrows_open: Option<bool>,
+    on_focus_change: Option<Rc<dyn Fn(bool)>>,
 }
 
 /// Create a [`Select`] over `options` — any mix of `&str`/`String` (icon-less) and
@@ -189,6 +191,18 @@ impl Select {
         self.autofocus = true;
         self
     }
+    /// Fired with `true` / `false` when the trigger gains / loses keyboard focus.
+    pub fn on_focus_change(mut self, f: impl Fn(bool) + 'static) -> Self {
+        self.on_focus_change = Some(Rc::new(f));
+        self
+    }
+    /// Whether Up / Down open the list while it is closed (default `true`). With `false`
+    /// only Enter / Space / a click open it, and a closed select leaves Up / Down to the
+    /// app (row navigation in a form). An open list always keeps Up / Down.
+    pub fn arrows_open(mut self, yes: bool) -> Self {
+        self.arrows_open = Some(yes);
+        self
+    }
 }
 
 struct Props {
@@ -204,6 +218,8 @@ struct Props {
     style: Option<crate::style::Style>,
     size: crate::theme::ControlSize,
     autofocus: bool,
+    arrows_open: bool,
+    on_focus_change: Option<Rc<dyn Fn(bool)>>,
 }
 
 impl IntoWidget for Select {
@@ -223,6 +239,8 @@ impl IntoWidget for Select {
                 style: self.style,
                 size: self.size,
                 autofocus: self.autofocus,
+                arrows_open: self.arrows_open.unwrap_or(true),
+                on_focus_change: self.on_focus_change,
             },
         )
         .into_widget()
@@ -464,7 +482,7 @@ fn render_select(p: &Props) -> AnyWidget {
                 }
             })
         },
-        None,
+        p.on_focus_change.clone(),
         p.autofocus,
     );
     {
@@ -496,11 +514,13 @@ fn render_select(p: &Props) -> AnyWidget {
         // Up/Down/Enter/Escape to the list nav; while closed, Down/Up/Enter open it.
         // Every other key returns false so it falls through to shortcuts / Tab instead
         // of being swallowed (the register_editor bug that ate Ctrl+F/P/D while focused).
+        let arrows_open = p.arrows_open;
         node.register_keys(Rc::new(move |k| {
             if overlay_is_open() {
                 handler(k)
             } else {
                 match k {
+                    KeyInput::Move { motion: Motion::Down | Motion::Up, .. } if !arrows_open => false,
                     KeyInput::Move { motion: Motion::Down | Motion::Up, .. } | KeyInput::Enter => {
                         open_kbd();
                         true
