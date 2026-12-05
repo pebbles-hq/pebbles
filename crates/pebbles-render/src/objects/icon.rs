@@ -3,7 +3,7 @@
 //! the requested pixel size. The icon **model** (and the bundled Tabler set)
 //! lives in `pebbles-icons`; this is only the painter.
 
-pub use pebbles_icons::{IconData, IconKind, IconPrim, tabler};
+pub use pebbles_icons::{IconData, IconKind, IconPrim, set_icon_override, tabler};
 
 use kurbo::{Affine, BezPath, Cap, Circle, Ellipse, Join, RoundedRect, Shape, Stroke};
 use pebbles_foundation::{Color, Offset, Size};
@@ -26,29 +26,61 @@ impl RenderIcon {
     }
 }
 
-/// Parsed SVG path strings by (pointer, length) of the `'static` text: an icon is painted every
-/// frame it is visible and parsing its path each time showed up as UI-thread time (wave 3 A2).
-/// Bounded: the bundled set is a few thousand entries; past the cap the cache is simply reset.
+/// Parsed SVG path strings keyed by the address and length of the `'static` text: an icon is painted
+/// every frame it is visible and parsing its path each time showed up as UI-thread time (wave 3 A2/D1).
+/// Bounded: past the cap the cache is reset. `hits`/`misses` let tests prove a repaint does not parse.
 const PATH_CACHE_CAP: usize = 4096;
 
-thread_local! {
-    static PATH_CACHE: std::cell::RefCell<std::collections::HashMap<(usize, usize), BezPath>> = Default::default();
+#[derive(Default)]
+struct PathCache {
+    map: std::collections::HashMap<usize, (usize, std::rc::Rc<BezPath>)>,
+    hits: u64,
+    misses: u64,
 }
 
-fn parsed(d: &'static str) -> BezPath {
+thread_local! {
+    static PATH_CACHE: std::cell::RefCell<PathCache> = Default::default();
+}
+
+fn parsed(d: &'static str) -> std::rc::Rc<BezPath> {
     PATH_CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.len() >= PATH_CACHE_CAP {
-            c.clear();
+        let c = &mut *c.borrow_mut();
+        let key = d.as_ptr() as usize;
+        if let Some((len, p)) = c.map.get(&key) {
+            if *len == d.len() {
+                c.hits += 1;
+                return p.clone();
+            }
         }
-        c.entry((d.as_ptr() as usize, d.len())).or_insert_with(|| BezPath::from_svg(d).unwrap_or_default()).clone()
+        c.misses += 1;
+        if c.map.len() >= PATH_CACHE_CAP {
+            c.map.clear();
+        }
+        let p = std::rc::Rc::new(BezPath::from_svg(d).unwrap_or_default());
+        c.map.insert(key, (d.len(), p.clone()));
+        p
+    })
+}
+
+/// `(entries, hits, misses)` of this thread's parsed-path cache (for tests and `PEBBLES_MEM_TRACE`).
+pub fn path_cache_stats() -> (usize, u64, u64) {
+    PATH_CACHE.with(|c| {
+        let c = c.borrow();
+        (c.map.len(), c.hits, c.misses)
     })
 }
 
 /// Turn one primitive into a `kurbo` path in viewbox space.
-fn prim_path(prim: &IconPrim) -> BezPath {
+fn prim_path(prim: &IconPrim) -> std::rc::Rc<BezPath> {
+    if let IconPrim::Path(d) = *prim {
+        return parsed(d);
+    }
+    std::rc::Rc::new(prim_shape(prim))
+}
+
+fn prim_shape(prim: &IconPrim) -> BezPath {
     match *prim {
-        IconPrim::Path(d) => parsed(d),
+        IconPrim::Path(_) => unreachable!("cached in prim_path"),
         IconPrim::Line(x1, y1, x2, y2) => {
             let mut p = BezPath::new();
             p.move_to((x1, y1));
@@ -104,14 +136,40 @@ impl RenderObject for RenderIcon {
         for prim in self.data.prims {
             let path = prim_path(prim);
             if self.data.fill {
-                cx.scene.fill(Fill::NonZero, t, self.color, None, &path);
+                cx.scene.fill(Fill::NonZero, t, self.color, None, &*path);
             } else {
-                cx.scene.stroke(&stroke, t, self.color, None, &path);
+                cx.scene.stroke(&stroke, t, self.color, None, &*path);
             }
         }
     }
 
     fn debug_name(&self) -> &'static str {
         "RenderIcon"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_paint_hits_the_cache_and_the_cache_is_bounded() {
+        let d: &'static str = "M2 2 L10 10";
+        let (_, h0, m0) = path_cache_stats();
+        let a = prim_path(&IconPrim::Path(d));
+        let b = prim_path(&IconPrim::Path(d));
+        let (_, h1, m1) = path_cache_stats();
+        assert_eq!((m1 - m0, h1 - h0), (1, 1), "parsed once, second paint is a hit");
+        assert!(std::rc::Rc::ptr_eq(&a, &b));
+        for i in 0..1000 {
+            let s: &'static str = String::leak(format!("M0 0 L{i} 5"));
+            prim_path(&IconPrim::Path(s));
+        }
+        assert!(path_cache_stats().0 <= PATH_CACHE_CAP);
+        for i in 0..PATH_CACHE_CAP + 10 {
+            let s: &'static str = String::leak(format!("M0 0 L{i} 6"));
+            prim_path(&IconPrim::Path(s));
+        }
+        assert!(path_cache_stats().0 <= PATH_CACHE_CAP, "reset keeps it within the cap");
     }
 }

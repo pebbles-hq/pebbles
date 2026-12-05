@@ -52,7 +52,7 @@ pub use fonts::{
 };
 pub use object::{HitBehavior, RenderObject, SemanticsFlag};
 pub use objects::{
-    Canvas, Cursor, FlexParentData, FontFeature, FontVariation, IconData, IconKind, IconPrim, ParagraphStyle,
+    Canvas, Cursor, FlexParentData, FontFeature, FontVariation, IconData, IconKind, IconPrim, set_icon_override, ParagraphStyle,
     Placeholder, PlaceholderAlignment, PointerButton, PointerEvent, PointerScrollEvent,
     PointerSignalCallback, RefreshState, RenderAlign, RenderAspectRatio, RenderBackdropFilter,
     RenderBaseline, RenderBoundary, RenderCanvas, RenderClipOval, RenderClipPath, RenderClipRRect,
