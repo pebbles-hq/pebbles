@@ -230,20 +230,32 @@ impl Ui {
         let mut old_by_key: std::collections::HashMap<crate::key::Key, ElementId> =
             std::collections::HashMap::new();
         let mut old_unkeyed: std::collections::VecDeque<ElementId> = std::collections::VecDeque::new();
+        // Siblings sharing a key (an app bug, e.g. two rows keyed by the same id): the
+        // first stays in the map, the rest wait here in order. Overwriting the map
+        // entry instead left the earlier element in no list at all — never reused,
+        // never unmounted — an orphan whose parent is later freed under it.
+        let mut old_dup_keys: Vec<(crate::key::Key, ElementId)> = Vec::new();
         for &old in &old_children {
             match self.elements[old].widget.key() {
-                Some(k) => {
-                    old_by_key.insert(k, old);
-                }
+                Some(k) => match old_by_key.entry(k) {
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(old);
+                    }
+                    std::collections::hash_map::Entry::Occupied(e) => old_dup_keys.push((e.key().clone(), old)),
+                },
                 None => old_unkeyed.push_back(old),
             }
         }
         let mut result = Vec::with_capacity(new_widgets.len());
         for w in new_widgets {
             // A keyed widget reuses the old element with the SAME key (anywhere);
-            // an unkeyed one takes the next positional unkeyed old.
+            // an unkeyed one takes the next positional unkeyed old. Duplicate keys
+            // match their old duplicates in order.
             let matched = match w.key() {
-                Some(k) => old_by_key.remove(&k),
+                Some(k) => old_by_key.remove(&k).or_else(|| {
+                    let i = old_dup_keys.iter().position(|(d, _)| *d == k)?;
+                    Some(old_dup_keys.remove(i).1)
+                }),
                 None => old_unkeyed.pop_front(),
             };
             if let Some(el) = self.update_child(parent, matched, Some(w)) {
@@ -254,7 +266,7 @@ impl Ui {
         for (_k, old) in old_by_key.drain() {
             self.update_child(parent, Some(old), None);
         }
-        for old in old_unkeyed.drain(..) {
+        for old in old_unkeyed.drain(..).chain(old_dup_keys.into_iter().map(|(_, old)| old)) {
             self.update_child(parent, Some(old), None);
         }
         self.elements[parent].children = result;
@@ -302,12 +314,14 @@ impl Ui {
     /// This element's ancestors, OUTERMOST→innermost (root first, immediate parent
     /// last), excluding the element itself — the order [`push_ancestor_contexts`]
     /// expects.
+    /// Stops at a freed ancestor (a guard: an element must never outlive its parent).
     fn ancestor_chain(&self, id: ElementId) -> Vec<ElementId> {
         let mut chain = Vec::new();
-        let mut cur = self.elements[id].parent;
+        let mut cur = self.elements.get(id).and_then(|n| n.parent);
         while let Some(p) = cur {
+            let Some(node) = self.elements.get(p) else { break };
             chain.push(p);
-            cur = self.elements[p].parent;
+            cur = node.parent;
         }
         chain.reverse();
         chain

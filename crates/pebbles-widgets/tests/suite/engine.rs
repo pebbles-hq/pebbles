@@ -136,6 +136,56 @@ fn keyed_children_preserve_state_across_reorder() {
     assert_eq!(wide_slot_y(&ui), 10.0, "the grown item followed its key to the bottom slot");
 }
 
+// Siblings sharing a key (an app bug: two rows keyed by the same id) must not orphan an
+// element. The keyed match used to overwrite the first duplicate in its map, so that
+// element was neither reused nor unmounted: it leaked, and once its parent was torn
+// down, a signal it read re-rendered it and `ancestor_chain` panicked on the freed
+// parent ("invalid SlotMap key used", Gravel's Docker view with two image tags of one id).
+#[test]
+fn duplicate_keys_never_orphan_an_element() {
+    use std::cell::Cell;
+
+    use pebbles_core::{AnyWidget, Signal};
+    use pebbles_widgets::{column, keyed};
+
+    thread_local! {
+        static STAGE: Cell<Option<Signal<u32>>> = const { Cell::new(None) };
+        static TICK: Cell<Option<Signal<u32>>> = const { Cell::new(None) };
+    }
+    fn item() -> impl IntoWidget {
+        let t = TICK.with(|c| c.get().unwrap()).get();
+        SizedBox::new(Some(10.0 + f64::from(t)), Some(10.0), None)
+    }
+    // Stage 0 / 1: the same two duplicate-keyed rows (1 re-renders and reconciles them);
+    // stage 2: the list is gone.
+    fn root() -> AnyWidget {
+        let stage = create_signal(0u32);
+        let tick = create_signal(0u32);
+        STAGE.with(|c| c.set(Some(stage)));
+        TICK.with(|c| c.set(Some(tick)));
+        if stage.get() == 2 {
+            return SizedBox::new(Some(1.0), Some(1.0), None).into_widget();
+        }
+        column(vec![keyed("dup", component(item)).into_widget(), keyed("dup", component(item)).into_widget()])
+            .into_widget()
+    }
+
+    let mut ui = Ui::new();
+    ui.mount_root(View::new(palette::WHITE, component(root)).into_widget());
+    let mounted = ui.element_count();
+    STAGE.with(|c| c.get().unwrap()).set(1);
+    assert!(ui.rebuild_if_dirty());
+    let reconciled = ui.element_count();
+    STAGE.with(|c| c.get().unwrap()).set(2);
+    ui.rebuild_if_dirty();
+    // A signal the removed rows read fires: nothing of them may be left to re-render
+    // (an orphan would, and panic on its freed parent).
+    TICK.with(|c| c.get().unwrap()).set(1);
+    ui.rebuild_if_dirty();
+    assert_eq!(reconciled, mounted, "a duplicate-keyed reconcile leaks no element");
+    assert!(ui.element_count() < mounted);
+}
+
 // AnimatedList keeps a removed item alive through its exit tween, then drops it —
 // and new items appear. Driven headlessly with the animation clock + timeout firing.
 #[test]
