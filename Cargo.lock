@@ -2787,6 +2787,7 @@ dependencies = [
  "console_error_panic_hook",
  "global-hotkey",
  "kurbo",
+ "libc",
  "muda",
  "pebbles-core",
  "pebbles-foundation",

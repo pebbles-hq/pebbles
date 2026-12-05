@@ -32,6 +32,22 @@ mod app;
 #[cfg(not(target_family = "wasm"))]
 pub mod capture;
 mod hotkeys;
+// UI-thread freeze watchdog: label log above 100 ms, opt-in stack capture (wave 3 A2).
+#[cfg(not(target_family = "wasm"))]
+pub mod watchdog;
+#[cfg(target_family = "wasm")]
+pub mod watchdog {
+    //! No threads on the web: the same API as a no-op.
+    pub struct Config {
+        pub log: std::path::PathBuf,
+        pub stacks: bool,
+    }
+    pub struct Guard;
+    pub fn start(_: Config) {}
+    pub fn enter(_: &'static str) -> Guard {
+        Guard
+    }
+}
 // Linux/BSD desktop dark/light preference via the XDG desktop portal (winit does not read it).
 #[cfg(all(feature = "native-menus", any(target_os = "macos", target_os = "windows")))]
 mod native_menu;

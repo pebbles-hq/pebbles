@@ -91,6 +91,8 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # Outgoing file drag-and-drop (src/os_drag): winit has no drag-source API. Both crates are
 # already in the tree via winit (same versions); the Wayland side shares winit's display.
 wayland-client = "0.31"
+# SIGRTMIN+4 + backtrace for the watchdog's opt-in stack capture (already in the tree via winit).
+libc = "0.2"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 x11rb = { version = "0.13", default-features = false }
 

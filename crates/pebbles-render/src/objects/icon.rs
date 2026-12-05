@@ -26,10 +26,29 @@ impl RenderIcon {
     }
 }
 
+/// Parsed SVG path strings by (pointer, length) of the `'static` text: an icon is painted every
+/// frame it is visible and parsing its path each time showed up as UI-thread time (wave 3 A2).
+/// Bounded: the bundled set is a few thousand entries; past the cap the cache is simply reset.
+const PATH_CACHE_CAP: usize = 4096;
+
+thread_local! {
+    static PATH_CACHE: std::cell::RefCell<std::collections::HashMap<(usize, usize), BezPath>> = Default::default();
+}
+
+fn parsed(d: &'static str) -> BezPath {
+    PATH_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= PATH_CACHE_CAP {
+            c.clear();
+        }
+        c.entry((d.as_ptr() as usize, d.len())).or_insert_with(|| BezPath::from_svg(d).unwrap_or_default()).clone()
+    })
+}
+
 /// Turn one primitive into a `kurbo` path in viewbox space.
 fn prim_path(prim: &IconPrim) -> BezPath {
     match *prim {
-        IconPrim::Path(d) => BezPath::from_svg(d).unwrap_or_default(),
+        IconPrim::Path(d) => parsed(d),
         IconPrim::Line(x1, y1, x2, y2) => {
             let mut p = BezPath::new();
             p.move_to((x1, y1));
