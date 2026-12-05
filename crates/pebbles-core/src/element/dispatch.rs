@@ -892,7 +892,10 @@ impl Ui {
     }
 
     fn scrollbar_in(&self, hits: &[RenderId], point: Offset) -> Option<RenderId> {
-        hits.iter().rev().copied().find(|&rid| {
+        // Only viewports on the topmost hit's ancestor chain: `hits` holds every layer under
+        // the point, and a bar painted beneath another layer (a select menu over a table's
+        // scrollbar) must not take the press from it.
+        std::iter::successors(hits.last().copied(), |&id| self.render.parent(id)).find(|&rid| {
             let local = point - self.render.absolute_offset(rid);
             let size = self.render.size_of(rid);
             let obj = self.render.object_ref(rid);

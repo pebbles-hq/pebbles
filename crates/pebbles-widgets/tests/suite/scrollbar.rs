@@ -41,3 +41,29 @@ fn scrollbar_drag_survives_scroll_view_unmount() {
     assert!(!ui.update_scrollbar_drag(Offset::new(246.0, 160.0)));
     assert!(!ui.scrollbar_dragging(), "the stale drag should have been dropped");
 }
+
+/// A popup over a scroll view's bar strip owns the press: the bar painted beneath it must not
+/// grab it (a select menu row lying over a table's scrollbar never got its tap).
+#[test]
+fn a_popup_over_a_scrollbar_takes_the_press() {
+    pebbles_widgets::overlay::init();
+    pebbles_core::focus::init();
+
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    let window = Size::new(400.0, 400.0);
+    let rows: Vec<_> = (0..40).map(|_| gap_h(30.0).into_widget()).collect();
+    let page = scroll_view(column(rows));
+    ui.mount_root(View::new(palette::WHITE, OverlayHost::wrap(page)).into_widget());
+    ui.layout(&mut env, window);
+    // The page fills the window (the host stack expands it): its bar is at the right edge.
+    let bar = Offset::new(396.0, 100.0);
+    assert!(ui.over_scrollbar(bar), "the bare page's bar takes the press");
+
+    show_overlay(container().width(120.0).height(60.0).into_widget(), 280.0, 80.0, 120.0, 60.0);
+    ui.rebuild_if_dirty();
+    ui.layout(&mut env, window);
+    assert!(!ui.over_scrollbar(bar));
+    assert!(!ui.begin_scrollbar_drag(bar), "the popup's press went to the bar beneath it");
+    hide_overlay();
+}
