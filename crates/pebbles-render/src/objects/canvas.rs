@@ -81,6 +81,13 @@ impl Canvas<'_> {
         self.scene.fill(Fill::NonZero, self.xf(), &Brush::Solid(color), None, path);
     }
 
+    /// Fill `path` with a Gaussian-blurred coverage mask (`sigma` in local units): a soft
+    /// shadow of any shape (a diamond, a circle) where `BoxShadow` only does rectangles. The
+    /// GPU caches the blurred mask by shape, size and sigma, so repeats cost one draw.
+    pub fn fill_path_blurred(&mut self, path: &BezPath, sigma: f32, color: Color) {
+        self.scene.fill_blurred(Fill::NonZero, self.xf(), color, path, sigma, crate::paint::display_list::BlurStyle::Normal);
+    }
+
     // ---- gradient fills -----------------------------------------------------
     // The [`Gradient`] endpoints are `Alignment`s within the shape's bounds (the same
     // spec `BoxDecoration` uses), so a gradient scales with any size. Linear, radial,

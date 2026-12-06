@@ -173,3 +173,49 @@ fn canvas_draws_and_measures_text_like_the_text_widget() {
     let layout = pebbles_render::text::layout_for_test(&mut env2, "ls -la", &mono_style(), &[], None);
     assert_eq!(f64::from(layout.width()), measured.width);
 }
+
+/// `fill_path_blurred` records one blurred fill of the path (a diamond here, which
+/// `BoxShadow` cannot shadow) with the given sigma, colour and the canvas origin applied.
+#[test]
+fn fill_path_blurred_records_a_blurred_fill() {
+    use pebbles_render::paint::display_list::{BlurStyle, Op};
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                center(
+                    canvas(|c: &mut Canvas<'_>| {
+                        let mut d = BezPath::new();
+                        d.move_to((20.0, 0.0));
+                        d.line_to((40.0, 20.0));
+                        d.line_to((20.0, 40.0));
+                        d.line_to((0.0, 20.0));
+                        d.close_path();
+                        c.fill_path_blurred(&d, 6.0, palette::BLACK);
+                    })
+                    .width(40.0)
+                    .height(40.0),
+                )
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(400.0, 400.0));
+    let mut scene = pebbles_render::Scene::new();
+    ui.paint(&mut env, &mut scene);
+    let found: Vec<_> = scene
+        .ops()
+        .iter()
+        .filter_map(|o| match o {
+            Op::BlurredFill { sigma, blur_style, color, transform, .. } => Some((*sigma, *blur_style, *color, *transform)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one blurred fill");
+    assert_eq!(found[0].0, 6.0);
+    assert_eq!(found[0].1, BlurStyle::Normal);
+    assert_eq!(found[0].2, palette::BLACK);
+    assert_eq!(found[0].3.translation().x, 180.0, "painted at the canvas origin (centred in 400)");
+}
