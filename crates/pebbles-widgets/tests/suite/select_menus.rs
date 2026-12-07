@@ -387,7 +387,9 @@ fn submenu_flips_left_when_the_right_edge_is_full() {
 }
 
 fn closed_select_root(arrows_open: bool) -> impl IntoWidget {
-    OverlayHost::wrap(column(vec![select(["Apple", "Cherry"]).width(220.0).arrows_open(arrows_open).into_widget()]))
+    OverlayHost::wrap(column(vec![
+        select(["Apple", "Cherry"]).width(220.0).arrows_open(arrows_open).into_widget(),
+    ]))
 }
 fn root_arrows_open() -> impl IntoWidget {
     closed_select_root(true)
@@ -403,7 +405,13 @@ fn focused_select(arrows_open: bool) -> (Ui, TextEnv, Size) {
     pebbles_widgets::Theme::tailwind().make_current();
     let mut env = TextEnv::new();
     let win = Size::new(400.0, 400.0);
-    ui.mount_root(View::new(palette::WHITE, if arrows_open { component(root_arrows_open) } else { component(root_arrows_closed) }).into_widget());
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            if arrows_open { component(root_arrows_open) } else { component(root_arrows_closed) },
+        )
+        .into_widget(),
+    );
     ui.layout(&mut env, win);
     frame(&mut ui, &mut env, win);
     ui.focus_move(true); // Tab onto the closed select
@@ -470,7 +478,10 @@ fn editor_joins_focus_order_and_tab_moves_on() {
 thread_local! { static FOCUS_LOG: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) }; }
 fn root_focus_cb() -> impl IntoWidget {
     OverlayHost::wrap(column(vec![
-        select(["A"]).width(100.0).on_focus_change(|f| FOCUS_LOG.with(|l| l.borrow_mut().push(f))).into_widget(),
+        select(["A"])
+            .width(100.0)
+            .on_focus_change(|f| FOCUS_LOG.with(|l| l.borrow_mut().push(f)))
+            .into_widget(),
     ]))
 }
 

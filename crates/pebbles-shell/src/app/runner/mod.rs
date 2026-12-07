@@ -1859,7 +1859,12 @@ impl BlockWatch {
     fn new(what: &'static str) -> Self {
         // A frame gets the whole 60 Hz frame budget; any other callback 8 ms.
         let budget = if what == "a frame" { FRAME_BUDGET } else { BLOCK_BUDGET };
-        BlockWatch { what, budget, t0: pebbles_core::log::dev_mode().then(Instant::now), _mark: crate::watchdog::enter(what) }
+        BlockWatch {
+            what,
+            budget,
+            t0: pebbles_core::log::dev_mode().then(Instant::now),
+            _mark: crate::watchdog::enter(what),
+        }
     }
 }
 

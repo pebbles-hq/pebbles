@@ -85,7 +85,14 @@ impl Canvas<'_> {
     /// shadow of any shape (a diamond, a circle) where `BoxShadow` only does rectangles. The
     /// GPU caches the blurred mask by shape, size and sigma, so repeats cost one draw.
     pub fn fill_path_blurred(&mut self, path: &BezPath, sigma: f32, color: Color) {
-        self.scene.fill_blurred(Fill::NonZero, self.xf(), color, path, sigma, crate::paint::display_list::BlurStyle::Normal);
+        self.scene.fill_blurred(
+            Fill::NonZero,
+            self.xf(),
+            color,
+            path,
+            sigma,
+            crate::paint::display_list::BlurStyle::Normal,
+        );
     }
 
     // ---- gradient fills -----------------------------------------------------

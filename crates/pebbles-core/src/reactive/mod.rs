@@ -1676,9 +1676,9 @@ mod effect_subs_residue {
     /// Disposed effects must not pile up in the `effect_subs` of a signal nobody writes.
     #[test]
     fn dead_effect_ids_are_pruned_on_subscribe() {
-        let s = root::create_root(|_| create_signal(1));
+        let s = create_root(|_| create_signal(1));
         for _ in 0..500 {
-            root::create_root(|d| {
+            create_root(|d| {
                 create_effect(move || {
                     s.get();
                 });

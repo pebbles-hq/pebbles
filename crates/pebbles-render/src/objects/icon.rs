@@ -46,11 +46,11 @@ fn parsed(d: &'static str) -> std::rc::Rc<BezPath> {
     PATH_CACHE.with(|c| {
         let c = &mut *c.borrow_mut();
         let key = d.as_ptr() as usize;
-        if let Some((len, p)) = c.map.get(&key) {
-            if *len == d.len() {
-                c.hits += 1;
-                return p.clone();
-            }
+        if let Some((len, p)) = c.map.get(&key)
+            && *len == d.len()
+        {
+            c.hits += 1;
+            return p.clone();
         }
         c.misses += 1;
         if c.map.len() >= PATH_CACHE_CAP {

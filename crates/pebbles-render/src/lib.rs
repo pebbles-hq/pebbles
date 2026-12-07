@@ -52,7 +52,7 @@ pub use fonts::{
 };
 pub use object::{HitBehavior, RenderObject, SemanticsFlag};
 pub use objects::{
-    Canvas, Cursor, FlexParentData, FontFeature, FontVariation, IconData, IconKind, IconPrim, set_icon_override, ParagraphStyle,
+    Canvas, Cursor, FlexParentData, FontFeature, FontVariation, IconData, IconKind, IconPrim, ParagraphStyle,
     Placeholder, PlaceholderAlignment, PointerButton, PointerEvent, PointerScrollEvent,
     PointerSignalCallback, RefreshState, RenderAlign, RenderAspectRatio, RenderBackdropFilter,
     RenderBaseline, RenderBoundary, RenderCanvas, RenderClipOval, RenderClipPath, RenderClipRRect,
@@ -66,7 +66,7 @@ pub use objects::{
     RenderTransform, RenderView, RenderWrap, ScrollEvent, ScrollHandle, ScrollMetrics, ScrollNotification,
     ScrollPhysics, ScrollUnit, ScrollbarPolicy, ScrollbarStyle, SemanticsNode, SemanticsProps, SemanticsRole,
     SizeFn, StackFit, StackParentData, StrutStyle, TableColumnWidth, TapCallback, TextDecorationStyle,
-    TextFieldStyle, TextShadow, TextSpanStyle, tabler,
+    TextFieldStyle, TextShadow, TextSpanStyle, set_icon_override, tabler,
 };
 pub use text::{SystemFonts, TextCensus, TextEnv, TextLayout, measure_text, monospace_cell};
 pub use tree::{IntrinsicCx, LayoutCx, PaintCx, RenderId, RenderNode, RenderTree};

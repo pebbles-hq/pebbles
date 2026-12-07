@@ -62,8 +62,8 @@ pub mod prelude {
     // render-level styling primitives (for advanced/custom decoration) + events
     pub use pebbles_render::{
         Affine, BezPath, BlendMode, Border, BorderRadius, BorderSide, BoxConstraints, BoxDecoration,
-        BoxShadow, BoxShape, Cursor, Gradient, IconData, IconKind, IconPrim, set_icon_override, Image, ImageFit, PointerButton,
-        PointerEvent, RefreshState, ScrollPhysics, StackFit, tabler,
+        BoxShadow, BoxShape, Cursor, Gradient, IconData, IconKind, IconPrim, Image, ImageFit, PointerButton,
+        PointerEvent, RefreshState, ScrollPhysics, StackFit, set_icon_override, tabler,
     };
 
     // runtime (pebbles-core): reactivity (SolidJS-style) + function components + focus

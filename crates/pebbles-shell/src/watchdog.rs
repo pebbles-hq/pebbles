@@ -145,7 +145,7 @@ fn run() {
     let sh = SHARED.get().expect("started");
     let mut lines: Option<VecDeque<String>> = None;
     let mut last_seq = 0;
-    let mut idle_ticks = 0u32;
+    let mut idle_ticks: u32;
     let mut captured_for = 0u64;
     loop {
         // Park until a callback begins (or a slow one needs logging).
@@ -165,7 +165,8 @@ fn run() {
             flush(sh, &mut lines);
             let mut g = sh.inbox.lock().unwrap_or_else(|e| e.into_inner());
             g.wake = false;
-            let (g, _) = sh.cv.wait_timeout_while(g, TICK, |g| g.slow.is_empty()).unwrap_or_else(|e| e.into_inner());
+            let (g, _) =
+                sh.cv.wait_timeout_while(g, TICK, |g| g.slow.is_empty()).unwrap_or_else(|e| e.into_inner());
             drop(g);
             flush(sh, &mut lines);
             let start = sh.start.load(SeqCst);
@@ -179,7 +180,11 @@ fn run() {
                 }
             }
             last_seq = seq;
-            if start != 0 && captured_for != start && sh.stacks.load(SeqCst) && now_ms().saturating_sub(start) >= STACK_AFTER.as_millis() as u64 {
+            if start != 0
+                && captured_for != start
+                && sh.stacks.load(SeqCst)
+                && now_ms().saturating_sub(start) >= STACK_AFTER.as_millis() as u64
+            {
                 captured_for = start;
                 let label = label_of(sh);
                 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -187,8 +192,14 @@ fn run() {
                 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
                 let note = None;
                 let line = match note {
-                    Some(s) => format!("still running after {} ms  {label}  stack: {s}", now_ms().saturating_sub(start)),
-                    None => format!("still running after {} ms  {label}  (stack capture unavailable)", now_ms().saturating_sub(start)),
+                    Some(s) => format!(
+                        "still running after {} ms  {label}  stack: {s}",
+                        now_ms().saturating_sub(start)
+                    ),
+                    None => format!(
+                        "still running after {} ms  {label}  (stack capture unavailable)",
+                        now_ms().saturating_sub(start)
+                    ),
                 };
                 push(sh, &mut lines, line, unix_secs());
             }
@@ -205,7 +216,18 @@ fn flush(sh: &Shared, lines: &mut Option<VecDeque<String>>) {
 
 fn push(sh: &Shared, lines: &mut Option<VecDeque<String>>, mut line: String, secs: u64) {
     let l = lines.get_or_insert_with(|| {
-        std::fs::read_to_string(&sh.log).map(|s| s.lines().map(str::to_owned).rev().take(MAX_ENTRIES).collect::<Vec<_>>().into_iter().rev().collect()).unwrap_or_default()
+        std::fs::read_to_string(&sh.log)
+            .map(|s| {
+                s.lines()
+                    .map(str::to_owned)
+                    .rev()
+                    .take(MAX_ENTRIES)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect()
+            })
+            .unwrap_or_default()
     });
     line = format!("{} {}", iso(secs), line.replace('\n', " "));
     if line.len() > MAX_LINE {
@@ -250,8 +272,8 @@ fn iso(secs: u64) -> String {
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod stack {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
     use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
 
     const DEPTH: usize = 48;
     static FRAMES: [AtomicUsize; DEPTH] = [const { AtomicUsize::new(0) }; DEPTH];
@@ -282,7 +304,7 @@ mod stack {
             let mut warm = [std::ptr::null_mut::<libc::c_void>(); 4];
             libc::backtrace(warm.as_mut_ptr(), 4); // loads libgcc's unwinder outside any signal
             let mut sa: libc::sigaction = std::mem::zeroed();
-            sa.sa_sigaction = handler as usize;
+            sa.sa_sigaction = handler as *const () as usize;
             sa.sa_flags = libc::SA_RESTART;
             libc::sigemptyset(&mut sa.sa_mask);
             libc::sigaction(libc::SIGRTMIN() + 4, &sa, std::ptr::null_mut()) == 0
@@ -310,7 +332,8 @@ mod stack {
         for f in FRAMES.iter().take(n) {
             let a = f.load(Relaxed);
             let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-            if unsafe { libc::dladdr(a as *const libc::c_void, &mut info) } != 0 && !info.dli_fname.is_null() {
+            if unsafe { libc::dladdr(a as *const libc::c_void, &mut info) } != 0 && !info.dli_fname.is_null()
+            {
                 let file = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy();
                 let file = file.rsplit('/').next().unwrap_or("?");
                 out.push(format!("{file}+{:#x}", a.wrapping_sub(info.dli_fbase as usize)));
@@ -331,7 +354,12 @@ mod tests {
             let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
             if comm.trim() == "pb-watchdog" {
                 let st = std::fs::read_to_string(e.path().join("status")).ok()?;
-                let v = |k: &str| st.lines().find_map(|l| l.strip_prefix(k)).and_then(|x| x.trim().parse::<u64>().ok()).unwrap_or(0);
+                let v = |k: &str| {
+                    st.lines()
+                        .find_map(|l| l.strip_prefix(k))
+                        .and_then(|x| x.trim().parse::<u64>().ok())
+                        .unwrap_or(0)
+                };
                 return Some(v("voluntary_ctxt_switches:") + v("nonvoluntary_ctxt_switches:"));
             }
         }
@@ -379,7 +407,9 @@ mod tests {
             panic!("freezes.log: {:?}", std::fs::read_to_string(&log));
         };
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        wait_for(&|s| s.lines().any(|l| l.contains("open capture") && l.contains("stack: ") && l.contains('+')));
+        wait_for(&|s| {
+            s.lines().any(|l| l.contains("open capture") && l.contains("stack: ") && l.contains('+'))
+        });
         wait_for(&|s| s.contains("sleepy callback"));
         let text = std::fs::read_to_string(&log).unwrap();
         let line = text.lines().find(|l| l.contains("sleepy callback")).unwrap();
@@ -404,7 +434,12 @@ mod tests {
         wait_for(&|s| s.lines().count() == MAX_ENTRIES);
         std::thread::sleep(Duration::from_millis(300));
         let s = std::fs::read_to_string(&log).unwrap();
-        assert!(s.lines().count() <= MAX_ENTRIES && s.len() <= MAX_BYTES, "{} lines, {} bytes", s.lines().count(), s.len());
+        assert!(
+            s.lines().count() <= MAX_ENTRIES && s.len() <= MAX_BYTES,
+            "{} lines, {} bytes",
+            s.lines().count(),
+            s.len()
+        );
 
         // (2) idle: the watchdog parks after 1 s and then its context-switch count is frozen.
         std::thread::sleep(Duration::from_millis(1800));

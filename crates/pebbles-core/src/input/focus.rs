@@ -69,9 +69,9 @@ struct FocusManager {
 
 thread_local! {
     /// Whether the last input to touch focus was the keyboard (Tab, a key) rather than a
-    /// pointer press: CSS `:focus-visible`. Widgets that explain themselves on focus (tooltips)
+    /// pointer press: CSS `:focus-visible`. Defaults to true (keyboard modality before any pointer press). Widgets that explain themselves on focus (tooltips)
     /// show only for keyboard focus, so clicking a button doesn't pop its hint.
-    static KEYBOARD_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static KEYBOARD_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Primary presses seen so far; a delayed hint armed before a press is stale after it.
     static PRESSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MGR: RefCell<Option<FocusManager>> = const { RefCell::new(None) };
@@ -80,7 +80,7 @@ thread_local! {
 /// The reactive mirror of [`KEYBOARD_FOCUS`] (created lazily, app-owned like the focus signal).
 fn kbd_signal() -> Signal<bool> {
     thread_local! { static SIG: std::cell::OnceCell<Signal<bool>> = const { std::cell::OnceCell::new() }; }
-    SIG.with(|s| *s.get_or_init(|| create_root_signal(false)))
+    SIG.with(|s| *s.get_or_init(|| create_root_signal(true)))
 }
 
 fn set_keyboard_focus(v: bool) {
@@ -580,6 +580,16 @@ pub fn focus_move(window: u32, forward: bool) -> bool {
 #[cfg(test)]
 mod focus_visible_tests {
     use super::*;
+
+    /// Before any pointer press the modality is keyboard: programmatic focus shows the ring.
+    #[test]
+    fn defaults_to_visible() {
+        assert!(focus_by_keyboard());
+        let node = FocusNode { window: 0, id: ElementId::default() };
+        set_focus(Some(node.key()));
+        assert!(node.is_focus_visible());
+        set_focus(None);
+    }
 
     /// A pointer press hides the ring; Tab (or a key) shows it again; clearing focus hides it.
     #[test]

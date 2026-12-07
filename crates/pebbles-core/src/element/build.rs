@@ -241,7 +241,9 @@ impl Ui {
                     std::collections::hash_map::Entry::Vacant(e) => {
                         e.insert(old);
                     }
-                    std::collections::hash_map::Entry::Occupied(e) => old_dup_keys.push((e.key().clone(), old)),
+                    std::collections::hash_map::Entry::Occupied(e) => {
+                        old_dup_keys.push((e.key().clone(), old))
+                    }
                 },
                 None => old_unkeyed.push_back(old),
             }

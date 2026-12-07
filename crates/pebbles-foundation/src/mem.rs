@@ -102,6 +102,7 @@ unsafe extern "C" {
 
 /// Take a [`Snapshot`] now.
 pub fn snapshot() -> Snapshot {
+    #[allow(unused_mut)] // only mutated on linux
     let mut s = Snapshot {
         rust_heap: COUNTING.load(Ordering::Relaxed).then(|| LIVE.load(Ordering::Relaxed).max(0) as usize),
         rust_allocs: ALLOCS.load(Ordering::Relaxed),

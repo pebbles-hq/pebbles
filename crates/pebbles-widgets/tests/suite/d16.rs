@@ -186,7 +186,10 @@ fn the_wheel_scrolls_a_side_panel_scroll_view_over_fields_and_selects() {
                         (0..30)
                             .map(|i| match i {
                                 1 => container().height(28.0).child(text_field().value("x")).into_widget(),
-                                3 => container().height(28.0).child(select(["Yes", "No"]).width(200.0)).into_widget(),
+                                3 => container()
+                                    .height(28.0)
+                                    .child(select(["Yes", "No"]).width(200.0))
+                                    .into_widget(),
                                 _ => gap_h(30.0).into_widget(),
                             })
                             .collect::<Vec<_>>()

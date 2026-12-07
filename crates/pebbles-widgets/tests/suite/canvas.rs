@@ -209,7 +209,9 @@ fn fill_path_blurred_records_a_blurred_fill() {
         .ops()
         .iter()
         .filter_map(|o| match o {
-            Op::BlurredFill { sigma, blur_style, color, transform, .. } => Some((*sigma, *blur_style, *color, *transform)),
+            Op::BlurredFill { sigma, blur_style, color, transform, .. } => {
+                Some((*sigma, *blur_style, *color, *transform))
+            }
             _ => None,
         })
         .collect();
