@@ -332,6 +332,28 @@ impl<T> std::fmt::Debug for Signal<T> {
     }
 }
 
+thread_local! {
+    /// Signals currently lent out by `with` / `peek_with` (their value box is held by that call's
+    /// frame, unmoved and unmutated until it returns): nested READS of the same signal borrow it
+    /// through the pointer instead of finding the slot empty.
+    static LENT: RefCell<Vec<(SignalId, *const ())>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The value of `id` lent out by an enclosing `with`, if any.
+fn lent<T: 'static>(id: SignalId) -> Option<*const T> {
+    LENT.with(|l| l.borrow().iter().rev().find(|(i, _)| *i == id).map(|(_, p)| p.cast::<T>()))
+}
+
+/// Clone the value in `slot`, or the one lent out by an enclosing `with`.
+fn read_clone<T: 'static + Clone>(slot: &SignalSlot, id: SignalId) -> Option<T> {
+    match slot.value.downcast_ref::<T>() {
+        Some(v) => Some(v.clone()),
+        // SAFETY: the pointer targets the box an enclosing `with` frame keeps alive and does not
+        // mutate until it returns (pushed after taking the box, popped before restoring it).
+        None => lent::<T>(id).map(|p| unsafe { (*p).clone() }),
+    }
+}
+
 /// Panic message when a signal's value fails to downcast on read. In practice the only
 /// way this fires is a **re-entrant read inside `update`**: `update` temporarily swaps the
 /// value box for a zero-sized placeholder while it runs the mutator (see [`Signal::update`]),
@@ -515,7 +537,7 @@ impl<T: 'static + Clone> Signal<T> {
                  use try_peek() in timers/closures that can fire after unmount"
             );
             self.track_read(rt);
-            rt.signals[self.id].value.downcast_ref::<T>().expect(REENTRANT_READ_MSG).clone()
+            read_clone::<T>(&rt.signals[self.id], self.id).expect(REENTRANT_READ_MSG)
         })
     }
 
@@ -570,7 +592,7 @@ impl<T: 'static + Clone> Signal<T> {
                      use try_peek() in timers/closures that can fire after unmount"
                 )
             });
-            slot.value.downcast_ref::<T>().expect(REENTRANT_READ_MSG).clone()
+            read_clone::<T>(slot, self.id).expect(REENTRANT_READ_MSG)
         })
     }
 
@@ -585,7 +607,7 @@ impl<T: 'static + Clone> Signal<T> {
     /// closure, where the value is temporarily moved out.
     pub fn try_peek(&self) -> Option<T> {
         self.pull_if_memo();
-        with_rt(|rt| rt.signals.get(self.id).map(|s| s.value.downcast_ref::<T>().unwrap().clone()))
+        with_rt(|rt| rt.signals.get(self.id).map(|s| read_clone::<T>(s, self.id).expect(REENTRANT_READ_MSG)))
     }
 
     /// If this signal backs a memo, bring it up to date (Reactively's
@@ -661,8 +683,9 @@ impl<T: 'static + Clone> Signal<T> {
     /// runtime for the call, like [`update`](Self::update), so `f` may freely read and write
     /// OTHER signals).
     ///
-    /// Reading THIS signal inside `f` panics (the value is out; same contract as `update`).
-    /// Writing it inside `f` works: the write wins over the value `f` borrowed.
+    /// Reading THIS signal inside `f` (a nested `with` / `get` / `peek`) works: it borrows the
+    /// same value. Writing it inside `f` works too: the write wins over the value `f` borrowed.
+    /// Only inside an `update` closure of the signal is a read an error (the value is out).
     ///
     /// # Panics
     /// Same as [`get`](Self::get): panics if the signal has been disposed or is read
@@ -690,6 +713,13 @@ impl<T: 'static + Clone> Signal<T> {
             }
             std::mem::replace(&mut rt.signals[self.id].value, Box::new(()))
         });
+        // Nested read of a signal an enclosing `with` already lent out: borrow through it.
+        if !taken.is::<T>()
+            && let Some(p) = lent::<T>(self.id)
+        {
+            // SAFETY: see `read_clone`.
+            return f(unsafe { &*p });
+        }
         // Put the value back even if `f` panics (a caught panic must not leave a hole).
         struct Restore<'a, T: 'static> {
             id: SignalId,
@@ -698,6 +728,9 @@ impl<T: 'static + Clone> Signal<T> {
         }
         impl<T: 'static> Drop for Restore<'_, T> {
             fn drop(&mut self) {
+                LENT.with(|l| {
+                    l.borrow_mut().pop();
+                });
                 if let Some(b) = self.boxed.take() {
                     with_rt(|rt| {
                         if let Some(s) = rt.signals.get_mut(self.id)
@@ -710,10 +743,12 @@ impl<T: 'static + Clone> Signal<T> {
             }
         }
         let mut slot = Some(taken);
+        let value = slot.as_ref().expect("held").downcast_ref::<T>().expect(REENTRANT_READ_MSG) as *const T;
+        LENT.with(|l| l.borrow_mut().push((self.id, value.cast::<()>())));
         let guard = Restore::<T> { id: self.id, boxed: &mut slot, _t: PhantomData };
         let r = {
-            let value = guard.boxed.as_ref().expect("held").downcast_ref::<T>().expect(REENTRANT_READ_MSG);
-            f(value)
+            // SAFETY: the box lives in `slot` (held by `guard`) until after `f` returns.
+            f(unsafe { &*value })
         };
         drop(guard);
         r
@@ -1794,6 +1829,8 @@ mod with_borrows {
     #[test]
     fn with_survives_a_write_to_itself_and_a_panic() {
         let s = create_signal(Counted(vec![1]));
+        // A nested read of the same signal inside `with` borrows the same value.
+        assert_eq!(s.with(|v| s.with(|w| w.0.len() + s.get().0.len() + v.0.len())), 3);
         s.with(|_| s.set(Counted(vec![9, 9])));
         assert_eq!(s.peek().0, vec![9, 9], "a write inside `with` wins");
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.with(|_| panic!("boom"))));
