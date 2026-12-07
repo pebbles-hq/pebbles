@@ -2004,36 +2004,38 @@ fn bounded_root() -> impl IntoWidget {
 
 #[test]
 fn rows_clip_and_scroll_inside_a_bounded_box() {
-    use pebbles_render::RenderScroll;
+    use pebbles_render::RenderList;
     pebbles_widgets::overlay::init();
     let mut h = pebbles_testing::Harness::new().window(300.0, 400.0);
     h.mount(bounded_root);
     h.draw();
+    h.draw(); // the row height is measured in the first layout, applied in the next frame
 
     // The tree is a scroll viewport no taller than the box, with content to scroll.
-    let sid = h.find::<RenderScroll>().expect("the explorer rows sit in a scroll viewport");
+    let sid = h.find::<RenderList>().expect("the explorer rows sit in a scroll viewport");
     let tree = h.ui.render_tree();
     let top = tree.absolute_offset(sid).y;
     let vh = h.size_of(sid).height;
     assert!(vh <= 120.0 + 0.5, "viewport is bounded by the box, got {vh}");
-    let max = h.object::<RenderScroll>(sid).max_offset;
+    let max = {
+        let l = h.object::<RenderList>(sid);
+        (l.content_extent - l.viewport()).max(0.0)
+    };
     assert!(max > 0.0, "30 rows overflow a 120 px box, so the tree scrolls (max_offset {max})");
 
     // The heading below starts after the box, not under the overflowing rows.
     let below = h.find_all_text("below")[0];
     assert!(tree.absolute_offset(below).y >= top + vh - 0.5, "the next sibling sits below the viewport");
 
-    // The last row is outside the viewport (clipped) before scrolling…
-    let last = h.find_all_text("file29.txt")[0];
-    let y0 = tree.absolute_offset(last).y;
-    assert!(y0 >= top + vh, "the last row starts below the viewport before scrolling ({y0})");
+    // The last row is outside the viewport: the list is virtual, so it isn't even built…
+    assert!(h.find_all_text("file29.txt").is_empty(), "rows far below the viewport are not built");
 
     // …and a wheel scroll over the tree brings it into view.
     h.scroll(Offset::new(100.0, top + 20.0), 10_000.0);
     h.settle();
     h.draw();
     let tree = h.ui.render_tree();
-    let off = h.object::<RenderScroll>(sid).offset;
+    let off = h.object::<RenderList>(sid).offset;
     assert!((off - max).abs() < 1.0, "scrolled to the end (offset {off}, max {max})");
     let last = h.find_all_text("file29.txt")[0];
     let y1 = tree.absolute_offset(last).y;
@@ -2065,10 +2067,10 @@ fn reveal_root() -> impl IntoWidget {
 
 /// (viewport top, viewport height, scroll offset).
 fn viewport(h: &pebbles_testing::Harness) -> (f64, f64, f64) {
-    use pebbles_render::RenderScroll;
-    let sid = h.find::<RenderScroll>().expect("scroll viewport");
+    use pebbles_render::RenderList;
+    let sid = h.find::<RenderList>().expect("scroll viewport");
     let top = h.ui.render_tree().absolute_offset(sid).y;
-    (top, h.size_of(sid).height, h.object::<RenderScroll>(sid).offset)
+    (top, h.size_of(sid).height, h.object::<RenderList>(sid).offset)
 }
 
 /// Whether the row labelled `name` is fully inside the viewport.
@@ -2198,12 +2200,12 @@ fn new_file_input_is_scrolled_into_view() {
 
 #[test]
 fn decoration_badges_stay_clear_of_the_scrollbar() {
-    use pebbles_render::RenderScroll;
+    use pebbles_render::RenderList;
     pebbles_widgets::overlay::init();
     let mut h = pebbles_testing::Harness::new().window(300.0, 400.0);
     h.mount(reveal_root);
     h.draw();
-    let sid = h.find::<RenderScroll>().unwrap();
+    let sid = h.find::<RenderList>().unwrap();
     let tree = h.ui.render_tree();
     let right = tree.absolute_offset(sid).x + h.size_of(sid).width;
     let sb = pebbles_render::ScrollbarStyle::default();
@@ -2390,4 +2392,151 @@ fn folder_items_are_one_row_that_act_on_their_folder() {
     ex.delete_permanently(&[start]).unwrap();
     assert!(!dir.join("Start.item").exists(), "deleted as a whole");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// ---------------------------------------------------------------------------
+// Virtual rows: a big tree costs a viewport, not the tree
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static BIG_EX: RefCell<Option<pebbles_widgets::FileExplorer>> = const { RefCell::new(None) };
+    /// Rows rendered (the decoration hook runs once per row render).
+    static BIG_RENDERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// 20 folders × 30 files (620 rows once expanded) in a 400 px explorer.
+fn big_root() -> impl IntoWidget {
+    let mut t = FileTree::new();
+    for d in 0..20 {
+        let dir = t.insert(None, FsKind::Folder, format!("dir{d:02}"));
+        for i in 0..30 {
+            t.insert(Some(dir), FsKind::File, format!("f{d:02}_{i:02}.txt"));
+        }
+    }
+    let ex = file_explorer(create_signal(t));
+    ex.expand_all();
+    ex.set_decorations(|_| {
+        BIG_RENDERS.with(|c| c.set(c.get() + 1));
+        // Some for folders too: no walk over their descendants.
+        Some(pebbles_widgets::Decoration::default())
+    });
+    BIG_EX.with(|c| *c.borrow_mut() = Some(ex));
+    OverlayHost::wrap(container().height(400.0).child(ex.tree()))
+}
+
+fn built_rows(h: &pebbles_testing::Harness) -> usize {
+    (0..20)
+        .map(|d| {
+            let dir = usize::from(!h.find_all_text(&format!("dir{d:02}")).is_empty());
+            dir + (0..30).filter(|i| !h.find_all_text(&format!("f{d:02}_{i:02}.txt")).is_empty()).count()
+        })
+        .sum::<usize>()
+}
+
+#[test]
+fn big_tree_builds_only_the_viewport_and_folds_cheaply() {
+    pebbles_widgets::overlay::init();
+    pebbles_core::focus::init();
+    let mut h = pebbles_testing::Harness::new().window(300.0, 500.0);
+    h.mount(big_root);
+    h.draw();
+    h.draw(); // the row height is measured in the first layout, applied in the next frame
+    let ex = BIG_EX.with(|c| c.borrow().unwrap());
+    assert!(ex.visible_rows().len() >= 600, "the tree has {} rows", ex.visible_rows().len());
+
+    // Only about a viewport of rows exists (400 px / ~21 px ≈ 19, plus the build margin).
+    let built = built_rows(&h);
+    let initial = BIG_RENDERS.with(std::cell::Cell::get);
+    assert!(initial < 150, "{initial} row renders for the first screen");
+    assert!(built > 25 && built < 60, "{built} rows built for a 600-row tree");
+
+    // Folding the first folder re-renders a bounded number of rows (the visible ones; the
+    // decoration hook runs a few times per row render), not the 600 the old recursive
+    // column re-laid out.
+    let dir0 = ex.visible_rows()[0];
+    BIG_RENDERS.with(|c| c.set(0));
+    ex.toggle_folder(dir0);
+    h.draw();
+    let after_fold = BIG_RENDERS.with(std::cell::Cell::get);
+    assert!(after_fold < 150, "folding re-rendered {after_fold} rows");
+    assert_eq!(ex.visible_rows().len(), 620 - 30, "the folder's 30 files left the list");
+    BIG_RENDERS.with(|c| c.set(0));
+    ex.toggle_folder(dir0);
+    h.draw();
+    let after_unfold = BIG_RENDERS.with(std::cell::Cell::get);
+    assert!(after_unfold < 150, "unfolding re-rendered {after_unfold} rows");
+
+    // Selecting a far row re-renders a couple of rows, and revealing it scrolls it in.
+    let far = ex.visible_rows()[500];
+    BIG_RENDERS.with(|c| c.set(0));
+    ex.select_only(far);
+    ex.scroll_into_view(far);
+    h.draw();
+    h.draw();
+    let after_select = BIG_RENDERS.with(std::cell::Cell::get);
+    assert!(after_select < 150, "selecting + revealing re-rendered {after_select} rows");
+    let (_, vh, off) = viewport(&h);
+    assert!(off > 500.0 * 20.0 - vh, "scrolled to row 500 (offset {off})");
+    assert!(built_rows(&h) < 60, "still only a viewport of rows after the jump");
+}
+
+fn unbounded_root() -> impl IntoWidget {
+    let mut t = FileTree::new();
+    for i in 0..5 {
+        t.insert(None, FsKind::File, format!("file{i}.txt"));
+    }
+    let ex = file_explorer(create_signal(t));
+    // A column hands its child an UNBOUNDED height: the rows shrink-wrap.
+    column(vec![ex.tree().into_widget(), pebbles_widgets::text("below").into_widget()])
+        .cross_axis_alignment(CrossAxisAlignment::Stretch)
+}
+
+#[test]
+fn rows_shrink_wrap_in_an_unbounded_height() {
+    pebbles_widgets::overlay::init();
+    let mut h = pebbles_testing::Harness::new().window(300.0, 400.0);
+    h.mount(unbounded_root);
+    h.draw();
+    h.draw();
+    let y = |n: &str| h.ui.render_tree().absolute_offset(h.find_all_text(n)[0]).y;
+    let rh = y("file1.txt") - y("file0.txt");
+    assert!(rh > 10.0, "row height {rh}");
+    let gap = y("below") - y("file4.txt");
+    assert!(gap < 3.0 * rh, "'below' sits right under the 5 rows, not under a filled window ({gap})");
+}
+
+thread_local! {
+    static EFFECT_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn reveal_effect_root() -> impl IntoWidget {
+    let mut t = FileTree::new();
+    let dir = t.insert(None, FsKind::Folder, "dir");
+    let f = t.insert(Some(dir), FsKind::File, "a.txt");
+    let ex = file_explorer(create_signal(t));
+    RV_EX.with(|c| *c.borrow_mut() = Some(ex));
+    // An app effect that reveals a row (auto-reveal of the active editor's file): it must not
+    // subscribe to the tree state it reads and changes, or it re-runs itself forever.
+    pebbles_core::create_effect(move || {
+        EFFECT_RUNS.with(|c| c.set(c.get() + 1));
+        ex.expanded().update(|e| {
+            e.insert(dir);
+        });
+        ex.scroll_into_view(f);
+    });
+    container().height(200.0).child(ex.tree())
+}
+
+#[test]
+fn a_reveal_effect_does_not_subscribe_to_the_tree() {
+    pebbles_widgets::overlay::init();
+    let mut h = pebbles_testing::Harness::new().window(300.0, 300.0);
+    h.mount(reveal_effect_root);
+    h.draw();
+    let ex = RV_EX.with(|c| c.borrow().unwrap());
+    let runs = EFFECT_RUNS.with(std::cell::Cell::get);
+    ex.expanded().update(std::collections::HashSet::clear);
+    h.draw();
+    h.draw();
+    assert_eq!(EFFECT_RUNS.with(std::cell::Cell::get), runs, "the effect re-ran after a fold ({runs} runs)");
 }

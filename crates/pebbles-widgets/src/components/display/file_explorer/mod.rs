@@ -115,6 +115,7 @@ use pebbles_core::{Signal, animated, component_props, create_shortcut_if, create
 
 mod caps;
 mod deco;
+mod flat;
 mod icons;
 mod items;
 mod keys;
@@ -136,7 +137,6 @@ pub use tree::pick_folder;
 pub use tree::{FileTree, FsKind, FsNode, natural_cmp};
 pub use virt::FileRow;
 
-use node::node_widget;
 use tree::{copy_path, read_dir};
 
 // ---------------------------------------------------------------------------
@@ -251,14 +251,11 @@ pub struct FileExplorer {
     pub(super) filter: Signal<String>,
     /// Filesystem mode: which disk entries to load (see [`set_load_filter`](Self::set_load_filter)).
     pub(super) load_filter: Signal<Option<LoadFilter>>,
-    /// The rows' scroll viewport (reveal = minimal scroll to a row).
-    pub(super) scroll: Signal<pebbles_render::ScrollHandle>,
+    /// The rows' scroll position (reveal = minimal scroll to a row).
+    pub(super) scroll: crate::widgets::ScrollController,
     /// The measured height of one row (all rows share the style), from the
     /// last layout; `0` until laid out.
     pub(super) row_extent: Signal<f64>,
-    /// Bumped by every reveal so the tree re-lays out and the viewport applies
-    /// the queued scroll even when nothing else changed.
-    pub(super) scroll_req: Signal<u64>,
     /// Expandable files: hooks, the rows inside each file, folded groups (see [`virt`]).
     pub(super) file_rows_cfg: Signal<virt::FileRows>,
     pub(super) file_rows: Signal<virt::RowsMap>,
@@ -397,9 +394,11 @@ pub fn file_explorer(tree: Signal<FileTree>) -> FileExplorer {
         active: create_signal(None),
         filter: create_signal(String::new()),
         load_filter: create_signal(None),
-        scroll: create_signal(pebbles_render::ScrollHandle::new()),
+        scroll: {
+            let offset = create_signal(0.0_f64);
+            crate::widgets::ScrollController::from_parts(offset.raw_id(), offset)
+        },
         row_extent: create_signal(0.0),
-        scroll_req: create_signal(0),
         file_rows_cfg: create_signal(virt::FileRows::default()),
         file_rows: create_signal(std::collections::HashMap::new()),
         file_rows_collapsed: create_signal(HashSet::new()),
@@ -584,39 +583,8 @@ impl FileExplorer {
     }
 
     fn visible_ids(&self) -> Vec<u64> {
-        let q = self.filter.peek().trim().to_lowercase();
-        let compact = self.compact.peek();
-        let walk = |nodes: &[FsNode], expanded: &HashSet<u64>, out: &mut Vec<u64>| {
-            fn go(
-                ex: &FileExplorer,
-                compact: bool,
-                nodes: &[FsNode],
-                expanded: &HashSet<u64>,
-                q: &str,
-                anc: bool,
-                out: &mut Vec<u64>,
-            ) {
-                for n in nodes {
-                    if !filter_keeps(n, q, anc) {
-                        continue;
-                    }
-                    // Compact folders: the chain is ONE row (its last folder).
-                    let chain = if compact && q.is_empty() { ex.compact_chain(n) } else { vec![n.clone()] };
-                    let last = chain.last().expect("non-empty");
-                    out.push(last.id);
-                    let open =
-                        if q.is_empty() { chain.iter().all(|c| expanded.contains(&c.id)) } else { true };
-                    if last.kind == FsKind::Folder && open && ex.folder_item(last.id).is_none() {
-                        go(ex, compact, &last.children, expanded, q, anc || name_matches(n, q), out);
-                    }
-                }
-            }
-            go(self, compact, nodes, expanded, &q, false, out);
-        };
-        let mut out = Vec::new();
-        let root = self.tree.peek().root.clone();
-        walk(&root, &self.expanded.peek(), &mut out);
-        out
+        // Untracked: called from handlers and effects (reveal), which must not subscribe to the tree.
+        pebbles_core::untrack(|| self.flatten(false).iter().filter_map(flat::Entry::node_id).collect())
     }
 
     pub fn select_only(&self, id: u64) {
@@ -773,17 +741,39 @@ impl FileExplorer {
     /// above the viewport aligns to the top, one below to the bottom). A no-op
     /// for a row that isn't on screen (collapsed away or filtered out).
     pub fn scroll_into_view(&self, id: u64) {
-        let Some(idx) = self.visible_ids().iter().position(|&v| v == id) else { return };
-        let mut h = self.row_extent.peek();
-        if h <= 0.0 {
-            // Not laid out yet: estimate from the style.
-            let st = self.style();
-            h = st.row_height.unwrap_or(st.font_size * 1.4 + st.row_padding.top + st.row_padding.bottom);
-        }
-        let top = idx as f64 * h;
-        let sc = self.scroll.peek().clone();
-        sc.ensure_visible(top, top + h, 0.0);
-        self.scroll_req.update(|n| *n = n.wrapping_add(1));
+        // Untracked: effects (auto-reveal) call this and must not subscribe to the tree they change.
+        pebbles_core::untrack(|| self.scroll_into_view_untracked(id));
+    }
+
+    fn scroll_into_view_untracked(&self, id: u64) {
+        let Some(idx) = self.flatten(true).iter().position(|e| e.node_id() == Some(id)) else { return };
+        let h = self.list_extent();
+        let (top, bottom) = (idx as f64 * h, (idx + 1) as f64 * h);
+        let sc = self.scroll;
+        let off = sc.offset();
+        let vp = pebbles_render::scroll_metrics::get(sc.id()).map_or(0.0, |m| m.viewport);
+        let target = if vp <= 0.0 {
+            // Not laid out yet — just aim the row near the top.
+            top
+        } else if top < off {
+            top
+        } else if bottom > off + vp {
+            bottom - vp
+        } else {
+            return;
+        };
+        // Clamped to the content when the list next renders.
+        sc.offset_signal().set(target.max(0.0));
+    }
+
+    /// The one fixed row height of the list: the style's, else the measured one
+    /// (estimated from the style until the first layout).
+    fn list_extent(&self) -> f64 {
+        let st = self.style();
+        st.row_height.unwrap_or_else(|| {
+            let m = self.row_extent.get();
+            if m > 0.0 { m } else { st.font_size * 1.4 + st.row_padding.top + st.row_padding.bottom }
+        })
     }
 
     /// Reveal the active (keyboard-focus) row — see [`scroll_into_view`](Self::scroll_into_view).
@@ -1005,69 +995,100 @@ impl FileExplorer {
         if self.is_container(h) { Some(h) } else { self.tree.peek().parent_of(h) }
     }
 
+    /// The rows live in their own component so a fold, selection-structure or filter
+    /// change re-renders the list, never the caller.
     fn tree_inner(self) -> AnyWidget {
-        let model = self.tree.get();
-        let _ = self.scroll_req.get(); // re-lay out on a reveal request
-        let q = self.filter.get().trim().to_lowercase();
-        let mut kids: Vec<AnyWidget> = Vec::new();
-        for node in &model.root {
-            if !filter_keeps(node, &q, false) {
-                continue;
-            }
-            kids.push(node_widget(&self, node, 0, false, &q));
+        component_props(render_tree, self).into_widget()
+    }
+
+    /// A probe row (invisible, loose-sized) that reports the natural height of one row —
+    /// every row shares the style, so the list's one fixed extent is this.
+    fn extent_sample(&self) -> AnyWidget {
+        let st = self.style();
+        let mut label = text("Ag").size(st.font_size as f32);
+        if let Some(f) = &st.font_family {
+            label = label.font_family(f.clone());
         }
-        if kids.is_empty() {
-            let hint = if q.is_empty() { "Empty — add a file or folder." } else { "No matches." };
-            kids.push(Padding::new(EdgeInsets::all(12.0), muted(hint)).into_widget());
-        }
-        // The rows live in a vertical scroll viewport (VS Code): in a bounded box
-        // they are clipped to it and scroll; `fill_viewport` keeps the empty space
-        // below the last row part of the explorer (right-click there = New
-        // File/New Folder; drop there = move to root). With an unbounded height
-        // the viewport shrink-wraps the rows.
-        let rows =
-            column(kids).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min);
-        // Every row shares the style, so one row = the rows' natural height /
-        // the visible count (what `scroll_into_view` multiplies by the index).
-        // Measured inside a loose column so `fill_viewport` can't inflate it.
-        let n_rows = self.visible_ids().len();
+        let sample = Container::new().padding(st.row_padding).child(
+            row(children![
+                icon(IconKind::ChevronRight).size(st.twistie_size),
+                gap_w(4.0),
+                Container::new().width(st.icon_size).height(st.icon_size),
+                gap_w(6.0),
+                label
+            ])
+            .main_axis_size(MainAxisSize::Min),
+        );
         let row_extent = self.row_extent;
-        let rows = crate::widgets::extent_probe(
+        let probe = crate::widgets::extent_probe(
             pebbles_foundation::Axis::Vertical,
             move |h| {
-                if n_rows > 0 {
-                    row_extent.set(h / n_rows as f64);
+                // Only a real change re-renders (layout reports on every re-render).
+                if (row_extent.peek() - h).abs() > 0.5 {
+                    row_extent.set(h);
                 }
             },
-            rows,
+            crate::widgets::ignore_pointer(crate::widgets::opacity(0.0, sample)),
         );
-        let rows = column(vec![rows.into_widget()])
+        crate::widgets::Positioned::new(probe).top(0.0).left(0.0).right(0.0).into_widget()
+    }
+}
+
+fn render_tree(this: &FileExplorer) -> AnyWidget {
+    let this = *this;
+    let q = this.filter.get().trim().to_lowercase();
+    let entries = this.flatten(true);
+    // The rows are a flat virtual list (VS Code): only the viewport's rows exist, so a
+    // fold costs the visible rows, not the tree. It fills its box, so the empty space
+    // below the last row stays part of the explorer (right-click there = New
+    // File/New Folder; drop there = move to root).
+    let body: AnyWidget = if entries.is_empty() {
+        let hint = if q.is_empty() { "Empty — add a file or folder." } else { "No matches." };
+        let rows = column(vec![Padding::new(EdgeInsets::all(12.0), muted(hint)).into_widget()])
             .cross_axis_alignment(CrossAxisAlignment::Stretch)
             .main_axis_size(MainAxisSize::Min);
-        let body = crate::widgets::SingleChildScrollView::vertical(rows)
+        crate::widgets::SingleChildScrollView::vertical(rows)
             .fill_viewport(true)
             .scrollbar(rows_scrollbar())
-            .controller(self.scroll.peek().clone());
-
-        // Empty-space right-click → New File / New Folder; empty-space drop
-        // (while dragging) → move to the root.
-        // Every hover region under the pointer gets events (rows sit inside this one), so
-        // the root is the drop target only while no row has claimed it.
-        let root_gesture = GestureDetector::new(body)
-            .on_hover_move({
-                move || {
-                    // Only over EMPTY space: any row under the pointer (a
-                    // file, the dragged row itself) is not a root drop.
-                    let want = self.dragging.peek()
-                        && self.drop_target.peek().is_none()
-                        && self.row_hover.peek().is_none()
-                        && self.drop_ok(None);
-                    if self.root_drop.peek() != want {
-                        self.root_drop.set(want);
-                    }
+            .into_widget()
+    } else {
+        let extent = this.list_extent();
+        let n = entries.len();
+        let entries = Rc::new(entries);
+        let keys = entries.clone();
+        let list = crate::widgets::ListView::builder(n, extent, move |i| entries[i].widget(&this))
+            .item_key(move |i| keys[i].key())
+            .scrollbar(rows_scrollbar())
+            .controller(this.scroll)
+            .cache_extent(extent);
+        if this.style().row_height.is_some() {
+            list.into_widget()
+        } else {
+            // Until the first measurement the rows sit at an estimated extent: keep that
+            // frame invisible, so the rows never visibly jump to the measured spacing.
+            let shown = if this.row_extent.get() > 0.0 { 1.0 } else { 0.0 };
+            crate::widgets::stack(children![crate::widgets::opacity(shown, list), this.extent_sample()])
+                .into_widget()
+        }
+    };
+    // Empty-space right-click → New File / New Folder; empty-space drop
+    // (while dragging) → move to the root.
+    // Every hover region under the pointer gets events (rows sit inside this one), so
+    // the root is the drop target only while no row has claimed it.
+    let root_gesture = GestureDetector::new(body)
+        .on_hover_move({
+            move || {
+                // Only over EMPTY space: any row under the pointer (a
+                // file, the dragged row itself) is not a root drop.
+                let want = this.dragging.peek()
+                    && this.drop_target.peek().is_none()
+                    && this.row_hover.peek().is_none()
+                    && this.drop_ok(None);
+                if this.root_drop.peek() != want {
+                    this.root_drop.set(want);
                 }
-            })
-            .on_hover_exit(move || self.root_drop.set(false));
-        self.with_menu(root_gesture.into_widget(), None, None)
-    }
+            }
+        })
+        .on_hover_exit(move || this.root_drop.set(false));
+    this.with_menu(root_gesture.into_widget(), None, None)
 }

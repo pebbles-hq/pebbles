@@ -59,15 +59,23 @@ impl RenderWidget for Stack {
 pub struct Positioned {
     data: StackParentData,
     child: Option<AnyWidget>,
+    key: Option<pebbles_core::Key>,
 }
 
 impl Positioned {
     pub fn new(child: impl pebbles_core::IntoWidget) -> Self {
-        Positioned { data: StackParentData::default(), child: Some(child.into_widget()) }
+        Positioned { data: StackParentData::default(), child: Some(child.into_widget()), key: None }
     }
     /// Pin to all four edges (fills the stack).
     pub fn fill(child: impl pebbles_core::IntoWidget) -> Self {
         Positioned::new(child).left(0.0).top(0.0).right(0.0).bottom(0.0)
+    }
+    /// Reconcile this child by `key` instead of by position, so it keeps its element (state,
+    /// memoised subtree) when siblings are inserted, removed or scrolled past.
+    #[must_use]
+    pub fn key(mut self, key: impl Into<pebbles_core::Key>) -> Self {
+        self.key = Some(key.into());
+        self
     }
     pub fn left(mut self, v: f64) -> Self {
         self.data.left = Some(v);
@@ -95,7 +103,7 @@ impl Positioned {
     }
 }
 
-pebbles_core::parent_data_widget!(Positioned);
+pebbles_core::parent_data_widget!(Positioned, key = key);
 
 impl ParentDataWidget for Positioned {
     fn take_child(&mut self) -> Option<AnyWidget> {

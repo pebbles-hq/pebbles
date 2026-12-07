@@ -139,7 +139,13 @@ impl RenderList {
 
 impl RenderObject for RenderList {
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
-        let viewport = constraints.biggest();
+        let mut viewport = constraints.biggest();
+        // An unbounded main axis (a list in a shrink-wrapping parent) wraps its content.
+        match self.axis {
+            Axis::Vertical if !viewport.height.is_finite() => viewport.height = self.content_extent,
+            Axis::Horizontal if !viewport.width.is_finite() => viewport.width = self.content_extent,
+            _ => {}
+        }
         let cross = match self.axis {
             Axis::Vertical => viewport.width,
             Axis::Horizontal => viewport.height,

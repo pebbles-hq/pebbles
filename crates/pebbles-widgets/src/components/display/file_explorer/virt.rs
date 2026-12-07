@@ -153,31 +153,25 @@ impl FileExplorer {
     }
 }
 
-/// The rows inside the expanded file `path`, at `depth`.
-pub(super) fn file_rows_widget(explorer: &FileExplorer, path: PathBuf, depth: usize) -> AnyWidget {
+/// Append the rows inside the expanded file `path` (at `depth`) to the flat list.
+pub(super) fn push_file_entries(
+    explorer: &FileExplorer,
+    path: PathBuf,
+    depth: usize,
+    out: &mut Vec<flat::Entry>,
+) {
     let rows = explorer.file_rows.with(|m| m.get(&path).cloned());
-    let mut out: Vec<AnyWidget> = Vec::new();
     match rows {
-        None => out.push(
-            component_props(
-                render_file_row,
-                RowP {
-                    explorer: *explorer,
-                    path,
-                    row: FileRow::new("", "Loading…"),
-                    depth,
-                    key: String::new(),
-                    muted: true,
-                },
-            )
-            .into_widget(),
-        ),
-        Some(rows) => push_rows(explorer, &path, &rows, depth, "", &mut out),
+        None => out.push(flat::Entry::File(Box::new(RowP {
+            explorer: *explorer,
+            path,
+            row: FileRow::new("", "Loading…"),
+            depth,
+            key: String::new(),
+            muted: true,
+        }))),
+        Some(rows) => push_rows(explorer, &path, &rows, depth, "", out),
     }
-    column(out)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .main_axis_size(MainAxisSize::Min)
-        .into_widget()
 }
 
 fn push_rows(
@@ -186,35 +180,37 @@ fn push_rows(
     rows: &[FileRow],
     depth: usize,
     parent: &str,
-    out: &mut Vec<AnyWidget>,
+    out: &mut Vec<flat::Entry>,
 ) {
     for r in rows {
         let key = format!("{parent}/{}", r.tag);
         let collapsed = explorer.file_rows_collapsed.with(|c| c.contains(&(path.to_path_buf(), key.clone())));
-        out.push(
-            crate::widgets::keyed(
-                key.clone(),
-                component_props(
-                    render_file_row,
-                    RowP {
-                        explorer: *explorer,
-                        path: path.to_path_buf(),
-                        row: r.clone(),
-                        depth,
-                        key: key.clone(),
-                        muted: false,
-                    },
-                ),
-            )
-            .into_widget(),
-        );
+        out.push(flat::Entry::File(Box::new(RowP {
+            explorer: *explorer,
+            path: path.to_path_buf(),
+            row: r.clone(),
+            depth,
+            key: key.clone(),
+            muted: false,
+        })));
         if !r.children.is_empty() && !collapsed {
             push_rows(explorer, path, &r.children, depth + 1, &key, out);
         }
     }
 }
 
-struct RowP {
+/// A row inside a file: the file and the row's identity within it.
+pub(super) fn file_row_key(p: &RowP) -> String {
+    format!("{}{}", p.path.display(), p.key)
+}
+
+/// One row inside a file as its own component (the list keys it by [`file_row_key`]).
+pub(super) fn file_row_widget(p: &RowP) -> AnyWidget {
+    component_props(render_file_row, p.clone()).into_widget()
+}
+
+#[derive(Clone)]
+pub(super) struct RowP {
     explorer: FileExplorer,
     path: PathBuf,
     row: FileRow,

@@ -6,49 +6,29 @@
 use super::*;
 use pebbles_core::{component_memo, create_memo};
 
-/// Props for one tree node.
-pub(super) struct NodeProps {
-    pub(super) explorer: FileExplorer,
-    /// The compact chain the node's row shows (its identity is the LAST node).
-    chain: Vec<FsNode>,
-    pub(super) depth: usize,
-    /// Filtering: an ancestor's name already matched (this subtree stays whole).
-    pub(super) anc_match: bool,
-    filtering: bool,
-}
-
-/// The tree node for `node`: a component KEYED by its row identity (the compact
-/// chain's ids and whether a filter is on), so the per-node memos below always describe
-/// the node they were made for — positional reuse would hand a shifted row another
-/// node's memos.
-pub(super) fn node_widget(
-    explorer: &FileExplorer,
-    node: &FsNode,
-    depth: usize,
-    anc_match: bool,
-    q: &str,
-) -> AnyWidget {
+/// A row's identity: its compact chain's ids and whether a filter is on — so the per-row
+/// memos always describe the node they were made for, however the rows shift.
+pub(super) fn row_key(chain: &[FsNode], filtering: bool) -> u64 {
     use std::hash::{Hash, Hasher};
-    let filtering = !q.is_empty();
-    // Compact folders: a single-child folder chain renders as one row whose
-    // identity is its LAST folder, labelled `a/b/c`.
-    let explorer = *explorer;
-    let chain = if filtering { vec![node.clone()] } else { explorer.compact_chain(node) };
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    for c in &chain {
+    for c in chain {
         c.id.hash(&mut h);
     }
     filtering.hash(&mut h);
-    crate::widgets::keyed(
-        h.finish(),
-        component_memo(render_node, NodeProps { explorer, chain, depth, anc_match, filtering }),
-    )
-    .into_widget()
+    h.finish()
 }
 
-/// Same node, same look: everything a node or row renders from its props (signals are
-/// read live). Deep for children — an unchanged subtree skips re-rendering entirely
-/// when the tree above it re-renders (a load elsewhere, a reveal).
+/// One tree row as its own memoised component (the list keys it by [`row_key`]).
+pub(super) fn row_widget(
+    explorer: &FileExplorer,
+    chain: Vec<FsNode>,
+    depth: usize,
+    filtering: bool,
+) -> AnyWidget {
+    component_memo(render_row, RowProps { explorer: *explorer, chain, depth, filtering }).into_widget()
+}
+
+/// Same node, same look: everything a row renders from its props (signals are read live).
 fn same_node(a: &FsNode, b: &FsNode) -> bool {
     a.id == b.id
         && a.name == b.name
@@ -56,22 +36,10 @@ fn same_node(a: &FsNode, b: &FsNode) -> bool {
         && a.loaded == b.loaded
         && a.icon == b.icon
         && a.color == b.color
-        && a.children.len() == b.children.len()
-        && a.children.iter().zip(&b.children).all(|(x, y)| same_node(x, y))
 }
 
 fn same_chain(a: &[FsNode], b: &[FsNode]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_node(x, y))
-}
-
-impl PartialEq for NodeProps {
-    fn eq(&self, o: &Self) -> bool {
-        self.explorer.tree == o.explorer.tree
-            && self.depth == o.depth
-            && self.anc_match == o.anc_match
-            && self.filtering == o.filtering
-            && same_chain(&self.chain, &o.chain)
-    }
 }
 
 impl PartialEq for RowProps {
@@ -81,68 +49,6 @@ impl PartialEq for RowProps {
             && self.filtering == o.filtering
             && same_chain(&self.chain, &o.chain)
     }
-}
-
-/// One tree node: its row ([`render_row`], its own component) and, when expanded, its
-/// children. Only structure is read here (expansion, renaming — through memos, the
-/// filter text), so a row's hover, selection or focus ring re-renders that ROW, not the
-/// folder's whole subtree (a hovered folder re-rendered every visible descendant on
-/// each frame of its hover fade).
-pub(super) fn render_node(p: &NodeProps) -> AnyWidget {
-    let explorer = p.explorer;
-    let filtering = p.filtering;
-    let node = p.chain.last().expect("non-empty").clone();
-    let is_folder = node.kind == FsKind::Folder;
-    let ids: Vec<u64> = p.chain.iter().map(|c| c.id).collect();
-    let open = create_memo(move || {
-        filtering || {
-            let exp = explorer.expanded.get();
-            ids.iter().all(|i| exp.contains(i))
-        }
-    })
-    .get();
-    let id = node.id;
-    let renaming = create_memo(move || explorer.renaming.get() == Some(id)).get();
-    // A folder item is one row: its main file's rows when expanded, never its contents.
-    let item = if is_folder { explorer.folder_item(id) } else { None };
-    let is_folder = is_folder && item.is_none();
-    let mut kids = vec![
-        component_memo(render_row, RowProps { explorer, chain: p.chain.clone(), depth: p.depth, filtering })
-            .into_widget(),
-    ];
-    // An expandable file: the app's rows inside it.
-    if !is_folder
-        && item.is_none()
-        && open
-        && !renaming
-        && !filtering
-        && let Some(path) = explorer.path_of(id)
-        && explorer.is_expandable_file(&path)
-    {
-        kids.push(virt::file_rows_widget(&explorer, path, p.depth + 1));
-    }
-    if let Some(it) = item
-        && open
-        && !renaming
-        && !filtering
-        && explorer.is_expandable_file(&it.open)
-    {
-        kids.push(virt::file_rows_widget(&explorer, it.open, p.depth + 1));
-    }
-    if is_folder && open && !renaming {
-        let q = if filtering { explorer.filter.get().trim().to_lowercase() } else { String::new() };
-        let anc_match = p.anc_match || name_matches(&node, &q);
-        for child in &node.children {
-            if filtering && !filter_keeps(child, &q, anc_match) {
-                continue;
-            }
-            kids.push(node_widget(&explorer, child, p.depth + 1, anc_match, &q));
-        }
-    }
-    column(kids)
-        .cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .main_axis_size(MainAxisSize::Min)
-        .into_widget()
 }
 
 /// Props for one row.

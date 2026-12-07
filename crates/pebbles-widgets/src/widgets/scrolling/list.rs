@@ -345,6 +345,8 @@ pub struct ListView {
     snap: f64,
     reverse: bool,
     padding: Option<pebbles_foundation::EdgeInsets>,
+    /// Reconciliation key per item (see [`item_key`](ListView::item_key)).
+    item_key: Option<Rc<dyn Fn(usize) -> pebbles_core::Key>>,
 }
 
 impl ListView {
@@ -371,6 +373,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -398,6 +401,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -427,6 +431,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -456,6 +461,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -506,6 +512,13 @@ impl ListView {
         self.cache_extent = px.max(0.0);
         self
     }
+    /// Identify each item by a key: an item keeps its element (state, memoised subtree) when
+    /// the window scrolls or rows are inserted/removed above it, instead of being matched
+    /// by slot — what makes scrolling and folding cost only the rows that really change.
+    pub fn item_key<K: Into<pebbles_core::Key>>(mut self, f: impl Fn(usize) -> K + 'static) -> Self {
+        self.item_key = Some(Rc::new(move |i| f(i).into()));
+        self
+    }
     /// Snap the scroll offset to multiples of `extent` (paged lists, carousels).
     /// Each scroll settles on the nearest page. `0` disables snapping.
     pub fn snap(mut self, extent: f64) -> Self {
@@ -530,6 +543,7 @@ struct Props {
     snap: f64,
     reverse: bool,
     padding: Option<pebbles_foundation::EdgeInsets>,
+    item_key: Option<Rc<dyn Fn(usize) -> pebbles_core::Key>>,
 }
 
 impl IntoWidget for ListView {
@@ -552,6 +566,7 @@ impl IntoWidget for ListView {
                 snap: self.snap,
                 reverse: self.reverse,
                 padding: self.padding,
+                item_key: self.item_key,
             },
         );
         // C7: a ListView is a List container (its ListTile rows are ListItems).
@@ -767,6 +782,10 @@ fn render_list(p: &Props) -> ListViewport {
                     Positioned::new(item).left(at).top(pad.top).bottom(pad.bottom).width(item_ext)
                 }
             }
+        };
+        let placed = match &p.item_key {
+            Some(key) => placed.key(key(i)),
+            None => placed,
         };
         items.push(placed.into_widget());
         if let Some((se, sep_builder)) = &p.separator
