@@ -500,13 +500,16 @@ impl FileExplorer {
     /// have none).
     pub fn path_of(&self, id: u64) -> Option<PathBuf> {
         let root = self.fs_root.get()?;
-        // Walk up through the parents, collecting names.
-        let mut names = vec![self.tree.peek().node(id)?.name.clone()];
-        let mut cur = self.tree.peek().parent_of(id);
-        while let Some(p) = cur {
-            names.push(self.tree.peek().node(p)?.name.clone());
-            cur = self.tree.peek().parent_of(p);
-        }
+        // Walk up through the parents, collecting names (borrowing the tree, no clone).
+        let mut names = self.tree.peek_with(|t| {
+            let mut names = vec![t.node(id)?.name.clone()];
+            let mut cur = t.parent_of(id);
+            while let Some(p) = cur {
+                names.push(t.node(p)?.name.clone());
+                cur = t.parent_of(p);
+            }
+            Some(names)
+        })?;
         names.reverse();
         Some(names.iter().fold(root, |acc, n| acc.join(n)))
     }
@@ -569,7 +572,7 @@ impl FileExplorer {
     fn active(&self) -> Option<u64> {
         self.active
             .peek()
-            .filter(|id| self.tree.peek().node(*id).is_some())
+            .filter(|id| self.tree.peek_with(|t| t.node(*id).is_some()))
             .or_else(|| self.selected.peek().last().copied())
     }
 

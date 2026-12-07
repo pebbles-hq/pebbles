@@ -45,7 +45,7 @@ impl FileExplorer {
     /// The folder item `id` is, if any (filesystem mode, a folder, the hook says so).
     pub fn folder_item(&self, id: u64) -> Option<FolderItem> {
         let f = self.item_fn.get()?;
-        if self.tree.peek().node(id)?.kind != FsKind::Folder {
+        if self.tree.peek_with(|t| t.node(id).map(|n| n.kind))? != FsKind::Folder {
             return None;
         }
         f(&self.path_of(id)?)
@@ -110,8 +110,9 @@ impl FileExplorer {
     /// items, plus the items probed for their twistie (reactive).
     pub fn row_files(&self) -> Vec<PathBuf> {
         let mut v = self.expanded_files();
+        let mut seen: HashSet<PathBuf> = v.iter().cloned().collect();
         for p in self.probed.get().iter() {
-            if !v.contains(p) {
+            if seen.insert(p.clone()) {
                 v.push(p.clone());
             }
         }
@@ -120,7 +121,8 @@ impl FileExplorer {
 
     /// Whether `id` is a folder items can be put into (a folder that isn't an item).
     pub(super) fn is_container(&self, id: u64) -> bool {
-        self.tree.peek().node(id).is_some_and(|n| n.kind == FsKind::Folder) && self.folder_item(id).is_none()
+        self.tree.peek_with(|t| t.node(id).is_some_and(|n| n.kind == FsKind::Folder))
+            && self.folder_item(id).is_none()
     }
 
     /// An item's icon: the app's, else what its main file would get.

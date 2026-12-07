@@ -514,39 +514,44 @@ impl<T: 'static + Clone> Signal<T> {
                 "signal read after dispose — a callback outlived its component; \
                  use try_peek() in timers/closures that can fire after unmount"
             );
-            if let Some(observer) = rt.observer {
-                match observer {
-                    Observer::Component(key) => {
-                        rt.signals[self.id].component_subs.insert(key);
-                        // Record the reverse edge so we can clear this component's
-                        // subscriptions later without walking every signal.
-                        rt.subs_of.entry(key).or_default().insert(self.id);
+            self.track_read(rt);
+            rt.signals[self.id].value.downcast_ref::<T>().expect(REENTRANT_READ_MSG).clone()
+        })
+    }
+
+    /// Subscribe the current observer (component, effect or recomputing memo) to this signal.
+    fn track_read(self, rt: &mut Runtime) {
+        if let Some(observer) = rt.observer {
+            match observer {
+                Observer::Component(key) => {
+                    rt.signals[self.id].component_subs.insert(key);
+                    // Record the reverse edge so we can clear this component's
+                    // subscriptions later without walking every signal.
+                    rt.subs_of.entry(key).or_default().insert(self.id);
+                }
+                Observer::Effect(id) => {
+                    // Prune ids of disposed effects before growing past the inline
+                    // capacity: a signal nobody writes never drains its list, so dead
+                    // ids would pile up per remount. O(len) like `push_unique`'s scan.
+                    let (effects, subs) = (&rt.effects, &mut rt.signals[self.id].effect_subs);
+                    if subs.len() >= 2 && !subs.contains(&id) {
+                        subs.retain(|e| effects.contains_key(*e));
                     }
-                    Observer::Effect(id) => {
-                        // Prune ids of disposed effects before growing past the inline
-                        // capacity: a signal nobody writes never drains its list, so dead
-                        // ids would pile up per remount. O(len) like `push_unique`'s scan.
-                        let (effects, subs) = (&rt.effects, &mut rt.signals[self.id].effect_subs);
-                        if subs.len() >= 2 && !subs.contains(&id) {
-                            subs.retain(|e| effects.contains_key(*e));
-                        }
-                        push_unique(subs, id);
-                    }
-                    Observer::Memo(_mid) => {
-                        // A recomputing memo COLLECTS this signal into its source
-                        // buffer (the top of the stack). The subscription edges are
-                        // reconciled by the diff at the end of the recompute, so a
-                        // stable-dependency recompute touches no edges at all.
-                        if let Some(buf) = rt.source_stack.last_mut()
-                            && !buf.contains(&self.id)
-                        {
-                            buf.push(self.id);
-                        }
+                    push_unique(subs, id);
+                }
+                Observer::Memo(_mid) => {
+                    // A recomputing memo COLLECTS this signal into its source
+                    // buffer (the top of the stack). The subscription edges are
+                    // reconciled by the diff at the end of the recompute, so a
+                    // stable-dependency recompute touches no edges at all.
+                    if let Some(buf) = rt.source_stack.last_mut()
+                        && !buf.contains(&self.id)
+                    {
+                        buf.push(self.id);
                     }
                 }
             }
-            rt.signals[self.id].value.downcast_ref::<T>().expect(REENTRANT_READ_MSG).clone()
-        })
+        }
     }
 
     /// Read without subscribing (but still pulls a stale memo so the value is
@@ -652,14 +657,66 @@ impl<T: 'static + Clone> Signal<T> {
         });
     }
 
-    /// Read via a borrow, subscribing.
+    /// Read via a borrow, subscribing — without cloning `T` (the value is moved out of the
+    /// runtime for the call, like [`update`](Self::update), so `f` may freely read and write
+    /// OTHER signals).
+    ///
+    /// Reading THIS signal inside `f` panics (the value is out; same contract as `update`).
+    /// Writing it inside `f` works: the write wins over the value `f` borrowed.
     ///
     /// # Panics
     /// Same as [`get`](Self::get): panics if the signal has been disposed or is read
-    /// reentrantly inside its own [`update`](Self::update) closure.
+    /// reentrantly inside its own [`update`](Self::update) / `with` closure.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let value = self.get();
-        f(&value)
+        self.with_inner(true, f)
+    }
+
+    /// [`with`](Self::with) without subscribing — a borrowing [`peek`](Self::peek) (no clone of
+    /// `T`). Same contract: do not read this signal inside `f`.
+    pub fn peek_with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.with_inner(false, f)
+    }
+
+    fn with_inner<R>(self, track: bool, f: impl FnOnce(&T) -> R) -> R {
+        self.pull_if_memo();
+        let taken = with_rt(|rt| {
+            assert!(
+                rt.signals.contains_key(self.id),
+                "signal read after dispose — a callback outlived its component; \
+                 use try_peek() in timers/closures that can fire after unmount"
+            );
+            if track {
+                self.track_read(rt);
+            }
+            std::mem::replace(&mut rt.signals[self.id].value, Box::new(()))
+        });
+        // Put the value back even if `f` panics (a caught panic must not leave a hole).
+        struct Restore<'a, T: 'static> {
+            id: SignalId,
+            boxed: &'a mut Option<Box<dyn Any>>,
+            _t: PhantomData<T>,
+        }
+        impl<T: 'static> Drop for Restore<'_, T> {
+            fn drop(&mut self) {
+                if let Some(b) = self.boxed.take() {
+                    with_rt(|rt| {
+                        if let Some(s) = rt.signals.get_mut(self.id)
+                            && !s.value.is::<T>()
+                        {
+                            s.value = b; // not rewritten meanwhile: restore ours
+                        }
+                    });
+                }
+            }
+        }
+        let mut slot = Some(taken);
+        let guard = Restore::<T> { id: self.id, boxed: &mut slot, _t: PhantomData };
+        let r = {
+            let value = guard.boxed.as_ref().expect("held").downcast_ref::<T>().expect(REENTRANT_READ_MSG);
+            f(value)
+        };
+        drop(guard);
+        r
     }
 }
 
@@ -1687,5 +1744,60 @@ mod effect_subs_residue {
         }
         let len = with_rt(|rt| rt.signals[s.id].effect_subs.len());
         assert!(len <= 4, "effect_subs kept {len} ids");
+    }
+}
+
+#[cfg(test)]
+mod with_borrows {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! { static CLONES: Cell<usize> = const { Cell::new(0) }; }
+
+    #[derive(Debug)]
+    struct Counted(Vec<u32>);
+    impl Clone for Counted {
+        fn clone(&self) -> Self {
+            CLONES.with(|c| c.set(c.get() + 1));
+            Counted(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn with_does_not_clone_and_still_tracks() {
+        let s = create_signal(Counted(vec![1, 2, 3]));
+        let other = create_signal(7);
+        CLONES.with(|c| c.set(0));
+        // Reading other signals (and writing them) inside `with` is fine.
+        let n = s.with(|v| {
+            other.set(other.peek() + 1);
+            v.0.len() + other.peek() as usize
+        });
+        assert_eq!(n, 3 + 8);
+        assert_eq!(CLONES.with(Cell::get), 0, "with cloned the value");
+        // It subscribes like `get`: an effect re-runs when the signal changes.
+        let runs = create_signal(0);
+        let seen = Rc::new(Cell::new(0usize));
+        let seen2 = seen.clone();
+        create_effect(move || {
+            seen2.set(s.with(|v| v.0.len()));
+            runs.update(|r| *r += 1);
+        });
+        flush_effects();
+        assert_eq!(seen.get(), 3);
+        s.set(Counted(vec![1]));
+        flush_effects();
+        assert_eq!(seen.get(), 1, "the effect did not re-run after a write");
+        assert_eq!(CLONES.with(Cell::get), 0);
+    }
+
+    #[test]
+    fn with_survives_a_write_to_itself_and_a_panic() {
+        let s = create_signal(Counted(vec![1]));
+        s.with(|_| s.set(Counted(vec![9, 9])));
+        assert_eq!(s.peek().0, vec![9, 9], "a write inside `with` wins");
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.with(|_| panic!("boom"))));
+        assert!(caught.is_err());
+        assert_eq!(s.peek().0, vec![9, 9], "the value is back after a panic in `with`");
     }
 }

@@ -143,7 +143,7 @@ impl FileExplorer {
         if !e.is_folder() {
             return None;
         }
-        let node = self.tree.peek().node(id).cloned()?;
+        let node = self.tree.peek_with(|t| t.node(id).cloned())?;
         let mut acc = Decoration::default();
         let mut any = false;
         fn walk(ex: &FileExplorer, f: &DecoFn, n: &FsNode, acc: &mut Decoration, any: &mut bool) {

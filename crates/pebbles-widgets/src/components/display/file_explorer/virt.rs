@@ -113,10 +113,8 @@ impl FileExplorer {
     /// The expandable files currently expanded (their paths), e.g. to refresh their rows.
     pub fn expanded_files(&self) -> Vec<PathBuf> {
         let ids: Vec<u64> = self.expanded.peek().iter().copied().collect();
-        let t = self.tree.peek();
         let kinds: Vec<(u64, FsKind)> =
-            ids.into_iter().filter_map(|i| t.node(i).map(|n| (i, n.kind))).collect();
-        drop(t);
+            self.tree.peek_with(|t| ids.into_iter().filter_map(|i| t.node(i).map(|n| (i, n.kind))).collect());
         // A folder item's rows are its main file's.
         kinds
             .into_iter()

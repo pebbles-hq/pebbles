@@ -371,18 +371,11 @@ impl FileExplorer {
 
     /// The [`ExplorerEntry`] for a node.
     pub fn entry(&self, id: u64) -> Option<ExplorerEntry> {
-        let t = self.tree.peek();
-        let n = t.node(id)?;
-        Some(ExplorerEntry {
-            id,
-            name: n.name.clone(),
-            kind: n.kind,
-            parent: t.parent_of(id),
-            path: {
-                drop(t);
-                self.path_of(id)
-            },
-        })
+        let (name, kind, parent) = self.tree.peek_with(|t| {
+            let n = t.node(id)?;
+            Some((n.name.clone(), n.kind, t.parent_of(id)))
+        })?;
+        Some(ExplorerEntry { id, name, kind, parent, path: self.path_of(id) })
     }
 
     pub(super) fn entries(&self, ids: &[u64]) -> Vec<ExplorerEntry> {
