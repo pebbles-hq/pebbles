@@ -116,7 +116,7 @@ struct StepHeaderProps {
 fn render_step_header(p: &StepHeaderProps) -> AnyWidget {
     let c = theme().colors;
     let node = create_focus();
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
     let i = p.index;
 
     // Keyboard activation (Enter/Space while focused) reuses the tap callback.

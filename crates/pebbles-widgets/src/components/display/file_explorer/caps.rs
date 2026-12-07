@@ -250,6 +250,7 @@ pub(super) struct Controls {
     pub(super) can_drop_into: Option<DropPred>,
     pub(super) before: Vec<BeforeHook>,
     pub(super) after: Vec<AfterHook>,
+    pub(super) undone: Vec<Rc<dyn Fn()>>,
 }
 
 impl FileExplorer {
@@ -320,6 +321,12 @@ impl FileExplorer {
     /// Register an after-event: called once an operation has happened.
     pub fn on_after_op(&self, f: impl Fn(&ExplorerOp) + 'static) {
         self.controls.update(|c| c.after.push(Rc::new(f)));
+    }
+
+    /// Called each time an undo step leaves the history ([`undo`](Self::undo), Mod+Z or an app
+    /// button), so an app that labels its own "Undo …" row can pop that label too.
+    pub fn on_undo(&self, f: impl Fn() + 'static) {
+        self.controls.update(|c| c.undone.push(Rc::new(f)));
     }
 
     /// Before-hook for creates only: `(parent, kind, name) -> allow`.

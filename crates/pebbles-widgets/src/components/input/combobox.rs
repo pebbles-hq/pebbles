@@ -280,7 +280,7 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
     let trigger_rect = create_signal_with(|| Rc::new(Cell::new(None::<(f64, f64, f64, f64)>))).peek();
     let mut trigger = trigger_box(label, has_value, width, p.style.clone());
     // Focus ring when the trigger holds keyboard focus.
-    if node.is_focused() {
+    if node.is_focus_visible() {
         trigger = Container::new()
             .decoration(
                 BoxDecoration::new()

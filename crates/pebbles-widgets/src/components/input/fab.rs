@@ -77,7 +77,7 @@ fn render_fab(f: &Fab) -> Element {
     let elevation = BoxShadow::new(Color::from_rgba8(0, 0, 0, 55), Offset::new(0.0, 5.0), 16.0, -3.0);
     let extended = f.label.is_some();
     let icon_size = if f.mini { 18.0 } else { 22.0 };
-    let focused = !f.disabled && node.is_focused();
+    let focused = !f.disabled && node.is_focus_visible();
 
     let inner: AnyWidget = match f.label.clone() {
         Some(lbl) => row(vec![

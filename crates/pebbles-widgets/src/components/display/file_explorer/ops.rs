@@ -622,6 +622,15 @@ impl FileExplorer {
         let mut op = None;
         self.history.update(|h| op = h.pop());
         let Some(op) = op else { return false };
+        let hooks = self.controls.peek().undone.clone();
+        let any = self.undo_op(op);
+        for h in hooks {
+            h();
+        }
+        any
+    }
+
+    fn undo_op(&self, op: FileOp) -> bool {
         let mut any = false;
         match op {
             FileOp::App(u) => {

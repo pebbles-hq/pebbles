@@ -354,7 +354,7 @@ fn render_dropdown(p: &Props) -> AnyWidget {
         .clone()
         .unwrap_or_else(|| default_trigger(&p.label, p.width, hovered.get(), p.style.clone()));
     // Focus ring when the trigger holds keyboard focus (the keyboard-open affordance).
-    if node.is_focused() {
+    if node.is_focus_visible() {
         trigger = Container::new()
             .decoration(
                 BoxDecoration::new()

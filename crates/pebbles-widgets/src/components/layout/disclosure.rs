@@ -99,7 +99,7 @@ fn render_section(p: &SectionProps) -> AnyWidget {
     let is_open = p.open.get()[p.index];
     let hv = animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12);
     let rot = animated(if is_open { 1.0 } else { 0.0 }, 0.18);
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
 
     let open = p.open;
     let index = p.index;
@@ -296,7 +296,7 @@ fn render_collapsible(p: &CollapsibleProps) -> AnyWidget {
     let node = create_focus();
     let open = create_signal(p.open);
     let is_open = open.get();
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
     let on = p.on_toggle.clone();
     let toggle = action(move || {
         open.update(|o| *o = !*o);

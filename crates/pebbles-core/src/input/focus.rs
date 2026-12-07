@@ -77,6 +77,20 @@ thread_local! {
     static MGR: RefCell<Option<FocusManager>> = const { RefCell::new(None) };
 }
 
+/// The reactive mirror of [`KEYBOARD_FOCUS`] (created lazily, app-owned like the focus signal).
+fn kbd_signal() -> Signal<bool> {
+    thread_local! { static SIG: std::cell::OnceCell<Signal<bool>> = const { std::cell::OnceCell::new() }; }
+    SIG.with(|s| *s.get_or_init(|| create_root_signal(false)))
+}
+
+fn set_keyboard_focus(v: bool) {
+    KEYBOARD_FOCUS.with(|k| k.set(v));
+    let sig = kbd_signal();
+    if sig.peek() != v {
+        sig.set(v);
+    }
+}
+
 fn with_mgr<R>(f: impl FnOnce(&mut FocusManager) -> R) -> R {
     MGR.with(|cell| {
         let mut cell = cell.borrow_mut();
@@ -235,6 +249,14 @@ impl FocusNode {
     /// Whether this node currently has primary focus (reactive read).
     pub fn is_focused(&self) -> bool {
         focus_signal().get() == Some(self.key())
+    }
+
+    /// Whether this node should draw its focus ring: it has focus AND focus came from the keyboard
+    /// (Tab, arrows, a key), never from a pointer press (CSS `:focus-visible`). Reactive: only the
+    /// focused node subscribes to the keyboard/pointer flag. Text editors keep using
+    /// [`is_focused`](Self::is_focused) (a caret field always shows its focus).
+    pub fn is_focus_visible(&self) -> bool {
+        self.is_focused() && kbd_signal().get()
     }
 
     /// Request primary focus for this node.
@@ -455,7 +477,7 @@ pub fn census_registrations() -> usize {
 /// Route a keyboard edit intent to the focused editor. Returns whether it was
 /// handled; `false` means the key should bubble to app-level shortcuts.
 pub fn dispatch_key(key: KeyInput) -> bool {
-    KEYBOARD_FOCUS.with(|k| k.set(true));
+    set_keyboard_focus(true);
     let focused = focus_signal().peek();
     // Editors take precedence (they consume all text intents).
     let editor = with_mgr(|m| focused.and_then(|k| m.edit.get(&k).cloned()));
@@ -502,7 +524,7 @@ pub fn activate_focused() -> bool {
 
 /// Record a primary pointer press (called by [`Ui::dispatch_pointer_down`](crate::Ui)).
 pub fn note_pointer_press() {
-    KEYBOARD_FOCUS.with(|k| k.set(false));
+    set_keyboard_focus(false);
     PRESSES.with(|p| p.set(p.get() + 1));
 }
 
@@ -522,7 +544,7 @@ pub fn press_count() -> u64 {
 /// innermost enclosing [`create_focus_scope`] — dialogs and sheets contain focus).
 /// With nothing focused, cycles the root scope (nodes outside any scope).
 pub fn focus_move(window: u32, forward: bool) -> bool {
-    KEYBOARD_FOCUS.with(|k| k.set(true));
+    set_keyboard_focus(true);
     let next = with_mgr(|m| {
         let nodes: Vec<FocusKey> = m.order.iter().copied().filter(|&(w, _)| w == window).collect();
         if nodes.is_empty() {
@@ -552,5 +574,26 @@ pub fn focus_move(window: u32, forward: bool) -> bool {
         true
     } else {
         false
+    }
+}
+
+#[cfg(test)]
+mod focus_visible_tests {
+    use super::*;
+
+    /// A pointer press hides the ring; Tab (or a key) shows it again; clearing focus hides it.
+    #[test]
+    fn ring_follows_keyboard_not_pointer() {
+        let node = FocusNode { window: 0, id: ElementId::default() };
+        set_focus(Some(node.key()));
+        note_pointer_press();
+        assert!(node.is_focused() && !node.is_focus_visible(), "a click focuses without a ring");
+        focus_move(0, true);
+        set_focus(Some(node.key()));
+        assert!(node.is_focus_visible(), "keyboard navigation shows the ring");
+        note_pointer_press();
+        assert!(!node.is_focus_visible(), "the next press hides it");
+        set_focus(None);
+        assert!(!node.is_focus_visible());
     }
 }

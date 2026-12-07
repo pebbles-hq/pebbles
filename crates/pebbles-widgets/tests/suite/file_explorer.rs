@@ -1082,6 +1082,23 @@ fn drag_past_slop_onto_a_folder_moves_after_confirm_and_undo_restores() {
 }
 
 #[test]
+fn on_undo_fires_once_per_popped_step() {
+    let (_ui, _env, dir, ex) = mount_fs("onundo");
+    let n = std::rc::Rc::new(std::cell::Cell::new(0));
+    let n2 = n.clone();
+    ex.on_undo(move || n2.set(n2.get() + 1));
+    ex.push_app_undo(|| true);
+    ex.push_app_undo(|| false);
+    assert!(!ex.undo());
+    assert_eq!(n.get(), 1, "fires even when the step could not restore: it left the history");
+    assert!(ex.undo());
+    assert_eq!(n.get(), 2);
+    assert!(!ex.undo(), "empty history");
+    assert_eq!(n.get(), 2, "nothing popped, nothing fired");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn rejected_confirmation_moves_nothing() {
     let (mut ui, mut env, dir, ex) = mount_fs("dragno");
     let asked = set_confirm(&ex, false);

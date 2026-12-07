@@ -124,7 +124,7 @@ fn render_chip(p: &Chip) -> AnyWidget {
     let hovered = create_signal(false);
     let pressed = create_signal(false);
     let node = create_focus();
-    let focused = interactive && node.is_focused();
+    let focused = interactive && node.is_focus_visible();
 
     let (base_bg, fg, border) = if p.disabled {
         (Some(c.muted), c.muted_foreground, false)

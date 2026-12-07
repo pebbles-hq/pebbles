@@ -242,7 +242,7 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     let filled = p.value || p.indeterminate;
     let t = animated(if filled { 1.0 } else { 0.0 }, DUR);
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let dim = p.size.box_dim();
     let glyph = if p.indeterminate { IconKind::Minus } else { IconKind::Check };
 
@@ -340,7 +340,7 @@ fn render_switch(p: &Switch) -> AnyWidget {
     let node = create_focus();
     let accent = p.color.unwrap_or(c.primary);
     let t = animated(if p.value { 1.0 } else { 0.0 }, 0.18);
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let (tw, th, thumb, inset) = p.size.switch();
 
     let track_color = mix(c.input, accent, t as f32);
@@ -434,7 +434,7 @@ fn render_radio(p: &Radio) -> AnyWidget {
     let accent = p.color.unwrap_or(c.primary);
     let t = animated(if p.selected { 1.0 } else { 0.0 }, DUR);
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let dim = p.size.box_dim();
 
     let mut border = mix(c.border, accent, t as f32);
@@ -584,7 +584,7 @@ fn render_toggle(p: &ToggleProps) -> AnyWidget {
     let node = create_focus();
     let t = animated(if p.pressed { 1.0 } else { 0.0 }, DUR);
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
 
     // Active = accent fill; inactive fades the accent in on hover.
     let active = p.color.unwrap_or(c.accent);

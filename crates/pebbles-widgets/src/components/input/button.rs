@@ -340,7 +340,7 @@ fn render_button(b: &Button) -> Element {
     let inert = b.disabled || b.loading;
     let hv = if inert { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if inert { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
-    let focused = !inert && node.is_focused();
+    let focused = !inert && node.is_focus_visible();
     let bg = interactive_bg(b.variant, base_bg, b.color.is_some(), hv, pr);
 
     let content: AnyWidget = match b.content.clone() {
@@ -645,7 +645,7 @@ fn render_icon_button(b: &IconButton) -> Element {
     };
     let hv = if b.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if b.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
-    let focused = !b.disabled && node.is_focused();
+    let focused = !b.disabled && node.is_focus_visible();
     let bg = interactive_bg(b.variant, base_bg, false, hv, pr);
 
     let mut decoration = BoxDecoration::new().radius(BorderRadius::all(th.radius));

@@ -231,7 +231,7 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     let values = vals.get();
     let active_i = active.get();
     let is_hovered = hovered.get();
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let frac = |v: f64| ((v - min) / domain).clamp(0.0, 1.0);
     let lo_f = if values.len() > 1 { frac(values[0]) } else { 0.0 };
     let hi_f = frac(*values.last().unwrap());

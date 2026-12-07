@@ -182,7 +182,7 @@ fn render_pressable(p: &Pressable) -> Element {
 
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if p.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
 
     // The tint: an accent-colored overlay whose alpha rises on hover/press.
     let tint = p.hover_tint.unwrap_or(c.accent);

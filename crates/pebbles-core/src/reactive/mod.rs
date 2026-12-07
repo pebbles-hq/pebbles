@@ -523,7 +523,14 @@ impl<T: 'static + Clone> Signal<T> {
                         rt.subs_of.entry(key).or_default().insert(self.id);
                     }
                     Observer::Effect(id) => {
-                        push_unique(&mut rt.signals[self.id].effect_subs, id);
+                        // Prune ids of disposed effects before growing past the inline
+                        // capacity: a signal nobody writes never drains its list, so dead
+                        // ids would pile up per remount. O(len) like `push_unique`'s scan.
+                        let (effects, subs) = (&rt.effects, &mut rt.signals[self.id].effect_subs);
+                        if subs.len() >= 2 && !subs.contains(&id) {
+                            subs.retain(|e| effects.contains_key(*e));
+                        }
+                        push_unique(subs, id);
                     }
                     Observer::Memo(_mid) => {
                         // A recomputing memo COLLECTS this signal into its source
@@ -1659,5 +1666,26 @@ mod unwind_safety {
 
         let s = create_signal(1);
         assert_eq!(s.get(), 1);
+    }
+}
+
+#[cfg(test)]
+mod effect_subs_residue {
+    use super::*;
+
+    /// Disposed effects must not pile up in the `effect_subs` of a signal nobody writes.
+    #[test]
+    fn dead_effect_ids_are_pruned_on_subscribe() {
+        let s = root::create_root(|_| create_signal(1));
+        for _ in 0..500 {
+            root::create_root(|d| {
+                create_effect(move || {
+                    s.get();
+                });
+                d.dispose();
+            });
+        }
+        let len = with_rt(|rt| rt.signals[s.id].effect_subs.len());
+        assert!(len <= 4, "effect_subs kept {len} ids");
     }
 }

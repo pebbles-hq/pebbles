@@ -357,7 +357,7 @@ fn render_nav_item(w: &NavItem) -> AnyWidget {
     let collapsed = consume_context::<NavCollapsed>().map(|x| x.0).unwrap_or(false);
     let hovered = create_signal(false);
     let node = create_focus();
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
     let bg = if w.selected {
         c.accent
     } else if hovered.get() {
@@ -656,7 +656,7 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
     let c = theme().colors;
     let hovered = create_signal(false);
     let node = create_focus();
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
     let fg = if w.selected {
         c.primary
     } else if hovered.get() {
