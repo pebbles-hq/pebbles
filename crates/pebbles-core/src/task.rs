@@ -65,6 +65,8 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 struct Pending {
     poll: Poller,
     wakes: bool,
+    /// The window current when the task was spawned: its completion runs as that window's own handler would.
+    window: u32,
 }
 
 thread_local! {
@@ -158,7 +160,7 @@ where
         }
         None => false,
     });
-    PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes }));
+    PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes, window: crate::reactive::current_window() }));
 }
 
 /// Tasks spawned on this thread whose results are not yet delivered.
@@ -197,7 +199,7 @@ where
         }
         None => false,
     });
-    PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes: false }));
+    PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes: false, window: crate::reactive::current_window() }));
 }
 
 /// Kick off `fetcher` on a background thread **once** and return a signal that tracks
@@ -275,7 +277,7 @@ mod tokio_support {
             }
             None => false,
         });
-        PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes }));
+        PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes, window: crate::reactive::current_window() }));
     }
 
     /// The future counterpart of [`create_resource`]: `make` runs once on mount to
@@ -331,7 +333,13 @@ pub fn pump() -> bool {
     // Take the list so a task's `on_done` may itself `spawn` (re-entrant) without
     // aliasing the borrow; newly-spawned tasks land in the fresh list and are merged.
     let mut taken = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    taken.retain_mut(|t| !(t.poll)());
+    // shortcut: a closed window's id is still made current for its callback (its per-window state is recreated empty), fine until window ids are recycled.
+    let was = crate::reactive::current_window();
+    taken.retain_mut(|t| {
+        crate::reactive::set_current_window(t.window);
+        !(t.poll)()
+    });
+    crate::reactive::set_current_window(was);
     PENDING.with(|p| {
         let mut cur = p.borrow_mut();
         taken.append(&mut cur);
@@ -404,6 +412,23 @@ mod tests {
         assert!(!pump());
         assert_eq!(got.get(), 7, "the woken pump delivered the result");
         set_waker(None);
+    }
+
+    /// A result is delivered with the window that spawned the task current, not the one pumping.
+    #[test]
+    fn a_result_runs_in_the_window_that_spawned_it() {
+        set_waker(None);
+        crate::reactive::set_current_window(3);
+        let seen = Rc::new(Cell::new(u32::MAX));
+        let s = seen.clone();
+        spawn(|| (), move |()| s.set(crate::reactive::current_window()));
+        crate::reactive::set_current_window(0);
+        let t0 = std::time::Instant::now();
+        while pump() && t0.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(seen.get(), 3);
+        assert_eq!(crate::reactive::current_window(), 0, "the pumping window is restored");
     }
 
     /// Without a waker (headless), in-flight work asks for polling frames until it lands.
