@@ -1286,15 +1286,17 @@ impl Walk<'_> {
                         }
                         layer::LayerPlan::Fold { alpha } => {
                             self.plan.stats.layers_folded += 1;
-                            self.push_layer_clip(clip, xf, *clip_fill);
+                            let (clip, xf) = &round_out_layer_clip(clip, xf);
+                            self.push_layer_clip(clip, *xf, *clip_fill);
                             let prev_fold = self.layers.fold();
                             self.layers.push(layer::Frame::Clip { prev_fold });
                             self.layers.set_fold(prev_fold * alpha);
                         }
                         layer::LayerPlan::Offscreen { promoted } => {
+                            let (clip, xf) = &round_out_layer_clip(clip, xf);
                             self.push_offscreen(
                                 clip,
-                                xf,
+                                *xf,
                                 *clip_fill,
                                 *blend,
                                 if promoted { 1.0 } else { a },
@@ -1819,4 +1821,25 @@ fn retained_data_bounds(plan: &FramePlan, m0: &retained::Marks) -> kurbo::Rect {
         add(r.inflate(1.0, 1.0));
     }
     b.unwrap_or(kurbo::Rect::ZERO)
+}
+
+/// A group layer's bounds round outward to whole device pixels (Skia/Flutter save-layer bounds), so
+/// a fractional edge cannot anti-alias away the last pixel column of the content inside. Only an
+/// axis-aligned rect is rounded; any other clip is returned as is.
+fn round_out_layer_clip(
+    clip: &pebbles_render::paint::display_list::Geometry,
+    xf: Affine,
+) -> (pebbles_render::paint::display_list::Geometry, Affine) {
+    use pebbles_render::paint::display_list::Geometry;
+    let c = xf.as_coeffs();
+    if let Geometry::Rect(r) = clip
+        && c[1] == 0.0
+        && c[2] == 0.0
+        && c[0] > 0.0
+        && c[3] > 0.0
+    {
+        let d = xf.transform_rect_bbox(*r);
+        return (Geometry::Rect(kurbo::Rect::new(d.x0.floor(), d.y0.floor(), d.x1.ceil(), d.y1.ceil())), Affine::IDENTITY);
+    }
+    (clip.clone(), xf)
 }
