@@ -23,7 +23,7 @@ use std::rc::Rc;
 use pebbles_foundation::{Offset, Rect};
 
 use crate::widgets::{GestureDetector, SizedBox, ignore_pointer, positioned, stack};
-use crate::{hide_overlay, show_overlay};
+use crate::overlay::{hide_drag_layer, show_drag_layer};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{
     Element, Signal, action_event, component_props, create_cleanup, create_root_signal, create_signal,
@@ -175,13 +175,7 @@ fn render_draggable(d: &Draggable) -> Element {
                 height: h,
             }));
             dragging.set(true);
-            show_overlay(
-                component_props(render_feedback, FeedbackProps { sess }).into_widget(),
-                0.0,
-                0.0,
-                1.0e6,
-                1.0e6,
-            );
+            show_drag_layer(component_props(render_feedback, FeedbackProps { sess }).into_widget());
         }
     };
     let start = {
@@ -215,7 +209,7 @@ fn render_draggable(d: &Draggable) -> Element {
         }
         sess.set(None);
         dragging.set(false);
-        hide_overlay();
+        hide_drag_layer();
     };
 
     let gd = GestureDetector::new(shown);
@@ -270,13 +264,7 @@ pub fn start_drag(
     let was = sess.peek().is_some();
     sess.set(Some(DragState { data, pointer, anchor, feedback, width, height }));
     if !was {
-        show_overlay(
-            component_props(render_feedback, FeedbackProps { sess }).into_widget(),
-            0.0,
-            0.0,
-            1.0e6,
-            1.0e6,
-        );
+        show_drag_layer(component_props(render_feedback, FeedbackProps { sess }).into_widget());
     }
 }
 
@@ -327,7 +315,7 @@ pub fn end_drag() -> bool {
             delivered = true;
         }
         sess.set(None);
-        hide_overlay();
+        hide_drag_layer();
     }
     delivered
 }
@@ -337,7 +325,7 @@ pub fn cancel_drag() {
     let sess = session();
     if sess.peek().is_some() {
         sess.set(None);
-        hide_overlay();
+        hide_drag_layer();
     }
 }
 

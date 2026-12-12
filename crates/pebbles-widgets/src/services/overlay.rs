@@ -276,6 +276,9 @@ pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = PASSIVE.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
     }
+    if let Some(sig) = DRAG_LAYER.with(|m| m.borrow_mut().remove(&window)) {
+        sig.set(None);
+    }
     if let Some(sig) = WINDOW.with(|m| m.borrow_mut().remove(&window)) {
         sig.set((0.0, 0.0));
     }
@@ -359,6 +362,26 @@ pub fn hide_passive() {
 /// Whether a passive overlay is currently showing in the current window.
 pub fn passive_is_open() -> bool {
     passive_signal().peek().is_some()
+}
+
+thread_local! {
+    static DRAG_LAYER: RefCell<HashMap<u32, Signal<Option<AnyWidget>>>> = RefCell::new(HashMap::new());
+}
+
+fn drag_layer_signal() -> Signal<Option<AnyWidget>> {
+    let window = current_window();
+    DRAG_LAYER.with(|cell| *cell.borrow_mut().entry(window).or_insert_with(|| create_root_signal(None)))
+}
+
+/// Show drag feedback in its own layer, painted above popovers and menus and never
+/// replacing them (Flutter gives drag feedback its own OverlayEntry). Click-through.
+pub(crate) fn show_drag_layer(content: AnyWidget) {
+    drag_layer_signal().set(Some(content));
+}
+
+/// Remove the current window's drag feedback layer.
+pub(crate) fn hide_drag_layer() {
+    drag_layer_signal().set(None);
 }
 
 /// Number of windows with an open (menu/popover) overlay (debug-only).
@@ -549,6 +572,10 @@ fn render_host(p: &Props) -> crate::widgets::Stack {
                 None,
             ));
         }
+    }
+    // Drag feedback paints over popovers (it never replaces them) but under toasts.
+    if let Some(feedback) = drag_layer_signal().get() {
+        kids.push(Positioned::fill(feedback).into_widget());
     }
     // Toasts paint topmost (over modals and popovers) so notifications are always visible.
     kids.extend(crate::toast::overlay_children());

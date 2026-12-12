@@ -77,3 +77,37 @@ fn a_re_rendered_target_unregisters_on_unmount() {
     h.frames(2);
     assert_eq!(pebbles_widgets::census_drag_targets(), base - 1, "unmount drops the registration");
 }
+
+thread_local! {
+    static POP_DROPS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn popover_dnd_root() -> impl IntoWidget {
+    pebbles_widgets::popover(
+        row(vec![
+            draggable(7u32, container().width(100.0).height(40.0).child(text("Chip"))).into_widget(),
+            drag_target(|_| container().width(100.0).height(40.0).into_widget())
+                .on_accept::<u32>(|_| POP_DROPS.with(|d| d.set(d.get() + 1)))
+                .into_widget(),
+        ]),
+        container().width(120.0).height(40.0).child(text("Open")),
+    )
+    .width(300.0)
+    .height(60.0)
+}
+
+#[test]
+fn a_drag_inside_a_popover_drops_on_a_target_in_it_and_the_popover_stays_open() {
+    let mut h = Harness::new().window(500.0, 400.0);
+    pebbles_widgets::overlay::set_window_size(500.0, 400.0);
+    h.mount(popover_dnd_root);
+    h.frames(3);
+    h.click(Offset::new(40.0, 20.0));
+    h.frames(3);
+    assert!(pebbles_widgets::overlay::is_open(), "the trigger opened the popover");
+    // Panel at (8, 46), padded 8: the chip is at x 16..116, the target at 116..216, y 54..94.
+    h.drag(Offset::new(60.0, 70.0), Offset::new(160.0, 70.0));
+    h.frames(2);
+    assert_eq!(POP_DROPS.with(Cell::get), 1, "dropped on the target in the same popover");
+    assert!(pebbles_widgets::overlay::is_open(), "the drag did not close the popover");
+}
