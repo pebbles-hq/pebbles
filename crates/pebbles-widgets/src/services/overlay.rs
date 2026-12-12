@@ -104,6 +104,9 @@ pub struct OverlayEntry {
     /// was up), the shell's per-frame [`gc_dead`] tears the overlay down BEFORE
     /// its content can re-render against the opener's disposed signals.
     pub alive: Option<std::rc::Rc<dyn Fn() -> bool>>,
+    /// Runs once when this overlay closes (any way: pick, Escape, outside click, replaced by
+    /// another overlay, opener unmounted). Set with [`on_overlay_close`].
+    pub on_close: Option<std::rc::Rc<dyn Fn()>>,
 }
 
 /// The overlay's optional nested panel (dropdown submenus).
@@ -145,7 +148,7 @@ pub fn show_overlay(content: AnyWidget, left: f64, top: f64, width: f64, height:
             format!("overlay opened {width:.0}×{height:.0} @ {left:.0},{top:.0}"),
         );
     }
-    overlay_signal().set(Some(OverlayEntry { content, left, top, width, height, child: None, alive: None }));
+    replace_overlay(Some(OverlayEntry { content, left, top, width, height, child: None, alive: None, on_close: None }));
 }
 
 /// [`show_overlay`] with an aliveness probe. Widgets whose overlay content captures
@@ -167,7 +170,7 @@ pub fn show_overlay_guarded(
             format!("overlay opened (guarded) {width:.0}×{height:.0} @ {left:.0},{top:.0}"),
         );
     }
-    overlay_signal().set(Some(OverlayEntry {
+    replace_overlay(Some(OverlayEntry {
         content,
         left,
         top,
@@ -175,7 +178,27 @@ pub fn show_overlay_guarded(
         height,
         child: None,
         alive: Some(std::rc::Rc::new(alive)),
+        on_close: None,
     }));
+}
+
+/// Swap the current window's overlay, then run the replaced overlay's `on_close`.
+fn replace_overlay(next: Option<OverlayEntry>) {
+    let sig = overlay_signal();
+    let old = sig.peek();
+    sig.set(next);
+    if let Some(f) = old.and_then(|e| e.on_close) {
+        f();
+    }
+}
+
+/// Run `f` once when the open overlay closes, however it closes. A no-op if none is open.
+pub fn on_overlay_close(f: impl Fn() + 'static) {
+    overlay_signal().update(|e| {
+        if let Some(entry) = e {
+            entry.on_close = Some(std::rc::Rc::new(f));
+        }
+    });
 }
 
 /// Tear down the current window's overlay if its opener unmounted (probe reports
@@ -185,7 +208,7 @@ pub fn gc_dead() {
     let sig = overlay_signal();
     let dead = sig.peek().is_some_and(|e| e.alive.as_ref().is_some_and(|f| !f()));
     if dead {
-        sig.set(None);
+        replace_overlay(None);
     }
 }
 
@@ -218,7 +241,7 @@ pub fn hide_overlay() {
     if pebbles_core::log::dev_mode() && overlay_signal().peek().is_some() {
         pebbles_core::log::debug(pebbles_core::log::Cat::Overlay, "overlay closed".to_string());
     }
-    overlay_signal().set(None);
+    replace_overlay(None);
 }
 
 /// Dismiss only the **topmost** modal — the dialog or the sheet with the higher

@@ -94,6 +94,44 @@ fn context_menu_opens_on_secondary_click_at_the_cursor() {
     assert!(!overlay::is_open(), "dismissed");
 }
 
+thread_local! {
+    static CTX_CLOSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn context_menu_on_close_fires_once_per_close() {
+    overlay::init();
+    pebbles_core::focus::init();
+    CTX_CLOSES.with(|c| c.set(0));
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    let window = Size::new(500.0, 400.0);
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                OverlayHost::wrap(
+                    context_menu(container().width(160.0).height(90.0).child(text("right-click")))
+                        .item(menu_item("Copy"))
+                        .on_close(|| CTX_CLOSES.with(|c| c.set(c.get() + 1))),
+                )
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, window);
+    overlay::set_window_size(500.0, 400.0);
+    for round in 1..=2 {
+        assert!(ui.dispatch_secondary_tap_down(Offset::new(40.0, 30.0)));
+        ui.rebuild_if_dirty();
+        assert!(overlay::is_open());
+        assert_eq!(CTX_CLOSES.with(|c| c.get()), round - 1, "not closed yet");
+        overlay::hide_overlay(); // what a pick, Escape and an outside click all call
+        overlay::hide_overlay();
+        assert_eq!(CTX_CLOSES.with(|c| c.get()), round, "fires once on close");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Regression (Gravel IDE): opening/closing an overlay re-renders `OverlayHost`,
 // which hands back its stored `child` (the SAME component instance). That used to

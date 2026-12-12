@@ -23,6 +23,7 @@ pub struct ContextMenu {
     entries: Vec<MenuEntry>,
     width: f64,
     on_open: Option<Rc<dyn Fn(PointerEvent)>>,
+    on_close: Option<Rc<dyn Fn()>>,
     entries_with: Option<Rc<dyn Fn(PointerEvent) -> Vec<MenuEntry>>>,
 }
 
@@ -84,6 +85,12 @@ impl ContextMenu {
         self.on_open = Some(Rc::new(f));
         self
     }
+    /// Run `f` once when the menu closes: after a pick, on Escape, on a click outside, or when
+    /// another overlay replaces it. Not called if the menu never opened (no entries).
+    pub fn on_close(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_close = Some(Rc::new(f));
+        self
+    }
 }
 
 struct CtxProps {
@@ -91,6 +98,7 @@ struct CtxProps {
     width: f64,
     entries: Rc<Vec<MenuEntry>>,
     on_open: Option<Rc<dyn Fn(PointerEvent)>>,
+    on_close: Option<Rc<dyn Fn()>>,
     entries_with: Option<Rc<dyn Fn(PointerEvent) -> Vec<MenuEntry>>>,
 }
 
@@ -104,6 +112,7 @@ impl IntoWidget for ContextMenu {
                 width: self.width,
                 entries: Rc::new(std::mem::take(&mut self.entries)),
                 on_open: self.on_open.take(),
+                on_close: self.on_close.take(),
                 entries_with: self.entries_with.take(),
             },
         )
@@ -120,6 +129,7 @@ fn render_context(p: &CtxProps) -> AnyWidget {
     let entries = p.entries.clone();
     let min_width = p.width;
     let on_open = p.on_open.clone();
+    let on_close = p.on_close.clone();
     let entries_with = p.entries_with.clone();
     GestureDetector::new(p.child.clone())
         .on_secondary_tap_down(action_event(move |e: PointerEvent| {
@@ -147,6 +157,10 @@ fn render_context(p: &CtxProps) -> AnyWidget {
             show_overlay_guarded(blueprint.build(width, &handles), left, top, width, menu_h, move || {
                 child_ctx.alive()
             });
+            if let Some(f) = &on_close {
+                let f = f.clone();
+                crate::overlay::on_overlay_close(move || f());
+            }
         }))
         .into_widget()
 }
