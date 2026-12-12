@@ -349,6 +349,7 @@ impl Ui {
         self.scrollbar_hover = None;
         self.viewport_hover = None;
         self.scroll_anim.clear();
+        crate::task::retarget_closed_window(self.ui_id);
     }
 
     /// Tolerant of a half-built tree: a render panic can leave a parent listing a child

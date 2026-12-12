@@ -163,6 +163,12 @@ where
     PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes, window: crate::reactive::current_window() }));
 }
 
+/// A window was disposed: its in-flight tasks now deliver with the main window current, so a
+/// result never recreates the closed window's per-window state.
+pub(crate) fn retarget_closed_window(window: u32) {
+    PENDING.with(|p| p.borrow_mut().iter_mut().filter(|t| t.window == window).for_each(|t| t.window = 0));
+}
+
 /// Tasks spawned on this thread whose results are not yet delivered.
 pub fn census_pending() -> usize {
     PENDING.with(|p| p.borrow().len())
@@ -333,13 +339,18 @@ pub fn pump() -> bool {
     // Take the list so a task's `on_done` may itself `spawn` (re-entrant) without
     // aliasing the borrow; newly-spawned tasks land in the fresh list and are merged.
     let mut taken = PENDING.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    // shortcut: a closed window's id is still made current for its callback (its per-window state is recreated empty), fine until window ids are recycled.
-    let was = crate::reactive::current_window();
+    // Restores the pumping window even if a callback panics.
+    struct Restore(u32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::reactive::set_current_window(self.0);
+        }
+    }
+    let _restore = Restore(crate::reactive::current_window());
     taken.retain_mut(|t| {
         crate::reactive::set_current_window(t.window);
         !(t.poll)()
     });
-    crate::reactive::set_current_window(was);
     PENDING.with(|p| {
         let mut cur = p.borrow_mut();
         taken.append(&mut cur);
@@ -429,6 +440,32 @@ mod tests {
         }
         assert_eq!(seen.get(), 3);
         assert_eq!(crate::reactive::current_window(), 0, "the pumping window is restored");
+    }
+
+    /// A task whose window closed before it finished delivers with the main window current,
+    /// and a panicking callback still leaves the pumping window restored.
+    #[test]
+    fn a_closed_windows_task_runs_in_the_main_window() {
+        set_waker(None);
+        crate::reactive::set_current_window(5);
+        let seen = Rc::new(Cell::new(u32::MAX));
+        let s = seen.clone();
+        spawn(|| (), move |()| s.set(crate::reactive::current_window()));
+        spawn(|| (), |()| panic!("callback panics"));
+        retarget_closed_window(5);
+        crate::reactive::set_current_window(2);
+        let t0 = std::time::Instant::now();
+        let r = std::panic::catch_unwind(|| {
+            while pump() && t0.elapsed().as_secs() < 5 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        while seen.get() == u32::MAX && r.is_ok() && t0.elapsed().as_secs() < 5 {
+            pump();
+        }
+        assert_eq!(seen.get(), 0);
+        assert_eq!(crate::reactive::current_window(), 2, "restored after the panic");
+        crate::reactive::set_current_window(0);
     }
 
     /// Without a waker (headless), in-flight work asks for polling frames until it lands.
