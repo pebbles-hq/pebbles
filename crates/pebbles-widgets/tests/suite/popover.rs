@@ -187,3 +187,19 @@ fn overlay_open_close_does_not_rerun_root_or_lose_root_signal_state() {
     let now = APP_STATE.with(|s| s.borrow().expect("root rendered"));
     assert_eq!(now.get(), 42, "root-signal state survives overlay open/close");
 }
+
+#[test]
+fn a_tap_on_the_popover_surface_keeps_it_open_and_a_tap_outside_closes_it() {
+    let mut h = pebbles_testing::Harness::new().window(500.0, 400.0);
+    overlay::set_window_size(500.0, 400.0);
+    h.mount(|| popover(text("panel body"), container().width(120.0).height(40.0).child(text("Open"))).width(200.0).height(120.0));
+    h.frames(3);
+    h.click(Offset::new(40.0, 20.0));
+    h.frames(3);
+    assert!(overlay::is_open());
+    // Blank space on the right of the short text inside the panel (x 8..208, y 46..).
+    h.click(Offset::new(190.0, 60.0));
+    assert!(overlay::is_open(), "a tap on the surface keeps the popover open");
+    h.click(Offset::new(400.0, 300.0));
+    assert!(!overlay::is_open(), "a tap outside closes it");
+}

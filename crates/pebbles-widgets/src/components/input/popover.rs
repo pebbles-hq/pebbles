@@ -155,6 +155,9 @@ impl IntoWidget for Popover {
                 let surface =
                     crate::widgets::semantics(crate::widgets::SemanticsRole::Group, String::new(), surface)
                         .into_widget();
+                // The surface absorbs taps: blank space or a text field must not fall through
+                // to the dismissing scrim behind it (only taps outside the panel dismiss).
+                let surface = GestureDetector::new(surface).on_tap(|| {}).into_widget();
                 show_overlay_guarded(surface, left, top, width, height, move || owner.alive());
             }))
             .into_widget()
