@@ -105,6 +105,11 @@ impl Border {
     pub fn only(top: BorderSide, right: BorderSide, bottom: BorderSide, left: BorderSide) -> Self {
         Border { top, right, bottom, left }
     }
+    /// The space the border takes on each side, `(left, top, right, bottom)`: Flutter's
+    /// `Border.dimensions`. Borders paint inside the box, so a `Container` pads by this.
+    pub fn dimensions(&self) -> (f64, f64, f64, f64) {
+        (self.left.width.max(0.0), self.top.width.max(0.0), self.right.width.max(0.0), self.bottom.width.max(0.0))
+    }
     /// Whether all four sides are identical.
     pub fn is_uniform(&self) -> bool {
         self.top == self.right && self.right == self.bottom && self.bottom == self.left

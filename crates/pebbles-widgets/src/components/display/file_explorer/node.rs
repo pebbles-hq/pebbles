@@ -238,8 +238,9 @@ fn render_row(p: &RowProps) -> AnyWidget {
     let body = if active && !renaming {
         // The active row carries the focus outline (painted inside — no layout shift).
         Container::new()
-            .decoration(
-                BoxDecoration::new().color(bg).border(Border::new(st.focus_outline, st.focus_outline_width)),
+            .color(bg)
+            .foreground_decoration(
+                BoxDecoration::new().border(Border::new(st.focus_outline, st.focus_outline_width)),
             )
             .child(line)
     } else {

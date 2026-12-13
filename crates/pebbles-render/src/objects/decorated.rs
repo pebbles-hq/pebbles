@@ -175,6 +175,24 @@ fn fill_outline<'b>(cx: &mut PaintCx<'_>, brush: impl Into<peniko::BrushRef<'b>>
     }
 }
 
+/// `o` moved inward by `d` on every side, corner radii shrunk by `d` (never below 0).
+fn deflate(o: Outline, d: f64) -> Outline {
+    match o {
+        Outline::Circle(c) => Outline::Circle(Circle::new(c.center, (c.radius - d).max(0.0))),
+        Outline::RRect(r) => {
+            let (b, q) = (r.rect(), r.radii());
+            let rect = Rect::new(b.x0 + d, b.y0 + d, (b.x1 - d).max(b.x0 + d), (b.y1 - d).max(b.y0 + d));
+            let radii = kurbo::RoundedRectRadii::new(
+                (q.top_left - d).max(0.0),
+                (q.top_right - d).max(0.0),
+                (q.bottom_right - d).max(0.0),
+                (q.bottom_left - d).max(0.0),
+            );
+            Outline::RRect(rect.to_rounded_rect(radii))
+        }
+    }
+}
+
 /// Stroke `o` with `stroke` and `brush`.
 fn stroke_outline<'b>(
     cx: &mut PaintCx<'_>,
@@ -262,7 +280,9 @@ fn border_surface(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecora
         if border.is_uniform() {
             let side = border.top;
             if side.width > 0.0 {
-                stroke_outline(cx, &Stroke::new(side.width), side.color, path);
+                // Inside the box (CSS border-box, Flutter's `StrokeAlign.inside`): the stroke's outer
+                // edge is the box edge, so the outline moves in by w/2 and each corner radius shrinks by w/2.
+                stroke_outline(cx, &Stroke::new(side.width), side.color, deflate(path, side.width / 2.0));
             }
         } else {
             paint_side(

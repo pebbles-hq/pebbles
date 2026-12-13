@@ -405,10 +405,8 @@ fn render_button(b: &Button) -> Element {
     if border {
         decoration = decoration.border(Border::new(th.colors.border, th.border_width));
     }
-    // Focus ring.
-    if focused {
-        decoration = decoration.border(Border::new(th.colors.ring, 2.0));
-    }
+    // Focus ring: a foreground decoration, so a border that takes layout space never moves the label on focus.
+    let ring = focused.then(|| BoxDecoration::new().radius(BorderRadius::all(b.radius.unwrap_or(th.radius))).border(Border::new(th.colors.ring, 2.0)));
     // The button shrink-wraps its content (+ padding) — shadcn-style. `full_width`
     // opts into filling the parent (handled above via `center`).
     // Uniform height: every button of a size is exactly `metrics.height` tall
@@ -416,6 +414,9 @@ fn render_button(b: &Button) -> Element {
     // so bigger content still fits).
     let m = b.metrics();
     let mut container = Container::new().decoration(decoration).padding(b.resolved_padding()).child(inner);
+    if let Some(ring) = ring {
+        container = container.foreground_decoration(ring);
+    }
     if b.padding.is_none() && b.content.is_none() {
         container = container.height(m.height);
     } else {
@@ -655,20 +656,21 @@ fn render_icon_button(b: &IconButton) -> Element {
     if border {
         decoration = decoration.border(Border::new(th.colors.border, 1.0));
     }
-    // Focus ring.
-    if focused {
-        decoration = decoration.border(Border::new(th.colors.ring, 2.0));
-    }
+    // Focus ring: foreground, so the border's layout space never changes on focus.
+    let ring = focused.then(|| BoxDecoration::new().radius(BorderRadius::all(th.radius)).border(Border::new(th.colors.ring, 2.0)));
     let m = b.size.metrics();
     let isz = b.icon_size.unwrap_or(m.icon);
     let glyph = icon(b.kind).size(isz).color(fg);
-    let container = match b.padding {
+    let mut container = match b.padding {
         Some(pad) => Container::new().decoration(decoration).padding(EdgeInsets::all(pad)).child(glyph),
         None => {
             let side = m.height.max(isz);
             Container::new().decoration(decoration).width(side).height(side).child(center(glyph))
         }
     };
+    if let Some(ring) = ring {
+        container = container.foreground_decoration(ring);
+    }
 
     // Accessibility wrapper — applied at every exit so a disabled button is announced
     // too (with its disabled state).

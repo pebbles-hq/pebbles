@@ -272,34 +272,25 @@ fn render_tabs(p: &Tabs) -> AnyWidget {
                 .background(th.colors.background)
                 .border_bottom(pebbles_render::BorderSide::new(th.colors.border, 1.0));
             let m = base.merge(p.style.clone().unwrap_or_default());
-            let mut deco = m.decoration().unwrap_or_default();
-            if node.is_focus_visible() {
-                deco = deco.border(Border::new(th.colors.ring, 2.0));
-            }
-            // 1 px above the strip's bottom hairline (it paints over the tab cells), so the
-            // whole 2 px indicator shows.
-            (deco, Some(EdgeInsets::only(0.0, 0.0, 0.0, 1.0)))
+            // The hairline is a border, so the strip already keeps 1 px above it for the indicator.
+            (m.decoration().unwrap_or_default(), None)
         }
         TabsVariant::Pills => {
             let base = crate::style::style().background(th.colors.background);
             let m = base.merge(p.style.clone().unwrap_or_default());
-            let mut deco = m.decoration().unwrap_or_default();
-            if node.is_focus_visible() {
-                deco = deco.border(Border::new(th.colors.ring, 2.0));
-            }
-            (deco, None)
+            (m.decoration().unwrap_or_default(), None)
         }
         TabsVariant::Solid => {
             let base = crate::style::style().background(th.colors.muted).radius_all(th.radius);
             let m = base.merge(p.style.clone().unwrap_or_default());
-            let mut deco = m.decoration().unwrap_or_default();
-            if node.is_focus_visible() {
-                deco = deco.border(Border::new(th.colors.ring, 2.0));
-            }
-            (deco, Some(th.pad_all(4.0)))
+            (m.decoration().unwrap_or_default(), Some(th.pad_all(4.0)))
         }
     };
     let mut strip = Container::new().decoration(strip_deco).child(row(bar).main_axis_size(MainAxisSize::Min));
+    // Focus ring over the strip (foreground), so focusing never changes the layout.
+    if node.is_focus_visible() {
+        strip = strip.foreground_decoration(BoxDecoration::new().border(Border::new(th.colors.ring, 2.0)));
+    }
     if let Some(pad) = strip_pad {
         strip = strip.padding(pad);
     }

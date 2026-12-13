@@ -11,12 +11,13 @@ RenderView @0,0 400x300
     RenderPointerListener @0,0 400x300
       RenderDecoratedBox @0,0 400x300
     RenderAlign @0,0 400x300
-      RenderPointerListener @0,136 400x28
-        RenderConstrainedBox @0,136 400x28
-          RenderDecoratedBox @0,136 400x28
-            RenderPointerListener @0,136 400x28
-              RenderConstrainedBox @0,136 400x28
-                RenderDecoratedBox @0,136 400x28
-                  RenderPadding @0,136 400x28
-                    RenderAlign @10,136 380x28
-                      RenderParagraph @191,142 19x16
+      RenderPointerListener @0,135 400x30
+        RenderConstrainedBox @0,135 400x30
+          RenderDecoratedBox @0,135 400x30
+            RenderPadding @0,135 400x30
+              RenderPointerListener @1,136 398x28
+                RenderConstrainedBox @1,136 398x28
+                  RenderDecoratedBox @1,136 398x28
+                    RenderPadding @1,136 398x28
+                      RenderAlign @11,136 378x28
+                        RenderParagraph @191,142 19x16

@@ -8,6 +8,7 @@
 mod accordion;
 mod adversarial;
 mod animated_container;
+mod border_inside;
 mod breadcrumb;
 mod button;
 mod calendar;

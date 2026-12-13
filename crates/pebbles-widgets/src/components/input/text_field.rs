@@ -1030,12 +1030,15 @@ fn render_field(p: &Props) -> AnyWidget {
 
     let lead_off = if eff_leading.is_some() { 24.0 } else { 0.0 };
     // Bare (SelectableText) has no padding, so the content starts at the gesture origin.
+    // The border (BASE_BORDER) takes layout space inside the box, so the content starts at border + padding.
+    const BASE_BORDER: f64 = 1.0;
     let (cl, ct) = if p.bare {
         (0.0, 0.0)
     } else if p.multiline {
-        (11.0, 11.0)
+        let pad = theme().pad_all(10.0);
+        (pad.left + BASE_BORDER, pad.top + BASE_BORDER)
     } else {
-        (13.0 + lead_off, 10.0)
+        (sm.padding_x + BASE_BORDER + lead_off, 10.0)
     };
 
     let field: AnyWidget = if p.bare {
@@ -1063,12 +1066,19 @@ fn render_field(p: &Props) -> AnyWidget {
         // on top (bg / border / radius / shadow overrides), user wins.
         let base = crate::style::style()
             .background(bg)
-            .border(pebbles_render::Border::new(border_color, border_w))
+            .border(pebbles_render::Border::new(border_color, BASE_BORDER))
             .radius_all(th.radius);
         let merged = base.merge(p.style.clone().unwrap_or_default());
         let deco = merged.decoration().unwrap_or_default();
+        // Focus and error thicken the border as a foreground ring over the base one, so the content never moves.
+        let ring = deco.border.filter(|b| b.is_uniform() && border_w > BASE_BORDER + 1e-3).map(|b| {
+            pebbles_render::BoxDecoration::new().radius(deco.radius).border(pebbles_render::Border::new(b.top.color, b.top.width + border_w - BASE_BORDER))
+        });
         let mut field =
             Container::new().decoration(deco).padding(padding).height(height).alignment(align).child(content);
+        if let Some(ring) = ring {
+            field = field.foreground_decoration(ring);
+        }
         if let Some(w) = merged.width.or(p.width) {
             field = field.width(w);
         }
