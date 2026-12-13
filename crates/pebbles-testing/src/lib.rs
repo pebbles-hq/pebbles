@@ -94,6 +94,58 @@ pub fn draw_frame(ui: &mut Ui, env: &mut TextEnv, window: Size) {
     panic!("layout/paint did not settle in 8 passes — geometry is oscillating");
 }
 
+/// One painted op's window-space ink bounds, from [`scene_op_bounds`].
+#[derive(Clone, Debug)]
+pub struct OpBounds {
+    /// `"fill"`, `"stroke"`, `"glyphs"`, `"shadow"` (blurred rect or fill) or `"layer"` (a `PushLayer` clip).
+    pub kind: &'static str,
+    pub rect: pebbles_foundation::Rect,
+}
+
+/// The ink bounds of the ops in `scene` (nested fragments flattened, in paint order), so a test
+/// asserts where pixels land without the GPU. A stroke's bounds include half its width, a shadow's
+/// the blur reach (3 sigma). A glyph run's bounds span its glyph *origins* only (no advance), which
+/// is enough to say which box the text sits in. Ops without a local bound (images, custom) are skipped.
+pub fn scene_op_bounds(scene: &Scene) -> Vec<OpBounds> {
+    use pebbles_foundation::Rect;
+    use pebbles_render::paint::{Affine, display_list::Op};
+    fn walk(ops: &[Op], m: Affine, out: &mut Vec<OpBounds>) {
+        for op in ops {
+            let (kind, rect): (&'static str, Rect) = match op {
+                Op::Fill { transform, shape, .. } => ("fill", (m * *transform).transform_rect_bbox(shape.bounding_box())),
+                Op::Stroke { style, transform, shape, .. } => {
+                    let r = (m * *transform).transform_rect_bbox(shape.bounding_box());
+                    ("stroke", r.inflate(style.width / 2.0, style.width / 2.0))
+                }
+                Op::BlurredRect { transform, rect, radius, std_dev, .. } => {
+                    let g = radius.abs() + 3.0 * std_dev.abs();
+                    ("shadow", (m * *transform).transform_rect_bbox(rect.inflate(g, g)))
+                }
+                Op::BlurredFill { transform, shape, sigma, .. } => {
+                    let g = 3.0 * f64::from(sigma.abs());
+                    ("shadow", (m * *transform).transform_rect_bbox(shape.bounding_box().inflate(g, g)))
+                }
+                Op::PushLayer { transform, clip, .. } => ("layer", (m * *transform).transform_rect_bbox(clip.bounding_box())),
+                Op::Glyphs { transform, glyphs, .. } => {
+                    let Some((first, rest)) = glyphs.split_first() else { continue };
+                    let p = |g: &pebbles_render::paint::Glyph| (f64::from(g.x), f64::from(g.y));
+                    let local = rest.iter().fold(Rect::from_points(p(first), p(first)), |r, g| r.union_pt(p(g)));
+                    ("glyphs", (m * *transform).transform_rect_bbox(local))
+                }
+                Op::Fragment { transform, ops, .. } => {
+                    walk(ops, m * transform.unwrap_or(Affine::IDENTITY), out);
+                    continue;
+                }
+                _ => continue,
+            };
+            out.push(OpBounds { kind, rect });
+        }
+    }
+    let mut out = Vec::new();
+    walk(scene.ops(), Affine::IDENTITY, &mut out);
+    out
+}
+
 /// A mounted, headless Pebbles tree plus its frame lifecycle.
 pub struct Harness {
     /// The element/render tree. Public: use it directly for anything the
@@ -683,6 +735,15 @@ impl Harness {
         self.ui.render_tree().size_of(id)
     }
 
+    /// The window-space layout rect of a render node (every ancestor's offset and transform applied) —
+    /// what a test asserts a box against, without the GPU.
+    ///
+    /// # Panics
+    /// Panics if `id` is not a live node (a stale `RenderId`).
+    pub fn rect_of(&self, id: pebbles_render::RenderId) -> pebbles_foundation::Rect {
+        self.ui.render_tree().absolute_rect(id)
+    }
+
     // ----- resize / focus / accessibility ----------------------------------
 
     /// Re-layout the tree at a new window size — a real window resize / device
@@ -905,6 +966,23 @@ mod tests {
         h.mount(plain);
         h.draw(); // must return (settle), not panic
         assert!(h.element_count() > 0, "a mounted tree has live elements");
+    }
+
+    #[test]
+    fn rect_of_and_scene_op_bounds_report_the_box_and_its_ink() {
+        let mut h = Harness::new().window(200.0, 100.0);
+        h.mount(|| {
+            pebbles_widgets::align(
+                pebbles_foundation::Alignment::TOP_LEFT,
+                container().width(100.0).height(40.0).decoration(pebbles_render::BoxDecoration::new().color(palette::RED)),
+            )
+        });
+        let scene = h.draw();
+        let id = h.find::<pebbles_render::RenderDecoratedBox>().expect("the decorated box");
+        let r = h.rect_of(id);
+        assert_eq!((r.width(), r.height()), (100.0, 40.0));
+        let fills: Vec<_> = super::scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "fill").collect();
+        assert!(fills.iter().any(|o| o.rect == r), "the red fill covers the box: {fills:?} vs {r:?}");
     }
 
     // ----- layout_builder sees its size headless --------------------------
