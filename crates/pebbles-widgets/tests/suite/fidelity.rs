@@ -6,7 +6,7 @@ use pebbles_foundation::{Alignment, CrossAxisAlignment, Offset, Rect, palette};
 use pebbles_render::{BoxDecoration, BoxShadow, IconKind, RenderDecoratedBox, RenderFlex, RenderParagraph};
 use pebbles_testing::{Harness, scene_op_bounds};
 use pebbles_widgets::{
-    align, checkbox, chip, container, fab, opacity, pressable, radio, row, shrinkable, text, wrap,
+    align, checkbox, chip, container, expanded, fab, opacity, pressable, radio, row, shrinkable, text, wrap,
 };
 
 fn red() -> pebbles_foundation::Color {
@@ -100,6 +100,26 @@ fn shrink_is_proportional_to_the_natural_size() {
     h.draw();
     let w = widths(&h);
     assert!((w[0] - 200.0).abs() < 0.01 && (w[1] - 100.0).abs() < 0.01, "600/300 in 300 -> 200/100, got {w:?}");
+}
+
+#[test]
+fn flex_zero_is_inflexible_and_fractions_are_ratios() {
+    let mut h = Harness::new().window(400.0, 100.0);
+    let run = |h: &mut Harness, a: f64, b: f64| {
+        h.mount_widget(align(
+            Alignment::TOP_LEFT,
+            container().width(300.0).child(row(vec![
+                expanded(bar(100.0)).flex(a).into_widget(),
+                expanded(bar(10.0)).flex(b).into_widget(),
+            ])),
+        ));
+        h.draw();
+        widths(h)
+    };
+    let w = run(&mut h, 0.0, 1.0);
+    assert!((w[0] - 100.0).abs() < 0.01 && (w[1] - 200.0).abs() < 0.01, "flex 0 keeps 100, got {w:?}");
+    let w = run(&mut h, 0.5, 1.0);
+    assert!((w[0] - 100.0).abs() < 0.01 && (w[1] - 200.0).abs() < 0.01, "0.5:1 -> 1:2, got {w:?}");
 }
 
 #[test]

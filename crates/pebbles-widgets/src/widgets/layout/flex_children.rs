@@ -9,20 +9,25 @@ use pebbles_render::FlexParentData;
 
 use pebbles_core::widget::{AnyWidget, ParentDataWidget};
 
+/// A flex factor is a non-negative ratio; `0` (and NaN or negative) means inflexible.
+fn sanitize_flex(f: f64) -> f64 {
+    if f.is_finite() && f > 0.0 { f } else { 0.0 }
+}
+
 /// A flex child that fills its share of the main axis (`FlexFit::Tight`).
 #[derive(Clone)]
 pub struct Expanded {
-    flex: u32,
+    flex: f64,
     child: Option<AnyWidget>,
 }
 
 impl Expanded {
     pub fn new(child: impl pebbles_core::IntoWidget) -> Self {
-        Expanded { flex: 1, child: Some(child.into_widget()) }
+        Expanded { flex: 1.0, child: Some(child.into_widget()) }
     }
-    /// Set the flex factor (default 1).
-    pub fn flex(mut self, flex: u32) -> Self {
-        self.flex = flex.max(1);
+    /// Set the flex factor (default 1; `0` makes the child inflexible, fractions are ratios).
+    pub fn flex(mut self, flex: impl Into<f64>) -> Self {
+        self.flex = sanitize_flex(flex.into());
         self
     }
 }
@@ -41,17 +46,17 @@ impl ParentDataWidget for Expanded {
 /// A flex child that may take *up to* its share of the main axis (`FlexFit::Loose`).
 #[derive(Clone)]
 pub struct Flexible {
-    flex: u32,
+    flex: f64,
     fit: FlexFit,
     child: Option<AnyWidget>,
 }
 
 impl Flexible {
     pub fn new(child: impl pebbles_core::IntoWidget) -> Self {
-        Flexible { flex: 1, fit: FlexFit::Loose, child: Some(child.into_widget()) }
+        Flexible { flex: 1.0, fit: FlexFit::Loose, child: Some(child.into_widget()) }
     }
-    pub fn flex(mut self, flex: u32) -> Self {
-        self.flex = flex.max(1);
+    pub fn flex(mut self, flex: impl Into<f64>) -> Self {
+        self.flex = sanitize_flex(flex.into());
         self
     }
     /// How the child is sized within its share of the main axis

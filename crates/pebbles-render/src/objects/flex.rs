@@ -42,7 +42,7 @@ fn overflow_should_log(sig: (&'static str, i64, usize)) -> bool {
 #[derive(Clone, Copy, Debug)]
 pub struct FlexParentData {
     /// Flex factor; `0` means the child is inflexible (sizes to its content).
-    pub flex: u32,
+    pub flex: f64,
     /// Whether the child must fill (`Tight`) or may under-fill (`Loose`) its share.
     pub fit: FlexFit,
     /// CSS `flex-shrink` for an inflexible child: `0` (the default) never shrinks, so it overflows;
@@ -52,7 +52,7 @@ pub struct FlexParentData {
 
 impl Default for FlexParentData {
     fn default() -> Self {
-        FlexParentData { flex: 0, fit: FlexFit::Tight, shrink: 0.0 }
+        FlexParentData { flex: 0.0, fit: FlexFit::Tight, shrink: 0.0 }
     }
 }
 
@@ -186,10 +186,10 @@ impl RenderObject for RenderFlex {
         // Pass 1: inflexible children take their natural main size.
         let mut allocated_main = 0.0_f64;
         let mut max_cross = 0.0_f64;
-        let mut total_flex = 0u32;
+        let mut total_flex = 0.0_f64;
         let mut basis: Vec<(RenderId, f64, f64)> = Vec::new(); // (child, natural main size, shrink)
         for &(child, data) in &children {
-            if data.flex > 0 {
+            if data.flex > 0.0 {
                 total_flex += data.flex;
                 continue;
             }
@@ -242,14 +242,14 @@ impl RenderObject for RenderFlex {
 
         // Pass 2: flexible children share the remaining main-axis space (after the
         // fixed gaps are reserved).
-        if total_flex > 0 && main_max.is_finite() {
+        if total_flex > 0.0 && main_max.is_finite() {
             let free = (main_max - allocated_main - total_gap).max(0.0);
-            let space_per_flex = free / total_flex as f64;
+            let space_per_flex = free / total_flex;
             for &(child, data) in &children {
-                if data.flex == 0 {
+                if data.flex <= 0.0 {
                     continue;
                 }
-                let extent = space_per_flex * data.flex as f64;
+                let extent = space_per_flex * data.flex;
                 let (main_min, main_max_c) = match data.fit {
                     FlexFit::Tight => (extent, extent),
                     FlexFit::Loose => (0.0, extent),
