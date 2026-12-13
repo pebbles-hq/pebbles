@@ -108,6 +108,19 @@ pub fn layout_for_test(
     spans: &[crate::objects::TextSpanStyle],
     width: Option<f32>,
 ) -> std::rc::Rc<TextLayout> {
+    layout_fit_for_test(env, text, style, spans, width, None)
+}
+
+/// [`layout_for_test`] with the CSS fit-content box (PB1) when `min_width` is `Some`, as `RenderParagraph` lays out.
+#[doc(hidden)]
+pub fn layout_fit_for_test(
+    env: &mut TextEnv,
+    text: &str,
+    style: &crate::objects::ParagraphStyle,
+    spans: &[crate::objects::TextSpanStyle],
+    width: Option<f32>,
+    min_width: Option<f32>,
+) -> std::rc::Rc<TextLayout> {
     let spec = style::TextStyleSpec::from(style);
     let spans: Vec<style::SpanSpec> = spans.iter().map(style::SpanSpec::from).collect();
     let wrap = style.soft_wrap && width.is_some();
@@ -121,6 +134,7 @@ pub fn layout_for_test(
         max_lines: style.max_lines,
         ellipsis: style.ellipsis,
         strut: style.strut.as_ref().map(|s| env.strut_metrics(s)),
+        min_width,
     };
     let req = TextRequest { text, style: &spec, spans: &spans, params };
     let key = env.text_key(&req);

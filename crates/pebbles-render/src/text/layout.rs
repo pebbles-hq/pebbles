@@ -16,7 +16,7 @@ use super::shape::{ShapedPara, ShapedText};
 pub(crate) struct LayoutParams {
     /// Wrap & align width (logical px); None = unbounded.
     pub(crate) width: Option<f32>,
-    /// true = Wrap::Word, false = Wrap::None.
+    /// true = Wrap::Word (see `wrap_mode`), false = Wrap::None.
     pub(crate) wrap: bool,
     /// None = paragraph-direction start (text fields).
     pub(crate) align: Option<cosmic_text::Align>,
@@ -24,6 +24,23 @@ pub(crate) struct LayoutParams {
     pub(crate) ellipsis: bool,
     /// The paragraph's strut, resolved to px (Flutter `StrutStyle`).
     pub(crate) strut: Option<StrutMetrics>,
+    /// `Some(min)`: the box is CSS `fit-content` (PB1) when `width` is bounded: `width` when a line
+    /// soft-wrapped or elided, else the widest line, never below `min`; lines are aligned inside that
+    /// box, not inside `width`. `None` (text fields, intrinsics): the legacy box, align inside `width`.
+    pub(crate) min_width: Option<f32>,
+}
+
+impl LayoutParams {
+    /// Plain `Word` breaking keeps the pinned legacy layouts (a long word overflows). The CSS fit-content
+    /// layout (`min_width` set, paragraphs) breaks a word wider than the line inside itself, as CSS
+    /// `overflow-wrap: anywhere` does (Gravel spec section 5).
+    fn wrap_mode(&self) -> Wrap {
+        match (self.wrap, self.min_width) {
+            (false, _) => Wrap::None,
+            (true, None) => Wrap::Word,
+            (true, Some(_)) => Wrap::WordOrGlyph,
+        }
+    }
 }
 
 /// A resolved strut: the minimum extent above and below every baseline (px).
@@ -91,6 +108,7 @@ pub(crate) fn layout_hash(shape: u64, params: &LayoutParams) -> u64 {
     params.max_lines.hash(&mut h);
     params.ellipsis.hash(&mut h);
     params.strut.map(|s| (s.above.to_bits(), s.below.to_bits(), s.force)).hash(&mut h);
+    params.min_width.map(f32::to_bits).hash(&mut h);
     h.finish()
 }
 
@@ -99,7 +117,7 @@ fn break_line(
     shaped: &ShapedText,
     shape: &ShapeLine,
     width: Option<f32>,
-    wrap: bool,
+    wrap: Wrap,
     align: Option<cosmic_text::Align>,
     scratch: &mut ShapeBuffer,
 ) -> Vec<LayoutLine> {
@@ -108,7 +126,7 @@ fn break_line(
         scratch,
         shaped.base_font_size,
         width,
-        if wrap { Wrap::Word } else { Wrap::None },
+        wrap,
         Ellipsize::None,
         align,
         &mut out,
@@ -191,7 +209,7 @@ fn elided_fits(
     params: &LayoutParams,
     scratch: &mut ShapeBuffer,
 ) -> bool {
-    let lines = break_line(shaped, shape, params.width, params.wrap, None, scratch);
+    let lines = break_line(shaped, shape, params.width, params.wrap_mode(), None, scratch);
     if lines.len() > k {
         return false;
     }
@@ -252,7 +270,7 @@ impl TextLayout {
                 }
                 let text = &shaped.text[para.range.clone()];
                 let lines =
-                    break_line(&shaped, &para.shape, params.width, params.wrap, measure_align, scratch);
+                    break_line(&shaped, &para.shape, params.width, params.wrap_mode(), measure_align, scratch);
                 for l in lines.iter().skip(if j == from { skip } else { 0 }) {
                     *q2_width = q2_width.max(content_width(l, text));
                 }
@@ -261,7 +279,7 @@ impl TextLayout {
         // Pass 1 — break lines under the max_lines budget (§3.7.3–§3.7.4).
         for (i, para) in shaped.paras.iter().enumerate() {
             let count =
-                break_line(&shaped, &para.shape, params.width, params.wrap, measure_align, scratch).len();
+                break_line(&shaped, &para.shape, params.width, params.wrap_mode(), measure_align, scratch).len();
             // No soft wrap + ellipsis inside a bounded width (Flutter `softWrap: false` with
             // `TextOverflow.ellipsis`, CSS `white-space: nowrap; text-overflow: ellipsis`): the
             // first line that overflows is truncated with "…" and ends the text. The same holds
@@ -272,7 +290,7 @@ impl TextLayout {
                 && (!params.wrap || count <= remaining.unwrap_or(usize::MAX))
             {
                 let budget_ok = remaining.is_none_or(|left| count <= left);
-                let lines = break_line(&shaped, &para.shape, params.width, params.wrap, None, scratch);
+                let lines = break_line(&shaped, &para.shape, params.width, params.wrap_mode(), None, scratch);
                 let text = &shaped.text[para.range.clone()];
                 let over = lines.iter().any(|l| content_width(l, text) > w + 0.01);
                 if budget_ok && over {
@@ -321,7 +339,7 @@ impl TextLayout {
             kept_paras,
             shaped,
         };
-        let raw =
+        let (raw, wrapped) =
             layout.break_kept(&keep, elided.as_ref(), params.width, params.wrap, measure_align, scratch);
         layout.place(raw);
         layout.elided = elided.as_ref().map(|e| Elided { para: e.para, cut: e.cut, text: e.text.clone() });
@@ -331,7 +349,7 @@ impl TextLayout {
             Some(w) => {
                 layout.align_width = w;
                 if justified {
-                    let raw = layout.break_kept(
+                    let (raw, _) = layout.break_kept(
                         &keep,
                         elided.as_ref(),
                         Some(w),
@@ -341,18 +359,21 @@ impl TextLayout {
                     );
                     layout.place(raw);
                 }
+                if let Some(min) = params.min_width {
+                    layout.fit(w, wrapped, min);
+                }
             }
             // Pass 2 — unbounded multi-paragraph text aligns every line inside one common width.
             None if kept_paras > 1 => {
                 let w = layout.width;
-                let raw = layout.break_kept(&keep, elided.as_ref(), Some(w), false, params.align, scratch);
+                let (raw, _) = layout.break_kept(&keep, elided.as_ref(), Some(w), false, params.align, scratch);
                 layout.place(raw);
                 layout.align_width = w;
             }
             None => {
                 layout.align_width = layout.width;
                 if justified {
-                    let raw = layout.break_kept(&keep, elided.as_ref(), None, false, params.align, scratch);
+                    let (raw, _) = layout.break_kept(&keep, elided.as_ref(), None, false, params.align, scratch);
                     layout.place(raw);
                 }
             }
@@ -369,17 +390,21 @@ impl TextLayout {
         wrap: bool,
         align: Option<cosmic_text::Align>,
         scratch: &mut ShapeBuffer,
-    ) -> Vec<(usize, bool, LayoutLine)> {
+    ) -> (Vec<(usize, bool, LayoutLine)>, bool) {
         let mut raw = Vec::new();
+        // A paragraph that broke into several lines soft-wrapped (hard breaks are separate paragraphs).
+        let mut wrapped = false;
         for (i, &k) in keep.iter().enumerate() {
             let (shape, from_elided) = match elided {
                 Some(e) if e.para == i => (&e.shape, true),
                 _ => (&self.shaped.paras[i].shape, false),
             };
+            let wrap = if wrap { self.params.wrap_mode() } else { Wrap::None };
             let lines = break_line(&self.shaped, shape, width, wrap, align, scratch);
+            wrapped |= lines.len() > 1;
             raw.extend(lines.into_iter().take(k).map(|l| (i, from_elided, l)));
         }
-        raw
+        (raw, wrapped)
     }
 
     /// Stack `raw` lines with cosmic's per-line vertical metrics (§3.7.2).
@@ -475,6 +500,38 @@ impl TextLayout {
     /// Inline placeholder boxes in layout space, in placeholder order (T48).
     pub fn placeholder_boxes(&self) -> &[kurbo::Rect] {
         &self.placeholder_boxes
+    }
+
+    /// PB1: size the box as CSS `fit-content` inside `w` and move the aligned lines into it (Flutter
+    /// `TextPainter` shifts its paint offset by `(layoutWidth - contentWidth) * alignFactor`).
+    fn fit(&mut self, w: f32, wrapped: bool, min: f32) {
+        let b = if wrapped || self.elided.is_some() { w } else { self.width };
+        let b = b.max(min.min(w));
+        self.width = b;
+        self.align_width = b;
+        let gap = w - b;
+        if gap <= 0.0 {
+            return;
+        }
+        use cosmic_text::Align;
+        for line in &mut self.lines {
+            let rtl = self.shaped.paras[line.para].shape.rtl;
+            let f = match self.params.align {
+                Some(Align::Right) => 1.0,
+                Some(Align::Center) => 0.5,
+                Some(Align::End) => f32::from(u8::from(!rtl)),
+                Some(Align::Left | Align::Justified) => 0.0,
+                None => f32::from(u8::from(rtl)),
+            };
+            for g in &mut line.layout.glyphs {
+                g.x -= gap * f;
+            }
+        }
+        if !self.placeholder_boxes.is_empty() {
+            // Placeholder boxes come from glyph positions: place the shifted lines again.
+            let raw = std::mem::take(&mut self.lines).into_iter().map(|l| (l.para, l.from_elided, l.layout)).collect();
+            self.place(raw);
+        }
     }
 
     /// Width = widest content; height = Σ line heights, including the empty last line of a text
@@ -582,6 +639,7 @@ pub(crate) fn intrinsic_widths(
         max_lines: None,
         ellipsis: false,
         strut: None,
+        min_width: None,
     };
     let layout = TextLayout::new(shaped.clone(), params, scratch, fonts);
     let (mut min, mut cur) = (0.0_f32, 0.0_f32);
@@ -663,6 +721,46 @@ mod tests {
         // paragraph's trailing whitespace in its (intrinsic) width.
         assert!(near(lay("abc   ", &mono(), None).width(), 72.0, 0.01));
         assert!(near(lay("ab \ncd", &mono(), None).width(), 36.0, 0.01), "hard-break line keeps it");
+    }
+
+    /// PB1: the paragraph as `RenderParagraph` lays it out (CSS fit-content box).
+    fn fit(text: &str, s: &ParagraphStyle, width: f32, min: f32) -> Rc<TextLayout> {
+        crate::text::layout_fit_for_test(&mut TextEnv::new(), text, s, &[], Some(width), Some(min))
+    }
+
+    #[test]
+    fn pb1_centred_text_is_boxed_to_its_glyphs_and_paints_at_the_box_origin() {
+        let l = fit("ab", &ParagraphStyle { align: TextAlign::Center, ..mono() }, 100.0, 0.0);
+        assert!(near(l.width(), 24.0, 0.01), "{}", l.width());
+        assert!(near(pen_x(&l, 0), 0.0, 0.01), "{}", pen_x(&l, 0));
+    }
+
+    #[test]
+    fn pb1_a_soft_wrapped_paragraph_is_as_wide_as_the_available_width() {
+        let l = fit("aa bb cc", &mono(), 50.0, 0.0);
+        assert!(l.line_count() > 1);
+        assert!(near(l.width(), 50.0, 0.01), "{}", l.width());
+    }
+
+    #[test]
+    fn pb1_min_width_widens_the_box_and_right_text_sits_at_its_right_edge() {
+        let l = fit("ab", &ParagraphStyle { align: TextAlign::Right, ..mono() }, 100.0, 60.0);
+        assert!(near(l.width(), 60.0, 0.01), "{}", l.width());
+        assert!(near(pen_x(&l, 0), 60.0 - 24.0, 0.01), "{}", pen_x(&l, 0));
+    }
+
+    #[test]
+    fn pb1_an_unbreakable_word_longer_than_the_width_breaks_inside_the_word() {
+        // Spec section 5: overflow-wrap anywhere. 10 glyphs of 12 px in 50 px: several lines, box = 50.
+        let l = fit("abcdefghij", &mono(), 50.0, 0.0);
+        assert!(l.line_count() > 1, "{}", l.line_count());
+        assert!(near(l.width(), 50.0, 0.01), "{}", l.width());
+    }
+
+    #[test]
+    fn pb1_an_unwrapped_line_that_fits_keeps_the_legacy_box() {
+        let l = fit("abc", &mono(), 100.0, 0.0);
+        assert!(near(l.width(), 36.0, 0.01) && near(pen_x(&l, 0), 0.0, 0.01));
     }
 
     #[test]
@@ -920,6 +1018,7 @@ mod placeholder_tests {
             max_lines: None,
             ellipsis: false,
             strut: None,
+            min_width: None,
         };
         let req = TextRequest { text, style: &spec, spans: &[], params };
         let key = env.text_key(&req);

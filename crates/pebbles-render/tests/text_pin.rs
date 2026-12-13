@@ -76,6 +76,15 @@ const KNOWN_DIFFS: &[(&str /*case*/, &str /*field*/, &str /*reason*/)] = &[
     // the pre-swap oracle dropped it, so "Press " ran into the next widget.
     ("inter16_trailing_ws", "width", "Q-15: trailing whitespace is kept in the width (Flutter)"),
     ("mono20_trailing_ws", "width", "Q-15: trailing whitespace is kept in the width (Flutter)"),
+    // Q-16 (PB1): a soft-wrapped or elided paragraph's box is the available width (CSS fit-content,
+    // Flutter's TextWidthBasis.parent); the oracle hugged the widest line.
+    ("inter14_pangram_w120", "width", "Q-16: a wrapped paragraph's box is the available width"),
+    ("mono20_ellipsis_wrap", "width", "Q-16: an elided paragraph's box is the available width"),
+    ("mono20_justify", "width", "Q-16: a wrapped paragraph's box is the available width"),
+    // Q-17 (PB1): a word wider than the line breaks inside itself (CSS overflow-wrap: anywhere); the oracle overflowed.
+    ("mono20_long_word", "height", "Q-17: a word wider than the line breaks inside itself"),
+    ("mono20_long_word", "line_tops", "Q-17: a word wider than the line breaks inside itself"),
+    ("mono20_long_word", "line_starts", "Q-17: a word wider than the line breaks inside itself"),
 ];
 
 /// Q-9: the oracle pixel-snaps line tops and baselines and starts the first line box at y = -1;

@@ -342,7 +342,7 @@ impl RenderParagraph {
 
     /// The layout request for this paragraph at `width` (03 §3.5.1: a width only when soft
     /// wrap is on and the box is bounded).
-    fn params(&self, text: &mut TextEnv, width: Option<f32>) -> LayoutParams {
+    fn params(&self, text: &mut TextEnv, width: Option<f32>, min_width: f32) -> LayoutParams {
         let rtl = crate::direction::text_direction() == TextDirection::Rtl;
         // Ellipsis keeps the box width even without soft wrap (Flutter lays out at maxWidth
         // when `overflow: ellipsis`; CSS `white-space: nowrap; text-overflow: ellipsis`).
@@ -354,6 +354,8 @@ impl RenderParagraph {
             max_lines: self.style.max_lines,
             ellipsis: self.style.ellipsis,
             strut: self.style.strut.as_ref().map(|s| text.strut_metrics(s)),
+            // PB1: the box is CSS fit-content; the parent's minimum widens it (and aligned text moves with it).
+            min_width: Some(min_width),
         }
     }
 
@@ -435,7 +437,8 @@ impl RenderObject for RenderParagraph {
                 })
                 .collect();
         }
-        let params = self.params(cx.text, width);
+        let min_width = if constraints.min_width.is_finite() { constraints.min_width.max(0.0) as f32 } else { 0.0 };
+        let params = self.params(cx.text, width, min_width);
         let (layout, key) = self.layout_with(cx.text, params);
         let size = Size::new(f64::from(layout.width()), f64::from(layout.height()));
         for (i, &child) in children.iter().enumerate() {
@@ -516,7 +519,7 @@ impl RenderObject for RenderParagraph {
             // The widest unbreakable run (Flutter's `getMinIntrinsicWidth` notion) from the ONE
             // unbounded layout's advances — memoized on the shape, never a reshape.
             Axis::Horizontal => {
-                let params = self.params(cx.text, None);
+                let params = self.params(cx.text, None, 0.0);
                 let (layout, _) = self.layout_with(cx.text, params);
                 Some(f64::from(cx.text.intrinsic_widths(&layout).0))
             }
@@ -531,6 +534,7 @@ impl RenderObject for RenderParagraph {
                     max_lines: None,
                     ellipsis: false,
                     strut: self.style.strut.as_ref().map(|s| cx.text.strut_metrics(s)),
+                    min_width: None,
                 };
                 let (layout, _) = self.layout_with(cx.text, params);
                 Some(f64::from(layout.height()))

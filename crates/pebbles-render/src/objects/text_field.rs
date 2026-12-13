@@ -257,6 +257,7 @@ impl RenderObject for RenderTextField {
             max_lines: None,
             ellipsis: false,
             strut: None,
+            min_width: None,
         };
         let req = TextRequest { text: display, style: &spec, spans: &[], params };
         let key = cx.text.text_key(&req);

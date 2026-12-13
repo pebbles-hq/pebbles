@@ -85,6 +85,7 @@ mod stress;
 mod styling;
 mod table;
 mod tabs;
+mod text_box;
 mod text_direction;
 mod text_edge;
 mod time_field;
