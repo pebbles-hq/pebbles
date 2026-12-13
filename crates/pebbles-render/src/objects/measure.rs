@@ -75,6 +75,10 @@ impl RenderObject for RenderMeasureProbe {
         }
     }
 
+    fn baseline(&self, cx: &mut LayoutCx<'_>) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_baseline(c))
+    }
+
     fn debug_name(&self) -> &'static str {
         "RenderMeasureProbe"
     }
@@ -124,6 +128,10 @@ impl RenderObject for RenderPositionProbe {
     /// layer may be replayed while one is attached.
     fn paint_is_volatile(&self) -> bool {
         self.report.is_some()
+    }
+
+    fn baseline(&self, cx: &mut LayoutCx<'_>) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_baseline(c))
     }
 
     fn debug_name(&self) -> &'static str {

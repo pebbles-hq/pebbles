@@ -64,6 +64,10 @@ impl RenderObject for RenderOpacity {
         cx.scene.pop_layer();
     }
 
+    fn baseline(&self, cx: &mut LayoutCx<'_>) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_baseline(c))
+    }
+
     fn debug_name(&self) -> &'static str {
         "RenderOpacity"
     }
@@ -111,6 +115,10 @@ impl RenderObject for RenderClipRRect {
 
     fn clips_children(&self) -> bool {
         true
+    }
+
+    fn baseline(&self, cx: &mut LayoutCx<'_>) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_baseline(c))
     }
 
     fn debug_name(&self) -> &'static str {

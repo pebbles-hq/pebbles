@@ -269,7 +269,7 @@ impl RenderObject for RenderFlex {
         if baseline {
             let mut max_descent = 0.0_f64;
             for &(c, _) in &children {
-                if let Some(b) = cx.child_baseline(c) {
+                if let Some(b) = cx.child_own_baseline(c) {
                     max_baseline = max_baseline.max(b);
                     max_descent = max_descent.max(cx.child_size(c).height - b);
                 }
@@ -359,7 +359,7 @@ impl RenderObject for RenderFlex {
             let child_main = self.main_of(child_size);
             let child_cross = self.cross_of(child_size);
             let cross_pos = if baseline {
-                max_baseline - cx.child_baseline(child).unwrap_or(0.0)
+                max_baseline - cx.child_own_baseline(child).unwrap_or(0.0)
             } else {
                 match self.cross_axis_alignment {
                     CrossAxisAlignment::Start | CrossAxisAlignment::Stretch => {

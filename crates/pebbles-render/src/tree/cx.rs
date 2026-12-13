@@ -134,14 +134,20 @@ impl LayoutCx<'_> {
     /// [`RenderObject::baseline`].
     pub fn child_baseline(&mut self, child: RenderId) -> Option<f64> {
         let offset = self.tree.nodes[child].offset;
+        self.child_own_baseline(child).map(|b| b + offset.y)
+    }
+
+    /// `child`'s baseline in its own space (no parent offset). A parent that has not
+    /// placed the child yet this pass (flex, `Baseline`) must use this: the stored
+    /// offset is still the previous pass's.
+    pub fn child_own_baseline(&mut self, child: RenderId) -> Option<f64> {
         let object = self.tree.nodes[child].object.take().expect("child object present");
         let result = {
             let mut cx = LayoutCx { tree: &mut *self.tree, current: child, text: &mut *self.text };
             object.baseline(&mut cx)
         };
-        let node = &mut self.tree.nodes[child];
-        node.object = Some(object);
-        result.map(|b| b + offset.y)
+        self.tree.nodes[child].object = Some(object);
+        result
     }
 }
 

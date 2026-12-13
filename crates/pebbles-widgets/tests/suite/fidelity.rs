@@ -6,7 +6,8 @@ use pebbles_foundation::{Alignment, CrossAxisAlignment, Offset, Rect, palette};
 use pebbles_render::{BoxDecoration, BoxShadow, IconKind, RenderDecoratedBox, RenderFlex, RenderParagraph};
 use pebbles_testing::{Harness, scene_op_bounds};
 use pebbles_widgets::{
-    align, checkbox, chip, container, expanded, fab, opacity, pressable, radio, row, shrinkable, text, wrap,
+    GestureDetector, align, checkbox, chip, container, draggable, expanded, fab, opacity, pressable, radio, row,
+    semantics, shrinkable, text, tooltip, wrap,
 };
 
 fn red() -> pebbles_foundation::Color {
@@ -80,6 +81,33 @@ fn baseline_row_is_tall_enough_for_both_texts() {
     let ys: Vec<f64> = scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "glyphs").map(|o| o.rect.y0).collect();
     assert_eq!(ys.len(), 2);
     assert!((ys[0] - ys[1]).abs() < 0.01, "one shared baseline: {ys:?}");
+}
+
+/// Glyph tops of a baseline row holding a 32 px and a 12 px text, each wrapped by `wrap`.
+fn baseline_tops(wrap: impl Fn(pebbles_widgets::Text) -> pebbles_core::AnyWidget) -> Vec<f64> {
+    let mut h = Harness::new().window(400.0, 200.0);
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        row(vec![wrap(text("Big").size(32.0)), wrap(text("small").size(12.0))]).cross_axis_alignment(CrossAxisAlignment::Baseline),
+    ));
+    let scene = h.draw();
+    scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "glyphs").map(|o| o.rect.y0).collect()
+}
+
+#[test]
+fn baseline_passes_through_gesture_drag_tooltip_semantics_and_opacity() {
+    let cases: Vec<(&str, Box<dyn Fn(pebbles_widgets::Text) -> pebbles_core::AnyWidget>)> = vec![
+        ("gesture", Box::new(|t| GestureDetector::new(t).into_widget())),
+        ("draggable", Box::new(|t| draggable(1u8, t).into_widget())),
+        ("tooltip", Box::new(|t| tooltip("tip", t).into_widget())),
+        ("semantics", Box::new(|t| semantics(pebbles_render::SemanticsRole::Group, "g", t).into_widget())),
+        ("opacity", Box::new(|t| opacity(0.9, t).into_widget())),
+    ];
+    for (name, wrap) in cases {
+        let ys = baseline_tops(wrap);
+        assert_eq!(ys.len(), 2, "{name}");
+        assert!((ys[0] - ys[1]).abs() < 0.01, "{name}: one shared baseline: {ys:?}");
+    }
 }
 
 fn widths(h: &Harness) -> Vec<f64> {

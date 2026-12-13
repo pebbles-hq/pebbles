@@ -108,7 +108,7 @@ impl RenderObject for RenderBaseline {
             return constraints.constrain(Size::ZERO);
         };
         let child_size = cx.layout_child(child, constraints.loosen());
-        let child_baseline = cx.child_baseline(child).unwrap_or(child_size.height);
+        let child_baseline = cx.child_own_baseline(child).unwrap_or(child_size.height);
         let top = self.baseline - child_baseline;
         cx.set_child_offset(child, Offset::new(0.0, top));
         constraints.constrain(Size::new(child_size.width, top + child_size.height))

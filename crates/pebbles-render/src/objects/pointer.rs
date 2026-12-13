@@ -259,6 +259,10 @@ impl RenderObject for RenderPointerListener {
         }
     }
 
+    fn baseline(&self, cx: &mut LayoutCx<'_>) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_baseline(c))
+    }
+
     fn debug_name(&self) -> &'static str {
         "RenderPointerListener"
     }
