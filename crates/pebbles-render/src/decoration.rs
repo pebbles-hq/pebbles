@@ -125,17 +125,42 @@ pub struct BoxShadow {
     pub blur: f64,
     /// How far to grow (or shrink, if negative) the shadow rect before blurring.
     pub spread: f64,
+    /// The Gaussian σ when it is set directly ([`BoxShadow::css`]); `None` derives it from `blur` the Flutter way.
+    pub sigma: Option<f64>,
 }
 
 impl BoxShadow {
     pub fn new(color: Color, offset: Offset, blur: f64, spread: f64) -> Self {
-        BoxShadow { color, offset, blur, spread }
+        BoxShadow { color, offset, blur, spread, sigma: None }
     }
 
-    /// The Gaussian standard deviation of this shadow — Flutter/Skia's `convertRadiusToSigma`:
-    /// `σ = radius · 0.57735 + 0.5` for a positive radius, else 0 (a hard edge).
+    /// A CSS `box-shadow`: the Gaussian σ is exactly `blur / 2` (what browsers draw), including blur
+    /// under 1 px, which Flutter's blur radius cannot express.
+    pub fn css(color: Color, offset: Offset, blur: f64, spread: f64) -> Self {
+        BoxShadow { color, offset, blur, spread, sigma: Some(blur.max(0.0) / 2.0) }
+    }
+
+    /// The Gaussian standard deviation of this shadow: the CSS `blur / 2` when built with [`BoxShadow::css`], else
+    /// Flutter/Skia's `convertRadiusToSigma`: `σ = radius · 0.57735 + 0.5` for a positive radius, else 0 (a hard edge).
     pub fn blur_sigma(&self) -> f64 {
-        if self.blur > 0.0 { self.blur * 0.57735 + 0.5 } else { 0.0 }
+        match self.sigma {
+            Some(s) => s,
+            None if self.blur > 0.0 => self.blur * 0.57735 + 0.5,
+            None => 0.0,
+        }
+    }
+
+    /// The corner radius of the shadow shape after the spread (CSS `box-shadow`): `r + s`, but for a positive
+    /// spread larger than the radius the corner stays rounder, `r + s·(1 + (r/s − 1)³)`; a square corner stays square.
+    pub fn spread_radius(&self, r: f64) -> f64 {
+        let s = self.spread;
+        if r <= 0.0 {
+            0.0
+        } else if s > 0.0 && r < s {
+            r + s * (1.0 + (r / s - 1.0).powi(3))
+        } else {
+            (r + s).max(0.0)
+        }
     }
 }
 

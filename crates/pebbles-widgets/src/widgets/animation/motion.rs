@@ -406,6 +406,10 @@ fn lerp_shadow(a: &BoxShadow, b: &BoxShadow, t: f64) -> BoxShadow {
         offset: Offset::new(lerp_f64(a.offset.x, b.offset.x, t), lerp_f64(a.offset.y, b.offset.y, t)),
         blur: lerp_f64(a.blur, b.blur, t),
         spread: lerp_f64(a.spread, b.spread, t),
+        sigma: match (a.sigma, b.sigma) {
+            (Some(x), Some(y)) => Some(lerp_f64(x, y, t)),
+            (x, y) => if t < 0.5 { x } else { y },
+        },
     }
 }
 /// Interpolate the animatable parts of a decoration; snap the rest at the midpoint.

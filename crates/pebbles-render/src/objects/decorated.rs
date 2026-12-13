@@ -32,7 +32,7 @@ impl RenderObject for RenderDecoratedBox {
         let mut r = Rect::from_origin_size((0.0, 0.0), size);
         for d in std::iter::once(&self.decoration).chain(self.foreground.as_ref()) {
             for s in &d.shadows {
-                let grow = s.spread + 2.0 * s.blur;
+                let grow = s.spread.max(0.0) + 3.0 * s.blur_sigma();
                 r = r.union(Rect::new(
                     s.offset.x - grow,
                     s.offset.y - grow,
@@ -109,7 +109,7 @@ impl RenderObject for RenderDecoratedBox {
                 Affine::IDENTITY,
                 shadow_rect,
                 shadow.color,
-                shadow_radius,
+                shadow.spread_radius(shadow_radius),
                 // Flutter: BoxShadow.blurRadius → σ via convertRadiusToSigma (Skia semantics).
                 shadow.blur_sigma(),
             );
@@ -364,6 +364,31 @@ mod tests {
             Outline::Circle(c) => (Some(c), None, c.to_path(0.1)),
             Outline::RRect(r) => (None, Some(r), r.to_path(0.1)),
         }
+    }
+
+    #[test]
+    fn pb3_css_shadow_sigma_is_half_the_blur_and_the_culling_reach_covers_three_sigma() {
+        use crate::decoration::BoxShadow;
+        let c = Color::from_rgba8(0, 0, 0, 80);
+        let sh = BoxShadow::css(c, Offset::new(0.0, 4.0), 10.0, 2.0);
+        assert_eq!(sh.blur_sigma(), 5.0);
+        assert_eq!(BoxShadow::css(c, Offset::ZERO, 0.4, 0.0).blur_sigma(), 0.2, "blur under 1 px is exact");
+        // Flutter's constructor keeps its own sigma.
+        assert!((BoxShadow::new(c, Offset::ZERO, 10.0, 0.0).blur_sigma() - 6.2735).abs() < 1e-3);
+        let b = RenderDecoratedBox::new(BoxDecoration { shadows: vec![sh], ..BoxDecoration::new() }).paint_bounds(Size::new(100.0, 50.0));
+        // spread 2 + 3 sigma (15) past every edge, the box then moved by the offset (0, 4).
+        assert!(b.x0 <= -17.0 && b.x1 >= 117.0 && b.y0 <= 4.0 - 17.0 && b.y1 >= 50.0 + 4.0 + 17.0, "{b:?}");
+    }
+
+    #[test]
+    fn pb3_spread_follows_the_css_corner_rule() {
+        use crate::decoration::BoxShadow;
+        let sh = |spread| BoxShadow::css(Color::BLACK, Offset::ZERO, 0.0, spread);
+        assert_eq!(sh(4.0).spread_radius(8.0), 12.0, "radius 8 + spread 4");
+        assert_eq!(sh(4.0).spread_radius(0.0), 0.0, "a square corner stays square");
+        assert_eq!(sh(-4.0).spread_radius(2.0), 0.0, "never below 0");
+        // r < s: r + s(1 + (r/s - 1)^3) = 2 + 4 (1 - 0.125) = 5.5
+        assert!((sh(4.0).spread_radius(2.0) - 5.5).abs() < 1e-9);
     }
 
     #[test]
