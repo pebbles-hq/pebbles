@@ -124,11 +124,13 @@ fn render_step_header(p: &StepHeaderProps) -> AnyWidget {
     node.register(Rc::new(move || on_activate(i)), None, false);
 
     let head = head_block(&p.title, &p.subtitle, p.index, p.current);
-    let mut deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let mut boxed = Container::new().decoration(deco).child(head);
     if focused {
-        deco = deco.border(Border::new(c.ring, 2.0));
+        boxed = boxed.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+        );
     }
-    let boxed = Container::new().decoration(deco).child(head);
 
     let on_tap = p.on_tap.clone();
     let gesture = GestureDetector::new(boxed)

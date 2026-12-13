@@ -193,10 +193,15 @@ fn render_pressable(p: &Pressable) -> Element {
         InkShape::Rectangle => decoration.radius(BorderRadius::all(radius)),
         InkShape::Circle => decoration.shape(BoxShape::Circle),
     };
+    let mut container = Container::new().decoration(decoration).child(p.child.clone());
     if focused {
-        decoration = decoration.border(Border::new(c.ring, 2.0));
+        // A foreground ring never moves the child (PB2).
+        let ring = BoxDecoration::new().border(Border::new(c.ring, 2.0));
+        container = container.foreground_decoration(match p.shape {
+            InkShape::Rectangle => ring.radius(BorderRadius::all(radius)),
+            InkShape::Circle => ring.shape(BoxShape::Circle),
+        });
     }
-    let container = Container::new().decoration(decoration).child(p.child.clone());
 
     let a11y = |w: AnyWidget, disabled: bool| {
         crate::widgets::semantics(crate::widgets::SemanticsRole::Button, p.label.clone(), w)

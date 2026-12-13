@@ -153,7 +153,7 @@ fn flex_distributes_remaining_space() {
     let flexible = tree.insert(Box::new(RenderColoredBox::new(pebbles_foundation::palette::BLUE)));
     tree.insert_child(flex, fixed, 0);
     tree.insert_child(flex, flexible, 1);
-    tree.set_parent_data(flexible, Box::new(FlexParentData { flex: 1, fit: FlexFit::Tight }));
+    tree.set_parent_data(flexible, Box::new(FlexParentData { flex: 1, fit: FlexFit::Tight, ..Default::default() }));
     tree.root = Some(flex);
 
     tree.layout(&mut text, tight(200.0, 50.0));

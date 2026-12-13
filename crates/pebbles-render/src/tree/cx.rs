@@ -463,4 +463,9 @@ impl PaintCx<'_> {
     pub fn child_size(&self, child: RenderId) -> Size {
         self.tree.nodes[child].size
     }
+
+    /// The child's subtree paint rect (its ink, shadows included) in its own local space.
+    pub fn child_paint_rect(&self, child: RenderId) -> Rect {
+        self.tree.nodes[child].paint_rect
+    }
 }

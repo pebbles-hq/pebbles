@@ -77,7 +77,7 @@ pub use theme::{
 pub use toast::{Toast, ToastId, ToastVariant, dismiss_toast, toast};
 pub use widgets::{
     Align, AnimatedContainer, AnimatedGrid, AnimatedList, AspectRatio, CanvasWidget, ClipRRect, ColoredBox,
-    Column, ConstrainedBox, Container, DecoratedBox, DefaultTextStyle, EditableText, Expanded, FittedBox,
+    Column, ConstrainedBox, Container, DecoratedBox, DefaultTextStyle, EditableText, Expanded, Shrinkable, FittedBox,
     Flexible, FractionallySizedBox, GestureDetector, GridView, IntrinsicHeight, IntrinsicWidth, Keyed,
     LimitedBox, ListView, Opacity, OverflowBox, Padding, Positioned, RepaintBoundary, RichText, Row,
     ScrollController, ScrollEvent, ScrollExt, ScrollMetrics, ScrollNotification, ScrollbarPolicy,
@@ -85,7 +85,7 @@ pub use widgets::{
     SemanticsRole, SingleChildScrollView, SizedBox, Spinner, Stack, Text, TextSpan, Transform, View, Wrap,
     align, animated_container, animated_default_text_style, animated_grid, animated_list, aspect_ratio,
     block_semantics, canvas, center, clip_rrect, colored_box, column, constrained_box, container,
-    default_text_style, describe_semantics, editable, exclude_semantics, expanded, fitted_box, flexible,
+    default_text_style, describe_semantics, editable, exclude_semantics, expanded, shrinkable, fitted_box, flexible,
     focus_scope, fractionally_sized_box, gap_h, gap_w, gesture_detector, intrinsic_height, intrinsic_width,
     keyed, limited_box, list_view, merge_semantics, opacity, overflow_box, padding, positioned,
     repaint_boundary, row, scroll_view, selection_group, semantics, sized_box, spacer, span, spinner, stack,

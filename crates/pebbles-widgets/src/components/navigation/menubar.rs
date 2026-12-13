@@ -351,7 +351,7 @@ fn render_menubar(p: &Props) -> AnyWidget {
         // Focus ring on the roving-focused trigger while the strip holds focus.
         if strip_focused && focused.get() == i {
             g = Container::new()
-                .decoration(
+                .foreground_decoration(
                     BoxDecoration::new()
                         .border(Border::new(c.ring, 2.0))
                         .radius(BorderRadius::all(th.radius)),

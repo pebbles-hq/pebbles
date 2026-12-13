@@ -16,7 +16,7 @@ pub use boxes::{
 };
 pub use container::{Container, container};
 pub use flex::{Column, Row, column, row};
-pub use flex_children::{Expanded, Flexible, expanded, flexible, spacer};
+pub use flex_children::{Expanded, Flexible, Shrinkable, expanded, flexible, shrinkable, spacer};
 pub use layout::{AspectRatio, Wrap, aspect_ratio, wrap};
 pub use layout_extra::{
     Baseline, CustomMultiChildLayout, CustomSingleChildLayout, Flow, FractionalTranslation, LayoutBuilder,

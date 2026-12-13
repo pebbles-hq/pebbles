@@ -155,10 +155,7 @@ fn render_chip(p: &Chip) -> AnyWidget {
     if let Some(bg) = bg {
         base = base.background(bg);
     }
-    // Focus ring replaces the resting border while the chip holds keyboard focus.
-    if focused {
-        base = base.border(pebbles_render::Border::new(c.ring, 2.0));
-    } else if border {
+    if border {
         base = base.border(pebbles_render::Border::new(c.border, th.border_width));
     }
 
@@ -191,7 +188,18 @@ fn render_chip(p: &Chip) -> AnyWidget {
             .main_axis_size(pebbles_foundation::MainAxisSize::Min)
             .into_widget();
     }
-    let pill = styled(body, base.merge(p.style.clone().unwrap_or_default()));
+    let mut pill = styled(body, base.merge(p.style.clone().unwrap_or_default())).into_widget();
+    // Focus ring: a foreground decoration, so focus never moves the label (PB2).
+    if focused {
+        pill = crate::widgets::Container::new()
+            .foreground_decoration(
+                pebbles_render::BoxDecoration::new()
+                    .radius(pebbles_render::BorderRadius::all(th.pill()))
+                    .border(pebbles_render::Border::new(c.ring, 2.0)),
+            )
+            .child(pill)
+            .into_widget();
+    }
 
     // Tappable (choice / filter / action chips): wrap in a gesture + keyboard activation.
     match p.on_pressed.clone() {
@@ -232,7 +240,7 @@ fn render_chip(p: &Chip) -> AnyWidget {
                 crate::widgets::semantics(
                     crate::widgets::SemanticsRole::Button,
                     p.label.clone(),
-                    pill.into_widget(),
+                    pill,
                 )
                 .disabled(true)
                 .into_widget()
@@ -240,7 +248,7 @@ fn render_chip(p: &Chip) -> AnyWidget {
                 crate::widgets::semantics(
                     crate::widgets::SemanticsRole::Label,
                     p.label.clone(),
-                    pill.into_widget(),
+                    pill,
                 )
                 .into_widget()
             }

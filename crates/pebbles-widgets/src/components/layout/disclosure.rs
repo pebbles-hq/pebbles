@@ -130,12 +130,13 @@ fn render_section(p: &SectionProps) -> AnyWidget {
     // Headers are plain — a soft hover tint only. The Style frames the WHOLE
     // accordion (one clean card), never each header (per-header borders read
     // fragmented). A focus ring appears while the header holds keyboard focus.
-    let mut header_deco = BoxDecoration::new().color(mix(p.hover_base, c.muted, 0.5 * hv as f32));
+    let header_deco = BoxDecoration::new().color(mix(p.hover_base, c.muted, 0.5 * hv as f32));
+    let mut header_box = Container::new().decoration(header_deco);
     if focused {
-        header_deco = header_deco.border(Border::new(c.ring, 2.0));
+        header_box = header_box.foreground_decoration(BoxDecoration::new().border(Border::new(c.ring, 2.0)));
     }
     let header = GestureDetector::new(
-        Container::new().decoration(header_deco).child(Padding::new(
+        header_box.child(Padding::new(
             theme().pad(4.0, 12.0),
             row(children![
                 text(p.title.clone()).size(p.title_size).weight(p.title_weight).color(p.title_color),
@@ -328,11 +329,11 @@ fn render_collapsible(p: &CollapsibleProps) -> AnyWidget {
         .into_widget(),
     };
     // A focus ring appears while the header holds keyboard focus.
-    let mut header_deco = BoxDecoration::new();
+    let mut header_box = Container::new().decoration(BoxDecoration::new());
     if focused {
-        header_deco = header_deco.border(Border::new(c.ring, 2.0));
+        header_box = header_box.foreground_decoration(BoxDecoration::new().border(Border::new(c.ring, 2.0)));
     }
-    let header = GestureDetector::new(Container::new().decoration(header_deco).child(header_inner))
+    let header = GestureDetector::new(header_box.child(header_inner))
         .cursor(crate::design::theme::action_cursor())
         .on_pointer_down(move || node.request_focus())
         .on_tap(toggle);

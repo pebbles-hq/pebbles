@@ -34,7 +34,7 @@ impl ParentDataWidget for Expanded {
         self.child.take()
     }
     fn parent_data(&self) -> Box<dyn Any> {
-        Box::new(FlexParentData { flex: self.flex, fit: FlexFit::Tight })
+        Box::new(FlexParentData { flex: self.flex, fit: FlexFit::Tight, ..Default::default() })
     }
 }
 
@@ -70,8 +70,43 @@ impl ParentDataWidget for Flexible {
         self.child.take()
     }
     fn parent_data(&self) -> Box<dyn Any> {
-        Box::new(FlexParentData { flex: self.flex, fit: self.fit })
+        Box::new(FlexParentData { flex: self.flex, fit: self.fit, ..Default::default() })
     }
+}
+
+/// An inflexible `Row`/`Column` child that shrinks like CSS `flex-shrink` when the siblings overflow the
+/// main axis (default factor 1): it gives up room in proportion to `factor x its natural size`.
+#[derive(Clone)]
+pub struct Shrinkable {
+    factor: f64,
+    child: Option<AnyWidget>,
+}
+
+impl Shrinkable {
+    pub fn new(child: impl pebbles_core::IntoWidget) -> Self {
+        Shrinkable { factor: 1.0, child: Some(child.into_widget()) }
+    }
+    /// The CSS `flex-shrink` factor (`0` = never shrinks).
+    pub fn factor(mut self, factor: f64) -> Self {
+        self.factor = factor.max(0.0);
+        self
+    }
+}
+
+pebbles_core::parent_data_widget!(Shrinkable);
+
+impl ParentDataWidget for Shrinkable {
+    fn take_child(&mut self) -> Option<AnyWidget> {
+        self.child.take()
+    }
+    fn parent_data(&self) -> Box<dyn Any> {
+        Box::new(FlexParentData { shrink: self.factor, ..Default::default() })
+    }
+}
+
+/// Let `child` shrink (CSS `flex-shrink: 1`) when its row/column overflows.
+pub fn shrinkable(child: impl pebbles_core::IntoWidget) -> Shrinkable {
+    Shrinkable::new(child)
 }
 
 /// A flexible empty gap that pushes siblings apart in a `Row`/`Column`.

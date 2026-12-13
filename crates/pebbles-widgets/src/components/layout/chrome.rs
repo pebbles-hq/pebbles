@@ -390,14 +390,16 @@ fn render_nav_item(w: &NavItem) -> AnyWidget {
         row(cells).into_widget()
     };
 
-    let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius));
-    if focused {
-        deco = deco.border(Border::new(c.ring, 2.0));
-    }
-    let container = Container::new()
+    let deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius));
+    let mut container = Container::new()
         .decoration(deco)
         .padding(theme().pad(if collapsed { 0.0 } else { 10.0 }, 9.0))
         .child(inner);
+    if focused {
+        container = container.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+        );
+    }
 
     // Register keyboard activation (Enter/Space while focused), reusing on_select.
     let activation: Rc<dyn Fn()> = match &w.on_select {
@@ -672,11 +674,13 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
     .cross_axis_alignment(CrossAxisAlignment::Center)
     .main_axis_size(MainAxisSize::Min);
 
-    let mut deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let mut container = Container::new().decoration(deco).padding(theme().pad(16.0, 8.0)).child(center(content));
     if focused {
-        deco = deco.border(Border::new(c.ring, 2.0));
+        container = container.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+        );
     }
-    let container = Container::new().decoration(deco).padding(theme().pad(16.0, 8.0)).child(center(content));
 
     // Register keyboard activation (Enter/Space while focused), reusing on_select.
     let activation: Rc<dyn Fn()> = match &w.on_select {

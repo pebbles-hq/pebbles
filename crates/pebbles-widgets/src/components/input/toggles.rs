@@ -253,14 +253,19 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     border = mix(border, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
 
     let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius_sm()));
-    deco =
-        if focused { deco.border(Border::new(c.ring, 2.0)) } else { deco.border(Border::new(border, 1.5)) };
-    let box_ = Container::new()
+    deco = deco.border(Border::new(border, 1.5));
+    let mut box_ = Container::new()
         .decoration(deco)
         .width(dim)
         .height(dim)
         .alignment(Alignment::CENTER)
         .child(center(Opacity::new(t as f32, icon(glyph).size(dim * 0.72).color(c.primary_foreground))));
+    if focused {
+        // A foreground ring never moves the content (PB2).
+        box_ = box_.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(theme().radius_sm())).border(Border::new(c.ring, 2.0)),
+        );
+    }
 
     let body = labeled(box_.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
     let out = wire(body, p.disabled, &p.tap_callback(), hovered, node, p.autofocus);
@@ -447,14 +452,18 @@ fn render_radio(p: &Radio) -> AnyWidget {
             .height(dim * 0.5),
     );
     let mut deco = BoxDecoration::new().color(c.background).radius(BorderRadius::all(999.0));
-    deco =
-        if focused { deco.border(Border::new(c.ring, 2.0)) } else { deco.border(Border::new(border, 1.5)) };
-    let ring = Container::new()
+    deco = deco.border(Border::new(border, 1.5));
+    let mut ring = Container::new()
         .decoration(deco)
         .width(dim)
         .height(dim)
         .alignment(Alignment::CENTER)
         .child(center(dot));
+    if focused {
+        ring = ring.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(999.0)).border(Border::new(c.ring, 2.0)),
+        );
+    }
 
     let body = labeled(ring.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
     let out = wire(body, p.disabled, &p.on_selected, hovered, node, p.autofocus);

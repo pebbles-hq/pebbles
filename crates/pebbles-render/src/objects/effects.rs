@@ -54,14 +54,14 @@ impl RenderObject for RenderOpacity {
 
     fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
         let Some(child) = cx.children().first().copied() else { return };
-        let bounds = Rect::from_origin_size(offset.to_point(), cx.size());
+        // The layer covers the child's whole ink (a shadow reaches past the box), never just the box (PB4).
+        let at = offset + cx.child_offset(child);
+        let ink = cx.child_paint_rect(child);
+        let bounds = Rect::new(at.x + ink.x0, at.y + ink.y0, at.x + ink.x1, at.y + ink.y1)
+            .union(Rect::from_origin_size(offset.to_point(), cx.size()));
         cx.scene.push_layer(Fill::NonZero, Mix::Normal, self.opacity, Affine::IDENTITY, &bounds);
-        cx.paint_child_clipped(child, offset + cx.child_offset(child), bounds);
+        cx.paint_child_clipped(child, at, bounds);
         cx.scene.pop_layer();
-    }
-
-    fn clips_children(&self) -> bool {
-        true // the opacity layer's clip shape bounds the subtree's ink
     }
 
     fn debug_name(&self) -> &'static str {

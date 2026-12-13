@@ -45,11 +45,14 @@ pub struct FlexParentData {
     pub flex: u32,
     /// Whether the child must fill (`Tight`) or may under-fill (`Loose`) its share.
     pub fit: FlexFit,
+    /// CSS `flex-shrink` for an inflexible child: `0` (the default) never shrinks, so it overflows;
+    /// above `0` it gives up main-axis room in proportion to `shrink x natural size` (CSS section 9.7).
+    pub shrink: f64,
 }
 
 impl Default for FlexParentData {
     fn default() -> Self {
-        FlexParentData { flex: 0, fit: FlexFit::Tight }
+        FlexParentData { flex: 0, fit: FlexFit::Tight, shrink: 0.0 }
     }
 }
 
@@ -184,6 +187,7 @@ impl RenderObject for RenderFlex {
         let mut allocated_main = 0.0_f64;
         let mut max_cross = 0.0_f64;
         let mut total_flex = 0u32;
+        let mut basis: Vec<(RenderId, f64, f64)> = Vec::new(); // (child, natural main size, shrink)
         for &(child, data) in &children {
             if data.flex > 0 {
                 total_flex += data.flex;
@@ -193,6 +197,47 @@ impl RenderObject for RenderFlex {
             let size = cx.layout_child(child, c);
             allocated_main += self.main_of(size);
             max_cross = max_cross.max(self.cross_of(size));
+            basis.push((child, self.main_of(size), data.shrink));
+        }
+
+        // CSS 9.7 shrink: when the inflexible children overflow, those with `shrink > 0` give up the
+        // overflow in proportion to `shrink x basis`; one that would go below 0 freezes at 0 and the
+        // rest are redistributed. They are re-laid-out loose at their target, so text wraps.
+        if main_max.is_finite() && allocated_main + total_gap > main_max + 1e-6 && basis.iter().any(|b| b.2 > 0.0) {
+            let mut target: Vec<f64> = basis.iter().map(|b| b.1).collect();
+            let mut frozen: Vec<bool> = basis.iter().map(|b| b.2 <= 0.0).collect();
+            loop {
+                let used: f64 = (0..basis.len()).map(|i| if frozen[i] { target[i] } else { basis[i].1 }).sum();
+                let over = used + total_gap - main_max;
+                let scaled: f64 = (0..basis.len()).filter(|&i| !frozen[i]).map(|i| basis[i].2 * basis[i].1).sum();
+                if over <= 1e-6 || scaled <= 0.0 {
+                    break;
+                }
+                let mut violated = false;
+                for i in 0..basis.len() {
+                    if frozen[i] {
+                        continue;
+                    }
+                    target[i] = basis[i].1 - over * basis[i].2 * basis[i].1 / scaled;
+                    if target[i] < 0.0 {
+                        target[i] = 0.0;
+                        frozen[i] = true;
+                        violated = true;
+                    }
+                }
+                if !violated {
+                    break;
+                }
+            }
+            for (i, &(child, natural, shrink)) in basis.iter().enumerate() {
+                if shrink <= 0.0 || target[i] >= natural {
+                    continue;
+                }
+                let c = self.child_constraints(0.0, target[i], cross_min_child, cross_max_child);
+                let size = cx.layout_child(child, c);
+                allocated_main += self.main_of(size) - natural;
+                max_cross = max_cross.max(self.cross_of(size));
+            }
         }
 
         // Pass 2: flexible children share the remaining main-axis space (after the
@@ -214,6 +259,22 @@ impl RenderObject for RenderFlex {
                 allocated_main += self.main_of(size);
                 max_cross = max_cross.max(self.cross_of(size));
             }
+        }
+
+        // Baseline alignment: children sit on the tallest baseline among them, and the row is the
+        // tallest ascent plus the deepest descent high, so no baseline-shifted child hangs out (PB6).
+        let baseline =
+            self.axis == Axis::Horizontal && self.cross_axis_alignment == CrossAxisAlignment::Baseline;
+        let mut max_baseline = 0.0_f64;
+        if baseline {
+            let mut max_descent = 0.0_f64;
+            for &(c, _) in &children {
+                if let Some(b) = cx.child_baseline(c) {
+                    max_baseline = max_baseline.max(b);
+                    max_descent = max_descent.max(cx.child_size(c).height - b);
+                }
+            }
+            max_cross = max_cross.max(max_baseline + max_descent);
         }
 
         // Resolve our own size — the content is the children plus the fixed gaps.
@@ -285,15 +346,6 @@ impl RenderObject for RenderFlex {
                 let b = free / (n as f64 + 1.0);
                 (b, b)
             }
-        };
-
-        // Baseline alignment: children sit on the tallest baseline among them.
-        let baseline =
-            self.axis == Axis::Horizontal && self.cross_axis_alignment == CrossAxisAlignment::Baseline;
-        let max_baseline = if baseline {
-            children.iter().filter_map(|&(c, _)| cx.child_baseline(c)).fold(0.0_f64, f64::max)
-        } else {
-            0.0
         };
 
         let mut pos = leading;

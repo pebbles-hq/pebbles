@@ -187,12 +187,51 @@ pub enum Gradient {
     /// `start_angle` to `end_angle` (radians, 0 = positive X axis) through
     /// evenly-spaced `colors`. A full `0..2π` sweep has no seam.
     Sweep { center: Alignment, start_angle: f64, end_angle: f64, colors: Vec<Color> },
+    /// CSS `linear-gradient(<angle>, stops…)`: the gradient line is resolved per rect (CSS "magic
+    /// corners": the 0 % and 100 % colours land exactly on the opposite corners). `angle_deg` is
+    /// CSS's: 0 = to top, 90 = to right. Stops are `(offset 0..1, color)`, already filled in.
+    CssLinear { angle_deg: f64, stops: Vec<(f32, Color)> },
 }
 
 impl Gradient {
     /// A linear gradient. `linear-gradient(begin → end, colors…)`.
     pub fn linear(begin: Alignment, end: Alignment, colors: impl IntoIterator<Item = Color>) -> Self {
         Gradient::Linear { begin, end, colors: colors.into_iter().collect() }
+    }
+    /// A CSS linear gradient. A stop without an offset is filled in as CSS does: the first is 0, the
+    /// last is 1, others spread evenly between their neighbours; an offset never goes below the one before it.
+    pub fn css_linear(angle_deg: f64, stops: impl IntoIterator<Item = (Option<f32>, Color)>) -> Self {
+        let raw: Vec<(Option<f32>, Color)> = stops.into_iter().collect();
+        let n = raw.len();
+        let mut off: Vec<Option<f32>> = raw.iter().map(|s| s.0).collect();
+        if let Some(f) = off.first_mut() {
+            f.get_or_insert(0.0);
+        }
+        if let Some(l) = off.last_mut() {
+            l.get_or_insert(1.0);
+        }
+        let mut max = f32::MIN;
+        for o in off.iter_mut().flatten() {
+            *o = o.max(max);
+            max = *o;
+        }
+        let mut i = 0;
+        while i < n {
+            if off[i].is_some() {
+                i += 1;
+                continue;
+            }
+            let (a, mut j) = (off[i - 1].unwrap_or(0.0), i);
+            while off[j].is_none() {
+                j += 1;
+            }
+            let b = off[j].unwrap_or(1.0);
+            for k in i..j {
+                off[k] = Some(a + (b - a) * (k - i + 1) as f32 / (j - i + 1) as f32);
+            }
+            i = j;
+        }
+        Gradient::CssLinear { angle_deg, stops: raw.iter().zip(off).map(|(s, o)| (o.unwrap_or(0.0), s.1)).collect() }
     }
     /// A top-to-bottom linear gradient.
     pub fn vertical(colors: impl IntoIterator<Item = Color>) -> Self {

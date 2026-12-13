@@ -325,6 +325,15 @@ pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> peniko::Gradient {
         Gradient::Linear { begin, end, colors } => {
             PGrad::new_linear(point_in(rect, *begin), point_in(rect, *end)).with_stops(&colors[..])
         }
+        Gradient::CssLinear { angle_deg, stops } => {
+            let a = angle_deg.to_radians();
+            let dir = (a.sin(), -a.cos());
+            // The gradient line passes through the centre; its length makes the corners land on 0 % and 100 %.
+            let half = (rect.width() * a.sin().abs() + rect.height() * a.cos().abs()) / 2.0;
+            let c = rect.center();
+            PGrad::new_linear((c.x - dir.0 * half, c.y - dir.1 * half), (c.x + dir.0 * half, c.y + dir.1 * half))
+                .with_stops(&stops[..])
+        }
         Gradient::Radial { center, radius, colors } => {
             let r = (rect.width().min(rect.height()) * radius) as f32;
             PGrad::new_radial(point_in(rect, *center), r).with_stops(&colors[..])
@@ -378,6 +387,42 @@ mod tests {
         let b = RenderDecoratedBox::new(BoxDecoration { shadows: vec![sh], ..BoxDecoration::new() }).paint_bounds(Size::new(100.0, 50.0));
         // spread 2 + 3 sigma (15) past every edge, the box then moved by the offset (0, 4).
         assert!(b.x0 <= -17.0 && b.x1 >= 117.0 && b.y0 <= 4.0 - 17.0 && b.y1 >= 50.0 + 4.0 + 17.0, "{b:?}");
+    }
+
+    fn line(g: &Gradient, rect: Rect) -> (Point, Point) {
+        match gradient_brush(g, rect).kind {
+            peniko::GradientKind::Linear(l) => (l.start, l.end),
+            k => panic!("not linear: {k:?}"),
+        }
+    }
+
+    #[test]
+    fn pb5_css_90_degrees_runs_left_to_right_across_the_box() {
+        let g = Gradient::css_linear(90.0, [(None, Color::BLACK), (None, Color::WHITE)]);
+        let (a, b) = line(&g, Rect::new(0.0, 0.0, 200.0, 50.0));
+        assert!((a.x - 0.0).abs() < 1e-6 && (a.y - 25.0).abs() < 1e-6, "{a:?}");
+        assert!((b.x - 200.0).abs() < 1e-6 && (b.y - 25.0).abs() < 1e-6, "{b:?}");
+    }
+
+    #[test]
+    fn pb5_css_45_degrees_puts_the_ends_on_the_magic_corners() {
+        let g = Gradient::css_linear(45.0, [(None, Color::BLACK), (None, Color::WHITE)]);
+        // 200 x 100: half length (200 + 100) * sin45 / 2 = 106.066, centre (100, 50).
+        let (a, b) = line(&g, Rect::new(0.0, 0.0, 200.0, 100.0));
+        assert!((a.x - 25.0).abs() < 1e-6 && (a.y - 125.0).abs() < 1e-6, "{a:?}");
+        assert!((b.x - 175.0).abs() < 1e-6 && (b.y + 25.0).abs() < 1e-6, "{b:?}");
+        // The rect's own origin is honoured.
+        let (a, _) = line(&g, Rect::new(10.0, 20.0, 210.0, 120.0));
+        assert!((a.x - 35.0).abs() < 1e-6 && (a.y - 145.0).abs() < 1e-6, "{a:?}");
+    }
+
+    #[test]
+    fn pb5_stop_offsets_pass_through_and_missing_ones_fill_in() {
+        let offsets = |g: Gradient| gradient_brush(&g, Rect::new(0.0, 0.0, 10.0, 10.0)).stops.iter().map(|s| s.offset).collect::<Vec<_>>();
+        let c = Color::BLACK;
+        assert_eq!(offsets(Gradient::css_linear(0.0, [(Some(0.0), c), (Some(0.2), c), (Some(1.0), c)])), vec![0.0, 0.2, 1.0]);
+        assert_eq!(offsets(Gradient::css_linear(0.0, [(None, c), (None, c), (None, c), (None, c)])), vec![0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
+        assert_eq!(offsets(Gradient::css_linear(0.0, [(Some(0.5), c), (Some(0.2), c), (None, c)])), vec![0.5, 0.5, 1.0], "never goes backwards");
     }
 
     #[test]

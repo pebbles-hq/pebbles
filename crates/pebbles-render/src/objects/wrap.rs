@@ -76,7 +76,7 @@ impl RenderObject for RenderWrap {
         for child in children {
             let sz = cx.layout_child(child, child_constraints);
             let prospective = if cur.is_empty() { sz.width } else { cur_w + self.spacing + sz.width };
-            if !cur.is_empty() && prospective > max_w {
+            if !cur.is_empty() && prospective > max_w + 0.01 {
                 runs.push((std::mem::take(&mut cur), cur_w, cur_h));
                 cur_w = 0.0;
                 cur_h = 0.0;

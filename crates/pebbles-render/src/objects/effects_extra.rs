@@ -256,6 +256,10 @@ fn luminance_gradient(g: &Gradient, rect: Rect) -> peniko::Gradient {
         Gradient::Linear { begin, end, colors } => {
             Gradient::Linear { begin: *begin, end: *end, colors: derive(colors) }
         }
+        Gradient::CssLinear { angle_deg, stops } => Gradient::CssLinear {
+            angle_deg: *angle_deg,
+            stops: stops.iter().map(|(o, c)| (*o, to_luminance_alpha(c))).collect(),
+        },
         Gradient::Radial { center, radius, colors } => {
             Gradient::Radial { center: *center, radius: *radius, colors: derive(colors) }
         }

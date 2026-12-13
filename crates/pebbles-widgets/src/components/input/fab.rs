@@ -91,11 +91,9 @@ fn render_fab(f: &Fab) -> Element {
     };
 
     let radius = BorderRadius::all(if extended { 16.0 } else { 999.0 });
-    let mut deco = BoxDecoration::new().color(bg).radius(radius).shadow(elevation);
-    // Focus ring.
-    if focused {
-        deco = deco.border(Border::new(c.ring, 2.0));
-    }
+    let deco = BoxDecoration::new().color(bg).radius(radius).shadow(elevation);
+    // Focus ring: a foreground decoration, so focus never moves the content (PB2).
+    let ring = focused.then(|| BoxDecoration::new().radius(radius).border(Border::new(c.ring, 2.0)));
     let pill = if extended {
         Container::new()
             .decoration(deco)
@@ -105,6 +103,10 @@ fn render_fab(f: &Fab) -> Element {
     } else {
         let d = if f.mini { 40.0 } else { 56.0 };
         Container::new().decoration(deco).width(d).height(d).child(center(inner))
+    };
+    let pill = match ring {
+        Some(r) => pill.foreground_decoration(r),
+        None => pill,
     };
 
     // Accessibility wrapper — applied at every exit so a disabled FAB is announced too
