@@ -142,3 +142,26 @@ fn foreground_decoration_paints_over_the_child_without_panic() {
     let mut scene = pebbles_render::Scene::new();
     ui.paint(&mut env, &mut scene); // encodes the foreground border — must not panic
 }
+
+#[test]
+fn flexible_child_in_a_content_sized_row_keeps_its_natural_width() {
+    // The inner row gets an unbounded main axis from the outer row; its flexible label must still be sized.
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                SizedBox::exact(
+                    300.0,
+                    40.0,
+                    row(vec![row(vec![flexible(text("Contacts".to_string())).into_widget()]).into_widget()]),
+                )
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(300.0, 100.0));
+    let w = ui.render_tree().find::<RenderParagraph>().map(|id| ui.render_tree().size_of(id).width).unwrap();
+    assert!(w > 20.0, "flexible label in an unbounded row has natural width, got {w}");
+}

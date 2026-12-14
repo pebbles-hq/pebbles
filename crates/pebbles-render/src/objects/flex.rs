@@ -240,6 +240,20 @@ impl RenderObject for RenderFlex {
             }
         }
 
+        // No bounded main axis to share (a content-sized parent): a flexible child has no share to
+        // claim, so it takes its natural size like CSS `flex: 1 1 auto`; skipping it drew it as 0 wide.
+        if total_flex > 0.0 && !main_max.is_finite() {
+            for &(child, data) in &children {
+                if data.flex <= 0.0 {
+                    continue;
+                }
+                let c = self.child_constraints(0.0, f64::INFINITY, cross_min_child, cross_max_child);
+                let size = cx.layout_child(child, c);
+                allocated_main += self.main_of(size);
+                max_cross = max_cross.max(self.cross_of(size));
+            }
+        }
+
         // Pass 2: flexible children share the remaining main-axis space (after the
         // fixed gaps are reserved).
         if total_flex > 0.0 && main_max.is_finite() {
