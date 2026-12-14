@@ -203,13 +203,18 @@ impl RenderObject for RenderFlex {
         // CSS 9.7 shrink: when the inflexible children overflow, those with `shrink > 0` give up the
         // overflow in proportion to `shrink x basis`; one that would go below 0 freezes at 0 and the
         // rest are redistributed. They are re-laid-out loose at their target, so text wraps.
-        if main_max.is_finite() && allocated_main + total_gap > main_max + 1e-6 && basis.iter().any(|b| b.2 > 0.0) {
+        if main_max.is_finite()
+            && allocated_main + total_gap > main_max + 1e-6
+            && basis.iter().any(|b| b.2 > 0.0)
+        {
             let mut target: Vec<f64> = basis.iter().map(|b| b.1).collect();
             let mut frozen: Vec<bool> = basis.iter().map(|b| b.2 <= 0.0).collect();
             loop {
-                let used: f64 = (0..basis.len()).map(|i| if frozen[i] { target[i] } else { basis[i].1 }).sum();
+                let used: f64 =
+                    (0..basis.len()).map(|i| if frozen[i] { target[i] } else { basis[i].1 }).sum();
                 let over = used + total_gap - main_max;
-                let scaled: f64 = (0..basis.len()).filter(|&i| !frozen[i]).map(|i| basis[i].2 * basis[i].1).sum();
+                let scaled: f64 =
+                    (0..basis.len()).filter(|&i| !frozen[i]).map(|i| basis[i].2 * basis[i].1).sum();
                 if over <= 1e-6 || scaled <= 0.0 {
                     break;
                 }

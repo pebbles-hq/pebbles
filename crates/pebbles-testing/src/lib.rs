@@ -112,7 +112,9 @@ pub fn scene_op_bounds(scene: &Scene) -> Vec<OpBounds> {
     fn walk(ops: &[Op], m: Affine, out: &mut Vec<OpBounds>) {
         for op in ops {
             let (kind, rect): (&'static str, Rect) = match op {
-                Op::Fill { transform, shape, .. } => ("fill", (m * *transform).transform_rect_bbox(shape.bounding_box())),
+                Op::Fill { transform, shape, .. } => {
+                    ("fill", (m * *transform).transform_rect_bbox(shape.bounding_box()))
+                }
                 Op::Stroke { style, transform, shape, .. } => {
                     let r = (m * *transform).transform_rect_bbox(shape.bounding_box());
                     ("stroke", r.inflate(style.width / 2.0, style.width / 2.0))
@@ -125,11 +127,14 @@ pub fn scene_op_bounds(scene: &Scene) -> Vec<OpBounds> {
                     let g = 3.0 * f64::from(sigma.abs());
                     ("shadow", (m * *transform).transform_rect_bbox(shape.bounding_box().inflate(g, g)))
                 }
-                Op::PushLayer { transform, clip, .. } => ("layer", (m * *transform).transform_rect_bbox(clip.bounding_box())),
+                Op::PushLayer { transform, clip, .. } => {
+                    ("layer", (m * *transform).transform_rect_bbox(clip.bounding_box()))
+                }
                 Op::Glyphs { transform, glyphs, .. } => {
                     let Some((first, rest)) = glyphs.split_first() else { continue };
                     let p = |g: &pebbles_render::paint::Glyph| (f64::from(g.x), f64::from(g.y));
-                    let local = rest.iter().fold(Rect::from_points(p(first), p(first)), |r, g| r.union_pt(p(g)));
+                    let local =
+                        rest.iter().fold(Rect::from_points(p(first), p(first)), |r, g| r.union_pt(p(g)));
                     ("glyphs", (m * *transform).transform_rect_bbox(local))
                 }
                 Op::Fragment { transform, ops, .. } => {
@@ -974,7 +979,10 @@ mod tests {
         h.mount(|| {
             pebbles_widgets::align(
                 pebbles_foundation::Alignment::TOP_LEFT,
-                container().width(100.0).height(40.0).decoration(pebbles_render::BoxDecoration::new().color(palette::RED)),
+                container()
+                    .width(100.0)
+                    .height(40.0)
+                    .decoration(pebbles_render::BoxDecoration::new().color(palette::RED)),
             )
         });
         let scene = h.draw();

@@ -24,8 +24,15 @@ pub fn shape_font_bytes(font: &[u8], text: &str, px: f32) -> usize {
     let style = ParagraphStyle { font_size: px, font_family: family, ..ParagraphStyle::default() };
     let spec = TextStyleSpec::from(&style);
     let shaped = Rc::new(shape_text(&mut fonts, text, &spec, &[]));
-    let params =
-        LayoutParams { width: None, wrap: false, align: None, max_lines: None, ellipsis: false, strut: None, min_width: None };
+    let params = LayoutParams {
+        width: None,
+        wrap: false,
+        align: None,
+        max_lines: None,
+        ellipsis: false,
+        strut: None,
+        min_width: None,
+    };
     let mut scratch = cosmic_text::ShapeBuffer::default();
     glyph_count(&TextLayout::new(shaped, params, &mut scratch, &mut fonts))
 }

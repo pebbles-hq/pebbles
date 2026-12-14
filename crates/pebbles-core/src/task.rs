@@ -205,7 +205,9 @@ where
         }
         None => false,
     });
-    PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes: false, window: crate::reactive::current_window() }));
+    PENDING.with(|p| {
+        p.borrow_mut().push(Pending { poll, wakes: false, window: crate::reactive::current_window() })
+    });
 }
 
 /// Kick off `fetcher` on a background thread **once** and return a signal that tracks
@@ -283,7 +285,9 @@ mod tokio_support {
             }
             None => false,
         });
-        PENDING.with(|p| p.borrow_mut().push(Pending { poll, wakes, window: crate::reactive::current_window() }));
+        PENDING.with(|p| {
+            p.borrow_mut().push(Pending { poll, wakes, window: crate::reactive::current_window() })
+        });
     }
 
     /// The future counterpart of [`create_resource`]: `make` runs once on mount to

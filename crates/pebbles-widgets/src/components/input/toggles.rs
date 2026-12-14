@@ -263,7 +263,9 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     if focused {
         // A foreground ring never moves the content (PB2).
         box_ = box_.foreground_decoration(
-            BoxDecoration::new().radius(BorderRadius::all(theme().radius_sm())).border(Border::new(c.ring, 2.0)),
+            BoxDecoration::new()
+                .radius(BorderRadius::all(theme().radius_sm()))
+                .border(Border::new(c.ring, 2.0)),
         );
     }
 

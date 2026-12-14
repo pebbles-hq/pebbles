@@ -148,7 +148,16 @@ pub fn show_overlay(content: AnyWidget, left: f64, top: f64, width: f64, height:
             format!("overlay opened {width:.0}×{height:.0} @ {left:.0},{top:.0}"),
         );
     }
-    replace_overlay(Some(OverlayEntry { content, left, top, width, height, child: None, alive: None, on_close: None }));
+    replace_overlay(Some(OverlayEntry {
+        content,
+        left,
+        top,
+        width,
+        height,
+        child: None,
+        alive: None,
+        on_close: None,
+    }));
 }
 
 /// [`show_overlay`] with an aliveness probe. Widgets whose overlay content captures

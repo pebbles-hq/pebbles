@@ -10,7 +10,10 @@ use pebbles_widgets::{align, column, container, text};
 #[test]
 fn centred_text_in_a_column_paints_inside_its_own_box() {
     let mut h = Harness::new().window(300.0, 200.0);
-    h.mount_widget(align(Alignment::TOP_LEFT, column(vec![text("Centred").align(TextAlign::Center).into_widget()])));
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        column(vec![text("Centred").align(TextAlign::Center).into_widget()]),
+    ));
     let scene = h.draw();
     let id = h.find::<RenderParagraph>().expect("the paragraph");
     let rect = h.rect_of(id);
@@ -18,7 +21,11 @@ fn centred_text_in_a_column_paints_inside_its_own_box() {
     let glyphs: Vec<_> = scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "glyphs").collect();
     assert!(!glyphs.is_empty());
     for g in glyphs {
-        assert!(g.rect.x0 >= rect.x0 - 0.01 && g.rect.x1 <= rect.x1 + 0.01, "glyph origins {:?} inside {rect:?}", g.rect);
+        assert!(
+            g.rect.x0 >= rect.x0 - 0.01 && g.rect.x1 <= rect.x1 + 0.01,
+            "glyph origins {:?} inside {rect:?}",
+            g.rect
+        );
     }
 }
 

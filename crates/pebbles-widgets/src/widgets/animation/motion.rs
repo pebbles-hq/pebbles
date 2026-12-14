@@ -408,7 +408,13 @@ fn lerp_shadow(a: &BoxShadow, b: &BoxShadow, t: f64) -> BoxShadow {
         spread: lerp_f64(a.spread, b.spread, t),
         sigma: match (a.sigma, b.sigma) {
             (Some(x), Some(y)) => Some(lerp_f64(x, y, t)),
-            (x, y) => if t < 0.5 { x } else { y },
+            (x, y) => {
+                if t < 0.5 {
+                    x
+                } else {
+                    y
+                }
+            }
         },
     }
 }

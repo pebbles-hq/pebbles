@@ -321,11 +321,27 @@ fn dashed_stroke_tessellates_geometry() {
 fn a_folded_layer_at_a_fractional_width_rounds_its_bounds_out() {
     let mut scene = Scene::new();
     let mut p = Painter::new(&mut scene);
-    p.push_layer(Fill::NonZero, peniko::BlendMode::default(), 0.5, Affine::IDENTITY, &kurbo::Rect::new(10.3, 10.0, 50.4, 30.0));
-    p.fill(Fill::NonZero, Affine::IDENTITY, &Brush::Solid(Color::BLACK), None, &kurbo::Rect::new(10.0, 10.0, 51.0, 30.0));
+    p.push_layer(
+        Fill::NonZero,
+        peniko::BlendMode::default(),
+        0.5,
+        Affine::IDENTITY,
+        &kurbo::Rect::new(10.3, 10.0, 50.4, 30.0),
+    );
+    p.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        &Brush::Solid(Color::BLACK),
+        None,
+        &kurbo::Rect::new(10.0, 10.0, 51.0, 30.0),
+    );
     p.pop_layer();
     let plan = plan_of(&scene, (100, 100));
-    let clip = plan.cmds.iter().find_map(|c| if let DrawCmd::Solid { clip, .. } = c { Some(*clip) } else { None }).expect("a solid draw");
+    let clip = plan
+        .cmds
+        .iter()
+        .find_map(|c| if let DrawCmd::Solid { clip, .. } = c { Some(*clip) } else { None })
+        .expect("a solid draw");
     assert_eq!(clip.sdf, SdfClipId::NONE, "no anti-aliased edge");
     assert_eq!((clip.scissor.x0, clip.scissor.x1), (10, 51), "{:?}", clip.scissor);
 }

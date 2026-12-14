@@ -108,7 +108,12 @@ impl Border {
     /// The space the border takes on each side, `(left, top, right, bottom)`: Flutter's
     /// `Border.dimensions`. Borders paint inside the box, so a `Container` pads by this.
     pub fn dimensions(&self) -> (f64, f64, f64, f64) {
-        (self.left.width.max(0.0), self.top.width.max(0.0), self.right.width.max(0.0), self.bottom.width.max(0.0))
+        (
+            self.left.width.max(0.0),
+            self.top.width.max(0.0),
+            self.right.width.max(0.0),
+            self.bottom.width.max(0.0),
+        )
     }
     /// Whether all four sides are identical.
     pub fn is_uniform(&self) -> bool {
@@ -226,12 +231,15 @@ impl Gradient {
                 j += 1;
             }
             let b = off[j].unwrap_or(1.0);
-            for k in i..j {
-                off[k] = Some(a + (b - a) * (k - i + 1) as f32 / (j - i + 1) as f32);
+            for (k, slot) in off.iter_mut().enumerate().take(j).skip(i) {
+                *slot = Some(a + (b - a) * (k - i + 1) as f32 / (j - i + 1) as f32);
             }
             i = j;
         }
-        Gradient::CssLinear { angle_deg, stops: raw.iter().zip(off).map(|(s, o)| (o.unwrap_or(0.0), s.1)).collect() }
+        Gradient::CssLinear {
+            angle_deg,
+            stops: raw.iter().zip(off).map(|(s, o)| (o.unwrap_or(0.0), s.1)).collect(),
+        }
     }
     /// A top-to-bottom linear gradient.
     pub fn vertical(colors: impl IntoIterator<Item = Color>) -> Self {

@@ -1072,7 +1072,9 @@ fn render_field(p: &Props) -> AnyWidget {
         let deco = merged.decoration().unwrap_or_default();
         // Focus and error thicken the border as a foreground ring over the base one, so the content never moves.
         let ring = deco.border.filter(|b| b.is_uniform() && border_w > BASE_BORDER + 1e-3).map(|b| {
-            pebbles_render::BoxDecoration::new().radius(deco.radius).border(pebbles_render::Border::new(b.top.color, b.top.width + border_w - BASE_BORDER))
+            pebbles_render::BoxDecoration::new()
+                .radius(deco.radius)
+                .border(pebbles_render::Border::new(b.top.color, b.top.width + border_w - BASE_BORDER))
         });
         let mut field =
             Container::new().decoration(deco).padding(padding).height(height).alignment(align).child(content);

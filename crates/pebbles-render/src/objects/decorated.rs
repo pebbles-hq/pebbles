@@ -331,8 +331,11 @@ pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> peniko::Gradient {
             // The gradient line passes through the centre; its length makes the corners land on 0 % and 100 %.
             let half = (rect.width() * a.sin().abs() + rect.height() * a.cos().abs()) / 2.0;
             let c = rect.center();
-            PGrad::new_linear((c.x - dir.0 * half, c.y - dir.1 * half), (c.x + dir.0 * half, c.y + dir.1 * half))
-                .with_stops(&stops[..])
+            PGrad::new_linear(
+                (c.x - dir.0 * half, c.y - dir.1 * half),
+                (c.x + dir.0 * half, c.y + dir.1 * half),
+            )
+            .with_stops(&stops[..])
         }
         Gradient::Radial { center, radius, colors } => {
             let r = (rect.width().min(rect.height()) * radius) as f32;
@@ -384,7 +387,8 @@ mod tests {
         assert_eq!(BoxShadow::css(c, Offset::ZERO, 0.4, 0.0).blur_sigma(), 0.2, "blur under 1 px is exact");
         // Flutter's constructor keeps its own sigma.
         assert!((BoxShadow::new(c, Offset::ZERO, 10.0, 0.0).blur_sigma() - 6.2735).abs() < 1e-3);
-        let b = RenderDecoratedBox::new(BoxDecoration { shadows: vec![sh], ..BoxDecoration::new() }).paint_bounds(Size::new(100.0, 50.0));
+        let b = RenderDecoratedBox::new(BoxDecoration { shadows: vec![sh], ..BoxDecoration::new() })
+            .paint_bounds(Size::new(100.0, 50.0));
         // spread 2 + 3 sigma (15) past every edge, the box then moved by the offset (0, 4).
         assert!(b.x0 <= -17.0 && b.x1 >= 117.0 && b.y0 <= 4.0 - 17.0 && b.y1 >= 50.0 + 4.0 + 17.0, "{b:?}");
     }
@@ -418,11 +422,27 @@ mod tests {
 
     #[test]
     fn pb5_stop_offsets_pass_through_and_missing_ones_fill_in() {
-        let offsets = |g: Gradient| gradient_brush(&g, Rect::new(0.0, 0.0, 10.0, 10.0)).stops.iter().map(|s| s.offset).collect::<Vec<_>>();
+        let offsets = |g: Gradient| {
+            gradient_brush(&g, Rect::new(0.0, 0.0, 10.0, 10.0))
+                .stops
+                .iter()
+                .map(|s| s.offset)
+                .collect::<Vec<_>>()
+        };
         let c = Color::BLACK;
-        assert_eq!(offsets(Gradient::css_linear(0.0, [(Some(0.0), c), (Some(0.2), c), (Some(1.0), c)])), vec![0.0, 0.2, 1.0]);
-        assert_eq!(offsets(Gradient::css_linear(0.0, [(None, c), (None, c), (None, c), (None, c)])), vec![0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
-        assert_eq!(offsets(Gradient::css_linear(0.0, [(Some(0.5), c), (Some(0.2), c), (None, c)])), vec![0.5, 0.5, 1.0], "never goes backwards");
+        assert_eq!(
+            offsets(Gradient::css_linear(0.0, [(Some(0.0), c), (Some(0.2), c), (Some(1.0), c)])),
+            vec![0.0, 0.2, 1.0]
+        );
+        assert_eq!(
+            offsets(Gradient::css_linear(0.0, [(None, c), (None, c), (None, c), (None, c)])),
+            vec![0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+        );
+        assert_eq!(
+            offsets(Gradient::css_linear(0.0, [(Some(0.5), c), (Some(0.2), c), (None, c)])),
+            vec![0.5, 0.5, 1.0],
+            "never goes backwards"
+        );
     }
 
     #[test]

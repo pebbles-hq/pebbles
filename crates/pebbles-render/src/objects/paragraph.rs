@@ -437,7 +437,8 @@ impl RenderObject for RenderParagraph {
                 })
                 .collect();
         }
-        let min_width = if constraints.min_width.is_finite() { constraints.min_width.max(0.0) as f32 } else { 0.0 };
+        let min_width =
+            if constraints.min_width.is_finite() { constraints.min_width.max(0.0) as f32 } else { 0.0 };
         let params = self.params(cx.text, width, min_width);
         let (layout, key) = self.layout_with(cx.text, params);
         let size = Size::new(f64::from(layout.width()), f64::from(layout.height()));

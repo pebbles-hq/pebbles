@@ -269,8 +269,14 @@ impl TextLayout {
                     continue;
                 }
                 let text = &shaped.text[para.range.clone()];
-                let lines =
-                    break_line(&shaped, &para.shape, params.width, params.wrap_mode(), measure_align, scratch);
+                let lines = break_line(
+                    &shaped,
+                    &para.shape,
+                    params.width,
+                    params.wrap_mode(),
+                    measure_align,
+                    scratch,
+                );
                 for l in lines.iter().skip(if j == from { skip } else { 0 }) {
                     *q2_width = q2_width.max(content_width(l, text));
                 }
@@ -279,7 +285,8 @@ impl TextLayout {
         // Pass 1 — break lines under the max_lines budget (§3.7.3–§3.7.4).
         for (i, para) in shaped.paras.iter().enumerate() {
             let count =
-                break_line(&shaped, &para.shape, params.width, params.wrap_mode(), measure_align, scratch).len();
+                break_line(&shaped, &para.shape, params.width, params.wrap_mode(), measure_align, scratch)
+                    .len();
             // No soft wrap + ellipsis inside a bounded width (Flutter `softWrap: false` with
             // `TextOverflow.ellipsis`, CSS `white-space: nowrap; text-overflow: ellipsis`): the
             // first line that overflows is truncated with "…" and ends the text. The same holds
@@ -366,14 +373,16 @@ impl TextLayout {
             // Pass 2 — unbounded multi-paragraph text aligns every line inside one common width.
             None if kept_paras > 1 => {
                 let w = layout.width;
-                let (raw, _) = layout.break_kept(&keep, elided.as_ref(), Some(w), false, params.align, scratch);
+                let (raw, _) =
+                    layout.break_kept(&keep, elided.as_ref(), Some(w), false, params.align, scratch);
                 layout.place(raw);
                 layout.align_width = w;
             }
             None => {
                 layout.align_width = layout.width;
                 if justified {
-                    let (raw, _) = layout.break_kept(&keep, elided.as_ref(), None, false, params.align, scratch);
+                    let (raw, _) =
+                        layout.break_kept(&keep, elided.as_ref(), None, false, params.align, scratch);
                     layout.place(raw);
                 }
             }
@@ -529,7 +538,10 @@ impl TextLayout {
         }
         if !self.placeholder_boxes.is_empty() {
             // Placeholder boxes come from glyph positions: place the shifted lines again.
-            let raw = std::mem::take(&mut self.lines).into_iter().map(|l| (l.para, l.from_elided, l.layout)).collect();
+            let raw = std::mem::take(&mut self.lines)
+                .into_iter()
+                .map(|l| (l.para, l.from_elided, l.layout))
+                .collect();
             self.place(raw);
         }
     }

@@ -22,8 +22,8 @@ use std::rc::Rc;
 
 use pebbles_foundation::{Offset, Rect};
 
-use crate::widgets::{GestureDetector, SizedBox, ignore_pointer, positioned, stack};
 use crate::overlay::{hide_drag_layer, show_drag_layer};
+use crate::widgets::{GestureDetector, SizedBox, ignore_pointer, positioned, stack};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{
     Element, Signal, action_event, component_props, create_cleanup, create_root_signal, create_signal,

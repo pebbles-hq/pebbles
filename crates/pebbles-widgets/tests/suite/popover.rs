@@ -192,7 +192,11 @@ fn overlay_open_close_does_not_rerun_root_or_lose_root_signal_state() {
 fn a_tap_on_the_popover_surface_keeps_it_open_and_a_tap_outside_closes_it() {
     let mut h = pebbles_testing::Harness::new().window(500.0, 400.0);
     overlay::set_window_size(500.0, 400.0);
-    h.mount(|| popover(text("panel body"), container().width(120.0).height(40.0).child(text("Open"))).width(200.0).height(120.0));
+    h.mount(|| {
+        popover(text("panel body"), container().width(120.0).height(40.0).child(text("Open")))
+            .width(200.0)
+            .height(120.0)
+    });
     h.frames(3);
     h.click(Offset::new(40.0, 20.0));
     h.frames(3);

@@ -675,7 +675,8 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
     .main_axis_size(MainAxisSize::Min);
 
     let deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
-    let mut container = Container::new().decoration(deco).padding(theme().pad(16.0, 8.0)).child(center(content));
+    let mut container =
+        Container::new().decoration(deco).padding(theme().pad(16.0, 8.0)).child(center(content));
     if focused {
         container = container.foreground_decoration(
             BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),

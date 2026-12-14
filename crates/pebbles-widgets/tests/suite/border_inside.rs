@@ -15,7 +15,11 @@ fn boxed(padding: Option<EdgeInsets>, border_w: f64, radius: f64) -> (Harness, p
         let mut c = container()
             .width(120.0)
             .height(48.0)
-            .decoration(BoxDecoration::new().radius(BorderRadius::all(radius)).border(Border::new(palette::RED, border_w)))
+            .decoration(
+                BoxDecoration::new()
+                    .radius(BorderRadius::all(radius))
+                    .border(Border::new(palette::RED, border_w)),
+            )
             .child(container().decoration(BoxDecoration::new().color(palette::BLUE)));
         if let Some(p) = padding {
             c = c.padding(p);
@@ -35,7 +39,11 @@ fn child_rect(h: &Harness) -> Rect {
 #[test]
 fn border_takes_space_inside_the_box() {
     let (h, _) = boxed(None, 4.0, 0.0);
-    assert_eq!(child_rect(&h), Rect::new(4.0, 4.0, 116.0, 44.0), "a 4 px border on 120 x 48 leaves 112 x 40 at (4, 4)");
+    assert_eq!(
+        child_rect(&h),
+        Rect::new(4.0, 4.0, 116.0, 44.0),
+        "a 4 px border on 120 x 48 leaves 112 x 40 at (4, 4)"
+    );
 }
 
 #[test]
@@ -53,7 +61,14 @@ fn every_stroke_stays_inside_the_box() {
         assert!(!strokes.is_empty(), "the border strokes");
         for s in strokes {
             let b = Rect::new(0.0, 0.0, 120.0, 48.0);
-            assert!(s.rect.x0 >= b.x0 - 1e-6 && s.rect.y0 >= b.y0 - 1e-6 && s.rect.x1 <= b.x1 + 1e-6 && s.rect.y1 <= b.y1 + 1e-6, "w {w} r {radius}: {:?}", s.rect);
+            assert!(
+                s.rect.x0 >= b.x0 - 1e-6
+                    && s.rect.y0 >= b.y0 - 1e-6
+                    && s.rect.x1 <= b.x1 + 1e-6
+                    && s.rect.y1 <= b.y1 + 1e-6,
+                "w {w} r {radius}: {:?}",
+                s.rect
+            );
         }
     }
 }

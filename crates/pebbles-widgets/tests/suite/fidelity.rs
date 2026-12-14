@@ -6,8 +6,8 @@ use pebbles_foundation::{Alignment, CrossAxisAlignment, Offset, Rect, palette};
 use pebbles_render::{BoxDecoration, BoxShadow, IconKind, RenderDecoratedBox, RenderFlex, RenderParagraph};
 use pebbles_testing::{Harness, scene_op_bounds};
 use pebbles_widgets::{
-    GestureDetector, align, checkbox, chip, container, draggable, expanded, fab, opacity, pressable, radio, row,
-    semantics, shrinkable, text, tooltip, wrap,
+    GestureDetector, align, checkbox, chip, container, draggable, expanded, fab, opacity, pressable, radio,
+    row, semantics, shrinkable, text, tooltip, wrap,
 };
 
 fn red() -> pebbles_foundation::Color {
@@ -16,7 +16,8 @@ fn red() -> pebbles_foundation::Color {
 
 fn boxes(h: &Harness) -> Vec<Rect> {
     // The union of every box (a foreground ring may add a wrapper box of the same size) plus each text.
-    let union = h.find_all::<RenderDecoratedBox>().into_iter().map(|id| h.rect_of(id)).reduce(|a, b| a.union(b));
+    let union =
+        h.find_all::<RenderDecoratedBox>().into_iter().map(|id| h.rect_of(id)).reduce(|a, b| a.union(b));
     let mut v: Vec<Rect> = union.into_iter().collect();
     v.extend(h.find_all::<RenderParagraph>().into_iter().map(|id| h.rect_of(id)));
     v
@@ -51,12 +52,16 @@ fn opacity_layer_covers_the_shadow_it_fades() {
     let sh = BoxShadow::css(red(), Offset::new(0.0, 4.0), 10.0, 0.0);
     h.mount_widget(align(
         Alignment::CENTER,
-        opacity(0.5, container().width(100.0).height(50.0).decoration(BoxDecoration::new().color(red()).shadow(sh))),
+        opacity(
+            0.5,
+            container().width(100.0).height(50.0).decoration(BoxDecoration::new().color(red()).shadow(sh)),
+        ),
     ));
     let scene = h.draw();
     let id = h.find_all::<RenderDecoratedBox>()[0];
     let b = h.rect_of(id);
-    let layer = scene_op_bounds(&scene).into_iter().find(|o| o.kind == "layer").expect("the opacity layer").rect;
+    let layer =
+        scene_op_bounds(&scene).into_iter().find(|o| o.kind == "layer").expect("the opacity layer").rect;
     // sigma 5: the ink reaches 15 px past the box, moved down by the offset.
     let reach = Rect::new(b.x0 - 15.0, b.y0 + 4.0 - 15.0, b.x1 + 15.0, b.y1 + 4.0 + 15.0);
     assert!(
@@ -78,7 +83,8 @@ fn baseline_row_is_tall_enough_for_both_texts() {
     for id in h.find_all::<RenderParagraph>() {
         assert!(h.rect_of(id).y1 <= flex.y1 + 0.01, "{:?} hangs out of the row {flex:?}", h.rect_of(id));
     }
-    let ys: Vec<f64> = scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "glyphs").map(|o| o.rect.y0).collect();
+    let ys: Vec<f64> =
+        scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "glyphs").map(|o| o.rect.y0).collect();
     assert_eq!(ys.len(), 2);
     assert!((ys[0] - ys[1]).abs() < 0.01, "one shared baseline: {ys:?}");
 }
@@ -88,15 +94,18 @@ fn baseline_tops(wrap: impl Fn(pebbles_widgets::Text) -> pebbles_core::AnyWidget
     let mut h = Harness::new().window(400.0, 200.0);
     h.mount_widget(align(
         Alignment::TOP_LEFT,
-        row(vec![wrap(text("Big").size(32.0)), wrap(text("small").size(12.0))]).cross_axis_alignment(CrossAxisAlignment::Baseline),
+        row(vec![wrap(text("Big").size(32.0)), wrap(text("small").size(12.0))])
+            .cross_axis_alignment(CrossAxisAlignment::Baseline),
     ));
     let scene = h.draw();
     scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "glyphs").map(|o| o.rect.y0).collect()
 }
 
+type Wrap = Box<dyn Fn(pebbles_widgets::Text) -> pebbles_core::AnyWidget>;
+
 #[test]
 fn baseline_passes_through_gesture_drag_tooltip_semantics_and_opacity() {
-    let cases: Vec<(&str, Box<dyn Fn(pebbles_widgets::Text) -> pebbles_core::AnyWidget>)> = vec![
+    let cases: Vec<(&str, Wrap)> = vec![
         ("gesture", Box::new(|t| GestureDetector::new(t).into_widget())),
         ("draggable", Box::new(|t| draggable(1u8, t).into_widget())),
         ("tooltip", Box::new(|t| tooltip("tip", t).into_widget())),
@@ -123,11 +132,16 @@ fn shrink_is_proportional_to_the_natural_size() {
     let mut h = Harness::new().window(400.0, 100.0);
     h.mount_widget(align(
         Alignment::TOP_LEFT,
-        container().width(300.0).child(row(vec![shrinkable(bar(600.0)).into_widget(), shrinkable(bar(300.0)).into_widget()])),
+        container()
+            .width(300.0)
+            .child(row(vec![shrinkable(bar(600.0)).into_widget(), shrinkable(bar(300.0)).into_widget()])),
     ));
     h.draw();
     let w = widths(&h);
-    assert!((w[0] - 200.0).abs() < 0.01 && (w[1] - 100.0).abs() < 0.01, "600/300 in 300 -> 200/100, got {w:?}");
+    assert!(
+        (w[0] - 200.0).abs() < 0.01 && (w[1] - 100.0).abs() < 0.01,
+        "600/300 in 300 -> 200/100, got {w:?}"
+    );
 }
 
 #[test]
@@ -153,7 +167,10 @@ fn flex_zero_is_inflexible_and_fractions_are_ratios() {
 #[test]
 fn without_a_shrink_factor_the_row_overflows_as_before() {
     let mut h = Harness::new().window(400.0, 100.0);
-    h.mount_widget(align(Alignment::TOP_LEFT, container().width(300.0).child(row(vec![bar(600.0).into_widget(), bar(300.0).into_widget()]))));
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        container().width(300.0).child(row(vec![bar(600.0).into_widget(), bar(300.0).into_widget()])),
+    ));
     h.draw();
     assert_eq!(widths(&h), vec![600.0, 300.0]);
 }
@@ -164,9 +181,9 @@ fn long_text_wraps_in_what_the_button_leaves() {
     let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron";
     h.mount_widget(align(
         Alignment::TOP_LEFT,
-        container().width(360.0).child(
-            row(vec![shrinkable(text(long)).into_widget(), bar(63.0).into_widget()]).spacing(8.0),
-        ),
+        container()
+            .width(360.0)
+            .child(row(vec![shrinkable(text(long)).into_widget(), bar(63.0).into_widget()]).spacing(8.0)),
     ));
     h.draw();
     let t = h.rect_of(h.find::<RenderParagraph>().unwrap());
@@ -180,7 +197,10 @@ fn wrap_keeps_an_exact_fit_on_one_line() {
     // Three 33.3334 boxes sum to 100.0002: an exact fit within float noise stays on one line.
     h.mount_widget(align(
         Alignment::TOP_LEFT,
-        container().width(100.0).child(wrap(vec![bar(33.3334).into_widget(), bar(33.3334).into_widget(), bar(33.3334).into_widget()]).spacing(0.0)),
+        container().width(100.0).child(
+            wrap(vec![bar(33.3334).into_widget(), bar(33.3334).into_widget(), bar(33.3334).into_widget()])
+                .spacing(0.0),
+        ),
     ));
     h.draw();
     let ys: Vec<f64> = h.find_all::<RenderDecoratedBox>().into_iter().map(|id| h.rect_of(id).y0).collect();

@@ -129,7 +129,12 @@ impl IntoWidget for Container {
             current = Align::new(alignment, current).into_widget();
         }
         // The border takes space inside the box (Flutter's `_paddingIncludingDecoration`, CSS border-box).
-        let border = self.decoration.as_ref().and_then(|d| d.border).map(|b| b.dimensions()).filter(|b| *b != (0.0, 0.0, 0.0, 0.0));
+        let border = self
+            .decoration
+            .as_ref()
+            .and_then(|d| d.border)
+            .map(|b| b.dimensions())
+            .filter(|b| *b != (0.0, 0.0, 0.0, 0.0));
         let padding = match (self.padding, border) {
             (p, None) => p,
             (p, Some((l, t, r, b))) => {

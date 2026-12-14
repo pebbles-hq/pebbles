@@ -237,20 +237,12 @@ fn render_chip(p: &Chip) -> AnyWidget {
         // chips get a trivial Label so their text is still surfaced.
         _ => {
             if p.on_pressed.is_some() {
-                crate::widgets::semantics(
-                    crate::widgets::SemanticsRole::Button,
-                    p.label.clone(),
-                    pill,
-                )
-                .disabled(true)
-                .into_widget()
+                crate::widgets::semantics(crate::widgets::SemanticsRole::Button, p.label.clone(), pill)
+                    .disabled(true)
+                    .into_widget()
             } else {
-                crate::widgets::semantics(
-                    crate::widgets::SemanticsRole::Label,
-                    p.label.clone(),
-                    pill,
-                )
-                .into_widget()
+                crate::widgets::semantics(crate::widgets::SemanticsRole::Label, p.label.clone(), pill)
+                    .into_widget()
             }
         }
     }

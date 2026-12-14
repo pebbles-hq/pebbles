@@ -1839,7 +1839,10 @@ fn round_out_layer_clip(
         && c[3] > 0.0
     {
         let d = xf.transform_rect_bbox(*r);
-        return (Geometry::Rect(kurbo::Rect::new(d.x0.floor(), d.y0.floor(), d.x1.ceil(), d.y1.ceil())), Affine::IDENTITY);
+        return (
+            Geometry::Rect(kurbo::Rect::new(d.x0.floor(), d.y0.floor(), d.x1.ceil(), d.y1.ceil())),
+            Affine::IDENTITY,
+        );
     }
     (clip.clone(), xf)
 }
