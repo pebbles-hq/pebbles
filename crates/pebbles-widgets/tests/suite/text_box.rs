@@ -41,3 +41,16 @@ fn wrapped_text_takes_the_available_width() {
     let rect = h.rect_of(id);
     assert!(rect.height() > 20.0 && (rect.width() - 100.0).abs() < 0.01, "wrapped: {rect:?}");
 }
+
+#[test]
+fn fit_content_text_in_an_rtl_column_starts_at_the_right() {
+    use pebbles_foundation::{CrossAxisAlignment, TextDirection};
+    pebbles_widgets::set_text_direction(TextDirection::Rtl);
+    let mut h = Harness::new().window(300.0, 200.0);
+    h.mount_widget(column(vec![text("Start").into_widget()]).cross_axis_alignment(CrossAxisAlignment::Start));
+    h.draw();
+    let id = h.find::<RenderParagraph>().expect("the paragraph");
+    let rect = h.rect_of(id);
+    pebbles_widgets::set_text_direction(TextDirection::Ltr);
+    assert!((rect.x1 - 300.0).abs() < 0.01, "RTL Start is the right edge: {rect:?}");
+}

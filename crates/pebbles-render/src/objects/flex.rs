@@ -103,9 +103,14 @@ impl RenderFlex {
         }
     }
 
-    /// Whether the cross axis runs in reverse (`Row` with `Up`).
+    /// Whether the cross axis runs in reverse: a `Row` with `Up`, or a `Column` under a
+    /// right-to-left ambient [`TextDirection`] (Flutter: a Column's cross Start/End
+    /// resolve through the text direction).
     fn cross_reversed(&self) -> bool {
-        self.axis == Axis::Horizontal && self.vertical_direction == VerticalDirection::Up
+        match self.axis {
+            Axis::Horizontal => self.vertical_direction == VerticalDirection::Up,
+            Axis::Vertical => crate::direction::text_direction() == TextDirection::Rtl,
+        }
     }
 
     fn main_of(&self, size: Size) -> f64 {
