@@ -351,10 +351,12 @@ fn render_switch(p: &Switch) -> AnyWidget {
     let (tw, th, thumb, inset) = p.size.switch();
 
     let track_color = mix(c.input, accent, t as f32);
+    // Off thumb is the muted foreground (Material: the off handle contrasts the track); `c.background` vanished on a dark panel.
+    let thumb_color = mix(c.muted_foreground, c.background, t as f32);
     let left = inset + (tw - thumb - inset * 2.0) * t;
     let thumb_w = ClipRRect::new(
         BorderRadius::all(thumb / 2.0),
-        Container::new().color(c.background).width(thumb).height(thumb),
+        Container::new().color(thumb_color).width(thumb).height(thumb),
     );
     let mut deco = BoxDecoration::new().color(track_color).radius(BorderRadius::all(999.0));
     if focused {
