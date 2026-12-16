@@ -1,0 +1,10 @@
+RenderView @0,0 320x60
+  RenderPointerListener @0,0 320x60
+    RenderConstrainedBox @0,0 320x60
+      RenderDecoratedBox @0,0 320x60
+        RenderPadding @0,0 320x60
+          RenderAlign @11,1 298x58
+            RenderFlex @11,22 298x17
+              RenderIcon @11,22 16x16
+              RenderConstrainedBox @27,30 8x0
+              RenderTextField @35,22 274x17

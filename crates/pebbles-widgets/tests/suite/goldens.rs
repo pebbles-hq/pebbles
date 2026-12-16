@@ -15,8 +15,8 @@ use pebbles_render::{RenderId, RenderTree, TextEnv};
 use pebbles_testing::draw_frame;
 use pebbles_widgets::theme::{DesignLanguage, Theme, set_design, set_theme};
 use pebbles_widgets::{
-    OverlayHost, RegionArea, Trend, View, button, field, form, number_stepper, rating, region, segmented, stat, tabs,
-    text, text_field, theme_switcher,
+    OverlayHost, RegionArea, TimelineTone, Trend, View, button, field, form, hyperlink, number_stepper, rating, region,
+    search_bar, segmented, stat, tabs, text, text_field, theme_switcher, timeline, timeline_item,
 };
 
 /// A canonical string fingerprint of the laid-out render tree.
@@ -199,4 +199,25 @@ fn golden_wtb5_form() {
 #[test]
 fn golden_wtb5_region() {
     wtb5("wtb5_region", Size::new(300.0, 100.0), || region(RegionArea::Header).child(text("Orders")).into_widget());
+}
+
+// WTB1 to WTB4 components (Link, SearchBar, Timeline).
+#[test]
+fn golden_wtb14_link() {
+    wtb5("wtb14_link", Size::new(200.0, 40.0), || hyperlink("Terms of service").into_widget());
+}
+
+#[test]
+fn golden_wtb14_search_bar() {
+    wtb5("wtb14_search_bar", Size::new(320.0, 60.0), || search_bar().placeholder("Search orders").width(300.0).into_widget());
+}
+
+#[test]
+fn golden_wtb14_timeline() {
+    wtb5("wtb14_timeline", Size::new(360.0, 220.0), || {
+        timeline()
+            .item(timeline_item("Order placed").time("Mar 4").description("Card payment accepted.").tone(TimelineTone::Success))
+            .item(timeline_item("Shipped").time("Mar 6"))
+            .into_widget()
+    });
 }

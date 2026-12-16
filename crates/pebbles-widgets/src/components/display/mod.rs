@@ -16,6 +16,7 @@ mod placeholder;
 mod progress;
 mod stat;
 pub(crate) mod surfaces;
+mod timeline;
 mod tooltip;
 mod tree;
 mod typography;
@@ -46,6 +47,7 @@ pub use surfaces::{
     Alert, AlertVariant, Avatar, AvatarGroup, AvatarShape, Badge, BadgeVariant, Banner, Card, Separator,
     Skeleton, alert, avatar, avatar_group, badge, banner, card, separator, skeleton,
 };
+pub use timeline::{Timeline, TimelineItem, TimelineTone, timeline, timeline_item};
 pub use tooltip::{Tooltip, tooltip};
 pub use tree::{TreeNode, TreeView, tree_node, tree_view};
 pub use typography::{body, heading, label, muted, subtitle, title};
