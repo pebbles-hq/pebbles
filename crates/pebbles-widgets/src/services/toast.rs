@@ -370,7 +370,7 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     // Anchor bottom-right; window_size gives the current window's logical bounds.
     let (ww, _wh) = window_size();
     let panel = if ww > 0.0 {
-        Positioned::new(stack).right(16.0).bottom(16.0)
+        Positioned::new(stack).right(16.0).bottom(16.0 + super::overlay::overlay_bottom_inset())
     } else {
         Positioned::new(stack).left(16.0).top(16.0)
     };
