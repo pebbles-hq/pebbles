@@ -14,6 +14,7 @@ mod kbd;
 mod list_tile;
 mod placeholder;
 mod progress;
+mod stat;
 pub(crate) mod surfaces;
 mod tooltip;
 mod tree;
@@ -40,6 +41,7 @@ pub use kbd::{Kbd, kbd};
 pub use list_tile::{ListTile, list_tile};
 pub use placeholder::{Placeholder, placeholder};
 pub use progress::{Progress, progress};
+pub use stat::{Stat, Trend, stat};
 pub use surfaces::{
     Alert, AlertVariant, Avatar, AvatarGroup, AvatarShape, Badge, BadgeVariant, Banner, Card, Separator,
     Skeleton, alert, avatar, avatar_group, badge, banner, card, separator, skeleton,

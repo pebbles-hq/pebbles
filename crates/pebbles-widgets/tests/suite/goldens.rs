@@ -14,7 +14,10 @@ use pebbles_foundation::{Size, palette};
 use pebbles_render::{RenderId, RenderTree, TextEnv};
 use pebbles_testing::draw_frame;
 use pebbles_widgets::theme::{DesignLanguage, Theme, set_design, set_theme};
-use pebbles_widgets::{OverlayHost, View, button, tabs, text};
+use pebbles_widgets::{
+    OverlayHost, RegionArea, Trend, View, button, field, form, number_stepper, rating, region, segmented, stat, tabs,
+    text, text_field, theme_switcher,
+};
 
 /// A canonical string fingerprint of the laid-out render tree.
 fn fingerprint(tree: &RenderTree) -> String {
@@ -144,4 +147,56 @@ fn golden_design_material() {
     set_theme(Theme::light());
     set_design(DesignLanguage::Material);
     check_golden("design_material", &render_fingerprint(Size::new(200.0, 80.0), a_button));
+}
+
+// WTB5 components (Rating, NumberStepper, Stat, ThemeSwitcher, Segmented, Form, Region).
+fn wtb5(name: &str, win: Size, root: fn() -> pebbles_core::AnyWidget) {
+    set_theme(Theme::light());
+    check_golden(name, &render_fingerprint(win, root));
+}
+
+#[test]
+fn golden_wtb5_rating() {
+    wtb5("wtb5_rating", Size::new(200.0, 60.0), || rating(3.5).allow_half(true).into_widget());
+}
+
+#[test]
+fn golden_wtb5_number_stepper() {
+    wtb5("wtb5_number_stepper", Size::new(300.0, 120.0), || {
+        number_stepper(4.0).label("Quantity").helper("Max 10").into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_stat() {
+    wtb5("wtb5_stat", Size::new(300.0, 160.0), || {
+        stat("Revenue", "$12,400").delta("12.5%").trend(Trend::Up).helper("from last month").into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_theme_switcher() {
+    wtb5("wtb5_theme_switcher", Size::new(300.0, 80.0), || theme_switcher().into_widget());
+}
+
+#[test]
+fn golden_wtb5_segmented() {
+    wtb5("wtb5_segmented", Size::new(300.0, 80.0), || {
+        segmented(["Day", "Week", "Month"]).value("Week").into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_form() {
+    wtb5("wtb5_form", Size::new(400.0, 260.0), || {
+        form()
+            .field("email", field(text_field()).label("Email").description("We never share it."))
+            .cancel_label("Cancel")
+            .into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_region() {
+    wtb5("wtb5_region", Size::new(300.0, 100.0), || region(RegionArea::Header).child(text("Orders")).into_widget());
 }
