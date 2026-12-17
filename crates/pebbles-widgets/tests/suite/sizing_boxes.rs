@@ -11,7 +11,7 @@ use pebbles_render::{
 };
 use pebbles_widgets::{
     SizedBox, View, column, container, fitted_box, fractionally_sized_box, intrinsic_height, intrinsic_width,
-    limited_box, overflow_box, row, text,
+    limited_box, overflow_box, row, text, wrap,
 };
 
 fn probe_size<T: pebbles_render::RenderObject>(ui: &Ui) -> Size {
@@ -200,6 +200,22 @@ fn intrinsic_height_is_the_tallest_sibling() {
     );
     ui.layout(&mut env, Size::new(300.0, 200.0));
     assert_eq!(probe_size::<RenderIntrinsicHeight>(&ui).height, 90.0, "height = tallest sibling");
+}
+
+/// A child with no intrinsic extent (a Wrap) is laid out by the box protocol: it used to be tightened to an unbounded height and collapse to 0.
+#[test]
+fn intrinsic_height_over_a_child_without_an_intrinsic_keeps_its_height() {
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| column(vec![intrinsic_height(wrap(vec![SizedBox::exact(40.0, 30.0, container()).into_widget()])).into_widget()])),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(300.0, 200.0));
+    assert_eq!(probe_size::<RenderIntrinsicHeight>(&ui).height, 30.0);
 }
 
 #[test]
