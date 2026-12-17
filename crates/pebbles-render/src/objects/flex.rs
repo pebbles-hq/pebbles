@@ -205,19 +205,47 @@ impl RenderObject for RenderFlex {
             basis.push((child, self.main_of(size), data.shrink));
         }
 
+        // CSS 4.5 `min-width: auto` for flexible children too: each keeps at least its min-content
+        // size (text: its widest word; ellipsis text and empty boxes: 0), and that room is reserved
+        // before the inflexible shrinkers give up space.
+        let mut flex_floor: Vec<f64> = vec![0.0; children.len()];
+        if total_flex > 0.0 && main_max.is_finite() {
+            for (i, &(child, data)) in children.iter().enumerate() {
+                if data.flex > 0.0 {
+                    let f = cx.child_min_content(child, self.axis, cross_max_child);
+                    flex_floor[i] = f.filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0);
+                }
+            }
+        }
+        let flex_floor_sum: f64 = flex_floor.iter().sum();
+
         // CSS 9.7 shrink: when the inflexible children overflow, those with `shrink > 0` give up the
         // overflow in proportion to `shrink x basis`; one that would go below 0 freezes at 0 and the
         // rest are redistributed. They are re-laid-out loose at their target, so text wraps.
         if main_max.is_finite()
-            && allocated_main + total_gap > main_max + 1e-6
+            && allocated_main + flex_floor_sum + total_gap > main_max + 1e-6
             && basis.iter().any(|b| b.2 > 0.0)
         {
+            // CSS 4.5 `min-width: auto`: a shrinkable item stops at its min-content size (text: its
+            // widest unbreakable word); an object without an intrinsic extent, or one that clips
+            // (ellipsis text), reports none/0 and may go to 0.
+            let floor: Vec<f64> = basis
+                .iter()
+                .map(|&(child, natural, shrink)| {
+                    if shrink <= 0.0 {
+                        return natural;
+                    }
+                    let cross = if cross_max_child.is_finite() { cross_max_child } else { f64::INFINITY };
+                    let f = cx.child_min_content(child, self.axis, cross).filter(|f| f.is_finite());
+                    f.unwrap_or(0.0).clamp(0.0, natural)
+                })
+                .collect();
             let mut target: Vec<f64> = basis.iter().map(|b| b.1).collect();
             let mut frozen: Vec<bool> = basis.iter().map(|b| b.2 <= 0.0).collect();
             loop {
                 let used: f64 =
                     (0..basis.len()).map(|i| if frozen[i] { target[i] } else { basis[i].1 }).sum();
-                let over = used + total_gap - main_max;
+                let over = used + flex_floor_sum + total_gap - main_max;
                 let scaled: f64 =
                     (0..basis.len()).filter(|&i| !frozen[i]).map(|i| basis[i].2 * basis[i].1).sum();
                 if over <= 1e-6 || scaled <= 0.0 {
@@ -229,8 +257,8 @@ impl RenderObject for RenderFlex {
                         continue;
                     }
                     target[i] = basis[i].1 - over * basis[i].2 * basis[i].1 / scaled;
-                    if target[i] < 0.0 {
-                        target[i] = 0.0;
+                    if target[i] < floor[i] {
+                        target[i] = floor[i];
                         frozen[i] = true;
                         violated = true;
                     }
@@ -268,12 +296,38 @@ impl RenderObject for RenderFlex {
         // fixed gaps are reserved).
         if total_flex > 0.0 && main_max.is_finite() {
             let free = (main_max - allocated_main - total_gap).max(0.0);
-            let space_per_flex = free / total_flex;
-            for &(child, data) in &children {
+            // CSS 9.7 with min violations: a child whose share is below its floor freezes at the floor
+            // and the rest split what is left.
+            let mut extent: Vec<f64> = vec![0.0; children.len()];
+            let mut frozen: Vec<bool> = children.iter().map(|c| c.1.flex <= 0.0).collect();
+            loop {
+                let fixed: f64 = (0..children.len()).filter(|&i| frozen[i]).map(|i| extent[i]).sum();
+                let flex_left: f64 =
+                    (0..children.len()).filter(|&i| !frozen[i]).map(|i| children[i].1.flex).sum();
+                if flex_left <= 0.0 {
+                    break;
+                }
+                let per_flex = (free - fixed).max(0.0) / flex_left;
+                let mut violated = false;
+                for i in 0..children.len() {
+                    if !frozen[i] {
+                        extent[i] = per_flex * children[i].1.flex;
+                        if extent[i] < flex_floor[i] {
+                            extent[i] = flex_floor[i];
+                            frozen[i] = true;
+                            violated = true;
+                        }
+                    }
+                }
+                if !violated {
+                    break;
+                }
+            }
+            for (i, &(child, data)) in children.iter().enumerate() {
                 if data.flex <= 0.0 {
                     continue;
                 }
-                let extent = space_per_flex * data.flex;
+                let extent = extent[i];
                 let (main_min, main_max_c) = match data.fit {
                     FlexFit::Tight => (extent, extent),
                     FlexFit::Loose => (0.0, extent),
@@ -427,7 +481,14 @@ impl RenderObject for RenderFlex {
         let gaps = if main && count > 1.0 { (count - 1.0) * self.spacing.max(0.0) } else { 0.0 };
         let mut acc = 0.0_f64;
         for child in children {
-            let v = cx.child_intrinsic(child, axis, cross_extent)?;
+            // An item that can give up main-axis room (Expanded/Flexible/shrinkable) may itself clip
+            // ellipsis text, so it keeps `clips`; a fixed item contributes its whole nowrap line.
+            let data = cx.child_parent_data::<FlexParentData>(child).copied().unwrap_or_default();
+            let v = if main && (data.flex > 0.0 || data.shrink > 0.0) {
+                cx.child_intrinsic(child, axis, cross_extent)?
+            } else {
+                cx.child_intrinsic_nested(child, axis, cross_extent)?
+            };
             if main {
                 acc += v;
             } else {

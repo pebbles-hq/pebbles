@@ -95,10 +95,33 @@ impl LayoutCx<'_> {
     /// axis. The intrinsic-objects ([`crate::objects::RenderIntrinsicWidth`]) drive layout from
     /// this; ordinary parents rarely need it.
     pub fn child_intrinsic(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure_child(child, axis, cross_extent, false)
+    }
+
+    /// Like [`child_intrinsic`](Self::child_intrinsic) but CSS min-content: the smallest size the
+    /// child can take without its content overflowing (a flex item's `min-width: auto` floor).
+    /// A fixed-size box with no content is 0, and clipping text (ellipsis) is 0.
+    pub fn child_min_content(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure_child(child, axis, cross_extent, true)
+    }
+
+    fn measure_child(
+        &mut self,
+        child: RenderId,
+        axis: Axis,
+        cross_extent: f64,
+        min_content: bool,
+    ) -> Option<f64> {
         let object =
             self.tree.nodes[child].object.take().expect("child object present during intrinsic measurement");
         let result = {
-            let mut cx = IntrinsicCx { tree: &mut *self.tree, current: child, text: &mut *self.text };
+            let mut cx = IntrinsicCx {
+                tree: &mut *self.tree,
+                current: child,
+                text: &mut *self.text,
+                min_content,
+                clips: min_content,
+            };
             object.intrinsic(&mut cx, axis, cross_extent)
         };
         let node = &mut self.tree.nodes[child];
@@ -159,6 +182,12 @@ pub struct IntrinsicCx<'a> {
     pub(super) current: RenderId,
     /// Font/layout contexts for text render objects.
     pub text: &'a mut TextEnv,
+    /// Set while a flex measures a CSS min-content floor (see [`LayoutCx::child_min_content`]).
+    pub min_content: bool,
+    /// With `min_content`: whether this object may itself clip (CSS `overflow: hidden`, so ellipsis text
+    /// floors at 0). A flex/wrap clears it for its children: clipping text inside a container still
+    /// contributes its nowrap width to the container's min-content.
+    pub clips: bool,
 }
 
 impl IntrinsicCx<'_> {
@@ -167,13 +196,34 @@ impl IntrinsicCx<'_> {
         self.tree.nodes[self.current].children.clone()
     }
 
+    /// The parent data a flex gave `child`, so a flex can tell its shrinkable items apart while measuring.
+    pub fn child_parent_data<T: 'static>(&self, child: RenderId) -> Option<&T> {
+        self.tree.nodes[child].parent_data.as_ref().and_then(|d| d.downcast_ref::<T>())
+    }
+
     /// Ask `child` for its intrinsic extent on `axis`, given `cross_extent` fixed
     /// on the perpendicular axis (infinite when unconstrained). `None` when the
     /// child has no intrinsic notion.
     pub fn child_intrinsic(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure(child, axis, cross_extent, false)
+    }
+
+    /// [`child_intrinsic`](Self::child_intrinsic) for a container that sums or maxes its children: they
+    /// no longer count as the clipping item themselves (see [`clips`](Self::clips)).
+    pub fn child_intrinsic_nested(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure(child, axis, cross_extent, true)
+    }
+
+    fn measure(&mut self, child: RenderId, axis: Axis, cross_extent: f64, nested: bool) -> Option<f64> {
         let object = self.tree.nodes[child].object.take().expect("child object present during intrinsics");
         let result = {
-            let mut cx = IntrinsicCx { tree: &mut *self.tree, current: child, text: &mut *self.text };
+            let mut cx = IntrinsicCx {
+                tree: &mut *self.tree,
+                current: child,
+                text: &mut *self.text,
+                min_content: self.min_content,
+                clips: self.clips && !nested,
+            };
             object.intrinsic(&mut cx, axis, cross_extent)
         };
         let node = &mut self.tree.nodes[child];

@@ -520,9 +520,16 @@ impl RenderObject for RenderParagraph {
             // The widest unbreakable run (Flutter's `getMinIntrinsicWidth` notion) from the ONE
             // unbounded layout's advances — memoized on the shape, never a reshape.
             Axis::Horizontal => {
+                // Ellipsis text clips, so (CSS `overflow: hidden`) it has no min-content floor.
+                if cx.min_content && self.style.ellipsis && cx.clips {
+                    return Some(0.0);
+                }
                 let params = self.params(cx.text, None, 0.0);
                 let (layout, _) = self.layout_with(cx.text, params);
-                Some(f64::from(cx.text.intrinsic_widths(&layout).0))
+                let (min, max) = cx.text.intrinsic_widths(&layout);
+                // One-line ellipsis text inside a container contributes its whole line (a multi-line one wraps).
+                let one_line = !self.style.soft_wrap || self.style.max_lines == Some(1);
+                Some(f64::from(if cx.min_content && self.style.ellipsis && one_line { max } else { min }))
             }
             // The height when wrapped at `cross_extent` (max_lines ignored: quirk Q-3).
             Axis::Vertical => {

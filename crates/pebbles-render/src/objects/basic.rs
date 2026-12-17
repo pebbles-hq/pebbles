@@ -334,6 +334,22 @@ impl RenderObject for RenderConstrainedBox {
         // constraints (a tight SizedBox's intrinsic is exactly its size).
         let from_child =
             only_child_intrinsic(cx).and_then(|child| cx.child_intrinsic(child, axis, cross_extent));
+        if cx.min_content {
+            // CSS 4.5: the floor is min(specified size, content min-content); no content is 0.
+            let tight = match axis {
+                Axis::Horizontal => self.additional.has_tight_width().then_some(self.additional.min_width),
+                Axis::Vertical => self.additional.has_tight_height().then_some(self.additional.min_height),
+            };
+            return match (tight, from_child) {
+                (Some(t), Some(v)) => Some(v.min(t)),
+                (Some(_), None) => Some(0.0),
+                (None, Some(v)) => Some(match axis {
+                    Axis::Horizontal => self.additional.constrain_width(v),
+                    Axis::Vertical => self.additional.constrain_height(v),
+                }),
+                (None, None) => None,
+            };
+        }
         match from_child {
             Some(v) => Some(match axis {
                 Axis::Horizontal => self.additional.constrain_width(v),
