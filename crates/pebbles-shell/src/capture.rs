@@ -154,8 +154,8 @@ impl WgpuCapture {
         Ok(WgpuCapture(OffscreenRenderer::with_init(pebbles_gpu::GpuInit::headless())?))
     }
 
-    fn render(&mut self, scene: &Scene, w: u32, h: u32, base: Color) -> Result<Vec<u8>, CaptureError> {
-        Ok(self.0.render_rgba(scene, (w, h), base, 1.0)?.pixels)
+    fn render(&mut self, scene: &Scene, w: u32, h: u32, base: Color, scale: f64) -> Result<Vec<u8>, CaptureError> {
+        Ok(self.0.render_rgba(scene, (w, h), base, scale)?.pixels)
     }
 }
 
@@ -215,7 +215,17 @@ impl OffscreenCapture {
         }
         // Force an opaque background.
         let [r, g, b, _] = background.components;
-        self.inner.render(scene, width, height, Color::new([r, g, b, 1.0]))
+        self.inner.render(scene, width, height, Color::new([r, g, b, 1.0]), 1.0)
+    }
+
+    /// [`render_scene`](Self::render_scene) with the scene drawn `scale` times larger (vector content is re-rasterised
+    /// at that size, so a 2x capture is sharp, not an upscaled 1x one); `width` and `height` are device pixels.
+    pub fn render_scene_scaled(&mut self, scene: &Scene, width: u32, height: u32, background: Color, scale: f64) -> Result<Vec<u8>, CaptureError> {
+        if width == 0 || height == 0 || width > MAX_CAPTURE_DIM || height > MAX_CAPTURE_DIM {
+            return Err(CaptureError::InvalidSize { width, height, max: MAX_CAPTURE_DIM });
+        }
+        let [r, g, b, _] = background.components;
+        self.inner.render(scene, width, height, Color::new([r, g, b, 1.0]), scale)
     }
 
     /// Text antialiasing for later renders (default grayscale, for deterministic goldens).

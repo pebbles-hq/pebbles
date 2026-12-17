@@ -77,6 +77,8 @@ pub struct ExplorerMenuItem {
     pub label: String,
     pub shortcut: Option<String>,
     pub destructive: bool,
+    /// A leading icon in the menu's gutter (items without one keep the column blank).
+    pub icon: Option<IconData>,
     separator: bool,
     visible: Pred,
     enabled: Pred,
@@ -101,6 +103,7 @@ impl ExplorerMenuItem {
             label: label.into(),
             shortcut: None,
             destructive: false,
+            icon: None,
             separator: false,
             visible: Rc::new(|_| true),
             enabled: Rc::new(|_| true),
@@ -114,6 +117,7 @@ impl ExplorerMenuItem {
             label: String::new(),
             shortcut: None,
             destructive: false,
+            icon: None,
             separator: true,
             visible: Rc::new(|_| true),
             enabled: Rc::new(|_| true),
@@ -141,6 +145,12 @@ impl ExplorerMenuItem {
     #[must_use]
     pub fn shortcut(mut self, s: impl Into<String>) -> Self {
         self.shortcut = Some(s.into());
+        self
+    }
+    /// A leading icon.
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<IconData>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
     /// Danger colour.
@@ -424,6 +434,15 @@ impl FileExplorer {
         });
     }
 
+    /// Give the built-in item `id` a leading icon (e.g. a folder glyph on [`menu_ids::NEW_FOLDER`]).
+    pub fn set_menu_item_icon(&self, id: &str, icon: IconData) {
+        self.menu.update(|m| {
+            for it in m.iter_mut().filter(|it| !it.separator && it.id == id) {
+                it.icon = Some(icon);
+            }
+        });
+    }
+
     /// Called to open a file (Enter, double-click, Space = preview, menu Open).
     /// Without it, opening just activates the row ([`active_row`](Self::active_row)).
     pub fn on_open(&self, f: impl Fn(&ExplorerEntry, OpenMode) + 'static) {
@@ -512,6 +531,9 @@ impl FileExplorer {
             let mut mi = menu_item(it.label.clone()).disabled(!it.is_enabled(&t));
             if let Some(s) = &it.shortcut {
                 mi = mi.shortcut(s.clone());
+            }
+            if let Some(ic) = it.icon {
+                mi = mi.icon(ic);
             }
             if it.destructive {
                 mi = mi.destructive();
