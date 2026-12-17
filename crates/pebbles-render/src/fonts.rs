@@ -59,6 +59,36 @@ pub(crate) fn user_fonts_snapshot() -> Vec<&'static [u8]> {
     user_fonts().read().expect("user-font registry lock poisoned (a prior panic held it)").clone()
 }
 
+/// Fonts registered after start-up (`register_runtime_font`): shared bytes, appended only. Every [`TextEnv`](crate::TextEnv)
+/// merges the ones it has not seen in its next `poll_fonts` (the runner polls once per frame).
+static RUNTIME_FONTS: OnceLock<RwLock<Vec<std::sync::Arc<Vec<u8>>>>> = OnceLock::new();
+
+fn runtime_fonts() -> &'static RwLock<Vec<std::sync::Arc<Vec<u8>>>> {
+    RUNTIME_FONTS.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+/// Register font bytes while the app runs (a font the user imported or downloaded). Unlike [`register_user_font`] the bytes
+/// are owned (kept for the process lifetime: fonts are few), and each window's text environment picks them up on its next
+/// `poll_fonts`; wake the UI after calling this (set a signal) so a frame runs. Bytes that aren't a font are ignored then.
+pub fn register_runtime_font(bytes: Vec<u8>) {
+    runtime_fonts().write().expect("runtime-font registry lock poisoned (a prior panic held it)").push(std::sync::Arc::new(bytes));
+}
+
+/// The family names a font file declares (empty when the bytes aren't a TrueType/OpenType font): what
+/// `font_family("…")` must be to draw with it. Parses the file's name table only.
+pub fn font_family_names(bytes: &[u8]) -> Vec<String> {
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_font_data(bytes.to_vec());
+    let mut names: Vec<String> = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).collect();
+    names.dedup();
+    names
+}
+
+/// The runtime fonts from index `from` on (the caller remembers how many it has merged).
+pub(crate) fn runtime_fonts_from(from: usize) -> Vec<std::sync::Arc<Vec<u8>>> {
+    runtime_fonts().read().expect("runtime-font registry lock poisoned (a prior panic held it)").iter().skip(from).cloned().collect()
+}
+
 /// Last known family snapshot (built-ins first, then system families sorted).
 static FAMILIES: OnceLock<RwLock<Vec<String>>> = OnceLock::new();
 

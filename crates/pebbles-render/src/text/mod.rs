@@ -209,6 +209,7 @@ fn with_measure_env<R>(f: impl FnOnce(&mut TextEnv) -> R) -> R {
             registry: fonts::FontRegistry::new_bundled(&crate::fonts::user_fonts_snapshot(), "en-US".into()),
             scratch: Default::default(),
             caches: Default::default(),
+            runtime_seen: 0,
         });
         f(env)
     })
@@ -265,6 +266,8 @@ pub struct TextEnv {
     scratch: cosmic_text::ShapeBuffer,
     /// Shape + layout caches for the cosmic-text path (03 §3.8).
     caches: cache::TextCaches,
+    /// How many `register_runtime_font` fonts this environment has merged.
+    runtime_seen: usize,
 }
 
 /// Entries kept beyond this trigger an eviction sweep at frame end. Sized for
@@ -303,7 +306,7 @@ impl TextEnv {
     fn with_registry(registry: fonts::FontRegistry) -> Self {
         // The global families snapshot is refreshed ONLY from the registry (03 §3.3.7).
         crate::fonts::refresh_families_from(registry.families());
-        TextEnv { registry, scratch: Default::default(), caches: Default::default() }
+        TextEnv { registry, scratch: Default::default(), caches: Default::default(), runtime_seen: 0 }
     }
 
     /// Former test-only hermetic constructor; [`new`](Self::new) is hermetic now.
@@ -336,7 +339,12 @@ impl TextEnv {
 
     /// Merge a finished background font scan; `true` when the font set changed. Never blocks.
     pub fn poll_fonts(&mut self) -> bool {
-        let changed = self.registry.poll();
+        let mut changed = self.registry.poll();
+        // Fonts registered while running (`register_runtime_font`).
+        for bytes in crate::fonts::runtime_fonts_from(self.runtime_seen) {
+            self.runtime_seen += 1;
+            changed |= self.registry.register(bytes) > 0;
+        }
         if changed {
             self.caches.clear();
         }
