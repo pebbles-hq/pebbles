@@ -131,7 +131,7 @@ fn ease_out_cubic(t: f64) -> f64 {
 
 /// An easing curve mapping linear progress `0..=1` onto eased progress.
 /// Flutter's `Curves` vocabulary, the subset every UI actually needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Curve {
     /// Slow at both ends, fast in the middle (the default when unspecified).
     #[default]
@@ -144,6 +144,36 @@ pub enum Curve {
     EaseOut,
     /// Ease-out with a cubic shape (the house default for tweens).
     EaseOutCubic,
+    /// CSS `cubic-bezier(x1, y1, x2, y2)`; x values are clamped to `0..=1`.
+    CubicBezier(f64, f64, f64, f64),
+    /// CSS `steps(n, pos)`: `n` equal jumps (`n` >= 1).
+    Steps(u32, StepPos),
+}
+
+/// Where the jump happens in a [`Curve::Steps`] interval (CSS `jump-*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepPos {
+    /// Jump at the start of each interval (`jump-start`).
+    Start,
+    /// Jump at the end of each interval (`jump-end`, the CSS default).
+    End,
+}
+
+/// Solve the CSS cubic-bezier easing at progress `x` (Newton, bisection fallback).
+fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    let (x1, x2) = (x1.clamp(0.0, 1.0), x2.clamp(0.0, 1.0));
+    let at = |a: f64, b: f64, t: f64| 3.0 * a * (1.0 - t) * (1.0 - t) * t + 3.0 * b * (1.0 - t) * t * t + t * t * t;
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    let mut t = x;
+    for _ in 0..40 {
+        let cx = at(x1, x2, t);
+        if (cx - x).abs() < 1e-7 {
+            break;
+        }
+        if cx < x { lo = t } else { hi = t }
+        t = (lo + hi) / 2.0;
+    }
+    at(y1, y2, t)
 }
 
 impl Curve {
@@ -162,6 +192,14 @@ impl Curve {
                 }
             }
             Curve::EaseOutCubic => ease_out_cubic(t),
+            Curve::CubicBezier(x1, y1, x2, y2) => cubic_bezier(x1, y1, x2, y2, t),
+            Curve::Steps(n, pos) => {
+                let n = n.max(1) as f64;
+                match pos {
+                    StepPos::End => (t * n).floor() / n,
+                    StepPos::Start => ((t * n).ceil() / n).min(1.0),
+                }
+            }
         }
     }
 }
@@ -600,6 +638,19 @@ mod tests {
                 prev = v;
             }
         }
+    }
+
+    #[test]
+    fn bezier_and_steps_curves() {
+        let ease = Curve::CubicBezier(0.25, 0.1, 0.25, 1.0);
+        assert!(ease.apply(0.0).abs() < 1e-6 && (ease.apply(1.0) - 1.0).abs() < 1e-6);
+        // CSS `ease` at x=0.5 is ~0.8024.
+        assert!((ease.apply(0.5) - 0.8024).abs() < 1e-3);
+        assert!((Curve::CubicBezier(0.0, 0.0, 1.0, 1.0).apply(0.3) - 0.3).abs() < 1e-5);
+        assert_eq!(Curve::Steps(4, StepPos::End).apply(0.3), 0.25);
+        assert_eq!(Curve::Steps(4, StepPos::End).apply(1.0), 1.0);
+        assert_eq!(Curve::Steps(4, StepPos::Start).apply(0.3), 0.5);
+        assert_eq!(Curve::Steps(4, StepPos::Start).apply(0.0), 0.0);
     }
 
     #[test]

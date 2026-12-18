@@ -48,7 +48,7 @@ pub mod task;
 pub mod widget;
 
 pub use animation::{
-    Blink, Curve, Spring, Transition, animate_spring, animate_to, animate_to_with, animated, animated_spring,
+    Blink, Curve, StepPos, Spring, Transition, animate_spring, animate_to, animate_to_with, animated, animated_spring,
     animated_with, clear_timeout, create_blink, create_loop, create_loop_while, create_timeout, has_timeout,
     prefers_reduced_motion, set_prefers_reduced_motion, set_timeout, transition,
 };
