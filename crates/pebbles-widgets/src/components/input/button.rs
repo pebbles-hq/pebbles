@@ -262,7 +262,7 @@ impl Button {
         let c = theme().colors;
         let (bg, fg, border) = match self.variant {
             ButtonVariant::Primary => (Some(c.primary), c.primary_foreground, false),
-            ButtonVariant::Secondary => (Some(c.secondary), c.secondary_foreground, false),
+            ButtonVariant::Secondary => (Some(clear(c.accent)), c.foreground, true),
             ButtonVariant::Outline => (Some(c.background), c.foreground, true),
             ButtonVariant::Ghost => (None, c.foreground, false),
             ButtonVariant::Destructive => (Some(c.destructive), c.destructive_foreground, false),
@@ -306,14 +306,14 @@ fn interactive_bg(
 ) -> Option<Color> {
     let c = theme().colors;
     let filled = override_color
-        || matches!(variant, ButtonVariant::Primary | ButtonVariant::Secondary | ButtonVariant::Destructive);
+        || matches!(variant, ButtonVariant::Primary | ButtonVariant::Destructive);
     if filled {
         let base = base_bg.unwrap_or(c.primary);
         let hover_c = mix(base, c.background, 0.14);
         let press_c = mix(base, c.foreground, 0.16);
         let cur = mix(base, hover_c, hv as f32);
         Some(mix(cur, press_c, pr as f32))
-    } else if matches!(variant, ButtonVariant::Outline) {
+    } else if matches!(variant, ButtonVariant::Outline | ButtonVariant::Secondary) {
         let base = base_bg.unwrap_or(c.background);
         let acc = mix(c.accent, c.foreground, 0.10 * pr as f32);
         Some(mix(base, acc, hv.max(pr) as f32))
@@ -392,7 +392,7 @@ fn render_button(b: &Button) -> Element {
         decoration = decoration.shadow(shadow);
     } else if th.design == crate::DesignLanguage::Material
         && !inert
-        && matches!(b.variant, ButtonVariant::Primary | ButtonVariant::Secondary | ButtonVariant::Destructive)
+        && matches!(b.variant, ButtonVariant::Primary | ButtonVariant::Destructive)
         && let Some(sh) = th.elevation_shadow(th.elevation)
     {
         // Filled buttons lift only under Material; Default/Tailwind keep buttons
@@ -403,7 +403,7 @@ fn render_button(b: &Button) -> Element {
         decoration = decoration.color(bg);
     }
     if border {
-        decoration = decoration.border(Border::new(th.colors.border, th.border_width));
+        decoration = decoration.border(Border::new(outline_border(b.variant), th.border_width));
     }
     // Focus ring: a foreground decoration, so a border that takes layout space never moves the label on focus.
     let ring = focused.then(|| {
@@ -635,6 +635,18 @@ impl IntoWidget for IconButton {
     }
 }
 
+/// Fully transparent `c`, so a hover fill fades in without darkening.
+fn clear(c: Color) -> Color {
+    let [r, g, b, _] = c.components;
+    Color::new([r, g, b, 0.0])
+}
+
+/// Outline keeps the theme border; Secondary (outlined too) uses the stronger input-hover border.
+fn outline_border(variant: ButtonVariant) -> Color {
+    let c = theme().colors;
+    if matches!(variant, ButtonVariant::Secondary) { mix(c.input, c.foreground, 0.15) } else { c.border }
+}
+
 fn render_icon_button(b: &IconButton) -> Element {
     let hovered = create_signal(false);
     let pressed = create_signal(false);
@@ -643,7 +655,7 @@ fn render_icon_button(b: &IconButton) -> Element {
     // The icon takes the variant's on-color, like a labelled button's text.
     let (base_bg, fg, border) = match b.variant {
         ButtonVariant::Primary => (Some(th.colors.primary), th.colors.primary_foreground, false),
-        ButtonVariant::Secondary => (Some(th.colors.secondary), th.colors.secondary_foreground, false),
+        ButtonVariant::Secondary => (Some(clear(th.colors.accent)), th.colors.foreground, true),
         ButtonVariant::Outline => (Some(th.colors.background), th.colors.foreground, true),
         ButtonVariant::Destructive => (Some(th.colors.destructive), th.colors.destructive_foreground, false),
         _ => (None, th.colors.foreground, false),
@@ -658,7 +670,7 @@ fn render_icon_button(b: &IconButton) -> Element {
         decoration = decoration.color(bg);
     }
     if border {
-        decoration = decoration.border(Border::new(th.colors.border, 1.0));
+        decoration = decoration.border(Border::new(outline_border(b.variant), 1.0));
     }
     // Focus ring: foreground, so the border's layout space never changes on focus.
     let ring = focused.then(|| {

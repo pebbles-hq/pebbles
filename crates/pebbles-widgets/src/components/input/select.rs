@@ -573,7 +573,7 @@ fn render_select(p: &Props) -> AnyWidget {
     }
 
     let deco = crate::style::style()
-        .background(c.background)
+        .background(c.input_background)
         .border(Border::new(c.input, theme().border_width))
         .radius_all(theme().radius)
         .merge(p.style.clone().unwrap_or_default())

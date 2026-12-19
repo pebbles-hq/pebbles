@@ -20,6 +20,8 @@ use pebbles_render::BoxShadow;
 #[derive(Clone, Copy, Debug)]
 pub struct Colors {
     pub background: Color,
+    /// Fill of text fields, selects, number fields and segmented tracks (defaults to `background`).
+    pub input_background: Color,
     pub foreground: Color,
     pub card: Color,
     pub card_foreground: Color,
@@ -292,6 +294,7 @@ impl Theme {
         Self::seed(
             &Colors {
                 background: rgb(0xFF, 0xFF, 0xFF),
+                input_background: rgb(0xFF, 0xFF, 0xFF),
                 foreground: rgb(0x0A, 0x0A, 0x0A),
                 card: rgb(0xFF, 0xFF, 0xFF),
                 card_foreground: rgb(0x0A, 0x0A, 0x0A),
@@ -322,6 +325,7 @@ impl Theme {
         Self::seed(
             &Colors {
                 background: rgb(0x0A, 0x0A, 0x0B),
+                input_background: rgb(0x0A, 0x0A, 0x0B),
                 foreground: rgb(0xFA, 0xFA, 0xFA),
                 card: rgb(0x14, 0x14, 0x16),
                 card_foreground: rgb(0xFA, 0xFA, 0xFA),
@@ -655,6 +659,11 @@ pub fn theme_override(t: Theme, child: impl pebbles_core::IntoWidget) -> pebbles
         props.child.clone()
     }
     pebbles_core::component_props(render, Props { theme: t, child: child.into_widget() }).into_widget()
+}
+
+/// The input border, nudged 15% toward the text colour while hovered.
+pub fn hover_border(hovered: bool, input: Color, foreground: Color) -> Color {
+    if hovered { mix(input, foreground, 0.15) } else { input }
 }
 
 /// Scale a color's RGB channels by `factor` (`<1.0` darkens, `>1.0` lightens),
