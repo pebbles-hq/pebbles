@@ -944,7 +944,7 @@ fn render_field(p: &Props) -> AnyWidget {
         weight: 400.0,
         line_height: 1.3,
         color: fg,
-        placeholder_color: c.muted_foreground,
+        placeholder_color: c.placeholder(),
         caret_color: c.foreground,
         selection_color: {
             let [r, g, b, _] = c.primary.components;

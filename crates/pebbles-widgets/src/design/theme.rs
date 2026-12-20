@@ -44,6 +44,13 @@ pub struct Colors {
     pub ring: Color,
 }
 
+impl Colors {
+    /// Hint text in an empty field or an unselected select: the muted foreground (shadcn/Tailwind `placeholder:text-muted-foreground`).
+    pub fn placeholder(&self) -> Color {
+        self.muted_foreground
+    }
+}
+
 /// The **base design language** — the single switch that reshapes the whole
 /// component catalog (like Flutter's Material vs Cupertino). It seeds the
 /// shape / density / elevation tokens; colors stay orthogonal, and every token

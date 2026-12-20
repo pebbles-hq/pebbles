@@ -539,7 +539,7 @@ fn render_select(p: &Props) -> AnyWidget {
         None => (p.placeholder.clone(), None),
     };
     let has_value = selected.get().is_some();
-    let label_color = if has_value { c.foreground } else { c.muted_foreground };
+    let label_color = if has_value { c.foreground } else { c.placeholder() };
     let lead = p.leading.or(sel_icon);
 
     let mut trigger_kids: Vec<AnyWidget> = Vec::new();
@@ -572,9 +572,14 @@ fn render_select(p: &Props) -> AnyWidget {
         trigger_kids.push(icon(trail).size(sm.icon).color(c.muted_foreground).into_widget());
     }
 
+    // The border nudges toward the text colour while the pointer is over the trigger, as a text field's does.
+    let hovered = create_signal(false);
     let deco = crate::style::style()
         .background(c.input_background)
-        .border(Border::new(c.input, theme().border_width))
+        .border(Border::new(
+            crate::design::theme::hover_border(hovered.get(), c.input, c.foreground),
+            theme().border_width,
+        ))
         .radius_all(theme().radius)
         .merge(p.style.clone().unwrap_or_default())
         .decoration()
@@ -587,7 +592,11 @@ fn render_select(p: &Props) -> AnyWidget {
         .alignment(Alignment::CENTER_LEFT)
         .child(row(trigger_kids));
 
-    let control = GestureDetector::new(trigger).cursor(crate::design::theme::action_cursor()).on_tap(
+    let control = GestureDetector::new(trigger)
+        .cursor(crate::design::theme::action_cursor())
+        .on_hover_enter(move || hovered.set(true))
+        .on_hover_exit(move || hovered.set(false))
+        .on_tap(
         action_event(move |e: PointerEvent| {
             // Pointer open uses the live click rect (most precise); keyboard open uses
             // the probe-reported rect below.

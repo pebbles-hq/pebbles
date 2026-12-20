@@ -57,3 +57,25 @@ fn hovering_a_field_moves_its_border_toward_the_text_colour() {
     let hot = border(&mut h);
     assert_ne!(rest, hot, "hover changes the border");
 }
+
+#[test]
+fn hovering_a_select_moves_its_border_toward_the_text_colour() {
+    set_theme(Theme::dark());
+    let mut h = Harness::new().window(300.0, 200.0);
+    h.mount_widget(align(Alignment::TOP_LEFT, select(["a", "b"]).width(200.0).into_widget()));
+    let border = |h: &mut Harness| {
+        h.draw();
+        decorated(h).into_iter().find_map(|d| d.border.map(|b| b.top.color)).expect("border")
+    };
+    let rest = border(&mut h);
+    h.hover(Offset::new(60.0, 14.0));
+    let hot = border(&mut h);
+    assert_ne!(rest, hot, "hover changes the select's border");
+}
+
+#[test]
+fn the_placeholder_token_is_the_muted_foreground() {
+    set_theme(Theme::dark());
+    let c = pebbles_widgets::theme().colors;
+    assert_eq!(c.placeholder(), c.muted_foreground);
+}
