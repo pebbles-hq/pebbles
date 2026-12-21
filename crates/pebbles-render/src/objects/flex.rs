@@ -484,7 +484,10 @@ impl RenderObject for RenderFlex {
             // An item that can give up main-axis room (Expanded/Flexible/shrinkable) may itself clip
             // ellipsis text, so it keeps `clips`; a fixed item contributes its whole nowrap line.
             let data = cx.child_parent_data::<FlexParentData>(child).copied().unwrap_or_default();
-            let v = if main && (data.flex > 0.0 || data.shrink > 0.0) {
+            // On the cross axis (a column's width) the children are stacked, not summed: an ellipsis line there is
+            // still clipped by the column's own slot, so it keeps `clips` (CSS `min-width: 0` on the item) and a
+            // column of ellipsis text under an Expanded can shrink instead of forcing its longest line.
+            let v = if (main && (data.flex > 0.0 || data.shrink > 0.0)) || !main {
                 cx.child_intrinsic(child, axis, cross_extent)?
             } else {
                 cx.child_intrinsic_nested(child, axis, cross_extent)?
