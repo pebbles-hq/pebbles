@@ -79,3 +79,26 @@ fn the_placeholder_token_is_the_muted_foreground() {
     let c = pebbles_widgets::theme().colors;
     assert_eq!(c.placeholder(), c.muted_foreground);
 }
+
+thread_local! { static TICK: pebbles_core::Signal<u32> = pebbles_core::create_signal(0); }
+
+fn themed_select() -> pebbles_widgets::Container {
+    let _ = pebbles_widgets::theme(); // subscribe: a theme switch re-renders (and re-creates) the select
+    let _ = TICK.with(|t| t.get()); // a second trigger so the owner can re-render apart from the theme
+    pebbles_widgets::container().child(select(["a", "b"]).width(200.0))
+}
+
+#[test]
+fn switching_theme_while_a_select_is_open_does_not_panic() {
+    set_theme(Theme::dark());
+    let mut h = Harness::new().window(300.0, 200.0);
+    h.mount(themed_select);
+    h.draw();
+    h.tap(Offset::new(60.0, 14.0));
+    h.frames(3);
+    assert!(pebbles_widgets::overlay::is_open(), "the select's list is open");
+    set_theme(Theme::light());
+    TICK.with(|t| t.set(1));
+    h.frames(3);
+    set_theme(Theme::dark());
+}

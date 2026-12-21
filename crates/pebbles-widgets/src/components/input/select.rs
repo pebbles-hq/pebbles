@@ -261,6 +261,10 @@ struct MenuProps {
 /// The open menu: optional group headers, disabled rows (dimmed, unpickable),
 /// and the active keyboard row highlighted.
 fn render_select_menu(p: &MenuProps) -> AnyWidget {
+    // The owning select was disposed (theme/window rebuild) before the overlay GC ran: draw nothing instead of reading its dead signals.
+    if !p.nav.is_alive() || !p.selected.alive() {
+        return Container::new().into_widget();
+    }
     let c = theme().colors;
     let active = p.nav.active();
     // Row index for each option (None when disabled — not navigable).
