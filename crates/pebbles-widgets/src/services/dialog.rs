@@ -63,6 +63,7 @@ pub fn init() {
 pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = MODAL.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
 }
 

@@ -305,17 +305,23 @@ pub fn dismiss_topmost_modal() {
 pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = OVERLAY.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
     if let Some(sig) = PASSIVE.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
     if let Some(sig) = DRAG_LAYER.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
     if let Some(sig) = WINDOW.with(|m| m.borrow_mut().remove(&window)) {
         sig.set((0.0, 0.0));
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
-    BOTTOM_INSET.with(|m| m.borrow_mut().remove(&window));
+    if let Some(sig) = BOTTOM_INSET.with(|m| m.borrow_mut().remove(&window)) {
+        pebbles_core::reactive::dispose_root_signal(sig);
+    }
 }
 
 /// Nudge the open overlay (and its child panel) by `(dx, dy)` — used to keep it

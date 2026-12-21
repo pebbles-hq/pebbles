@@ -77,6 +77,7 @@ fn stack_signal() -> Signal<Vec<ToastEntry>> {
 pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = TOASTS.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(Vec::new());
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
 }
 
