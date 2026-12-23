@@ -18,11 +18,11 @@ use pebbles_render::{
 };
 
 use super::list_nav::list_nav;
-use crate::components::icon;
+use crate::components::{BadgeVariant, badge, icon};
 use crate::overlay::{hide_overlay, is_open as overlay_is_open, show_overlay_guarded, window_size};
 use crate::theme::{mix, theme};
 use crate::widgets::{
-    Container, GestureDetector, Opacity, SingleChildScrollView, column, expanded, gap_h, gap_w, row, text,
+    Container, GestureDetector, SingleChildScrollView, column, expanded, gap_h, gap_w, row, spacer, text,
 };
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
@@ -44,11 +44,12 @@ pub struct SelectItem {
     icon: Option<IconData>,
     group: Option<String>,
     disabled: bool,
+    tag: Option<String>,
 }
 
 /// Create a [`SelectItem`]. Chain [`icon`](SelectItem::icon) to add a glyph.
 pub fn select_item(label: impl Into<String>) -> SelectItem {
-    SelectItem { label: label.into(), icon: None, group: None, disabled: false }
+    SelectItem { label: label.into(), icon: None, group: None, disabled: false, tag: None }
 }
 
 impl SelectItem {
@@ -62,6 +63,11 @@ impl SelectItem {
     /// next group). [`select_group`] is the bulk form.
     pub fn group(mut self, label: impl Into<String>) -> Self {
         self.group = Some(label.into());
+        self
+    }
+    /// A quiet tag ("Preview", "Soon") at the row's right edge; it keeps its full contrast on a disabled row.
+    pub fn tag(mut self, label: impl Into<String>) -> Self {
+        self.tag = Some(label.into());
         self
     }
     /// Dim the option and make it unpickable (muted row, not-allowed cursor, and
@@ -89,12 +95,12 @@ where
 
 impl From<String> for SelectItem {
     fn from(label: String) -> Self {
-        SelectItem { label, icon: None, group: None, disabled: false }
+        SelectItem { label, icon: None, group: None, disabled: false, tag: None }
     }
 }
 impl From<&str> for SelectItem {
     fn from(label: &str) -> Self {
-        SelectItem { label: label.to_string(), icon: None, group: None, disabled: false }
+        SelectItem { label: label.to_string(), icon: None, group: None, disabled: false, tag: None }
     }
 }
 
@@ -309,6 +315,7 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
             is_sel,
             p.width - 8.0,
             opt.disabled,
+            opt.tag.clone(),
             matches!((active, row_of[i]), (Some(a), Some(r)) if r == a),
             pick,
         ));
@@ -325,14 +332,17 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
         None => list.into_widget(),
     };
 
+    // Raised: a lighter surface and a deeper shadow in dark, where a shadow alone barely shows.
+    let dark = theme().dark;
+    let (surface, shadow) = if dark { (mix(c.popover, Color::WHITE, 0.05), 150) } else { (c.popover, 45) };
     Container::new()
         .width(p.width)
         .decoration(
             BoxDecoration::new()
-                .color(c.popover)
-                .border(Border::new(c.border, theme().border_width))
+                .color(surface)
+                .border(Border::new(if dark { c.input } else { c.border }, theme().border_width))
                 .radius(BorderRadius::all(theme().radius))
-                .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 45), Offset::new(0.0, 8.0), 22.0, -4.0)),
+                .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, shadow), Offset::new(0.0, 8.0), 22.0, -4.0)),
         )
         .padding(theme().pad_all(4.0))
         .child(body)
@@ -349,6 +359,7 @@ struct MenuItemProps {
     selected: bool,
     width: f64,
     disabled: bool,
+    tag: Option<String>,
     active: bool,
     pick: Rc<dyn Fn()>,
 }
@@ -359,10 +370,11 @@ fn menu_item(
     selected: bool,
     width: f64,
     disabled: bool,
+    tag: Option<String>,
     active: bool,
     pick: Rc<dyn Fn()>,
 ) -> AnyWidget {
-    component_props(render_menu_item, MenuItemProps { label, icon, selected, width, disabled, active, pick })
+    component_props(render_menu_item, MenuItemProps { label, icon, selected, width, disabled, tag, active, pick })
         .into_widget()
 }
 
@@ -371,9 +383,12 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
     let hovered = create_signal(false);
     let highlighted = !p.disabled && (hovered.get() || p.active);
     let t = animated(if highlighted { 1.0 } else { 0.0 }, 0.1);
-    let bg = mix(c.popover, c.accent, t as f32);
+    // The current value keeps a soft accent fill; hover / the keyboard row deepen it.
+    let rest = if p.selected { 0.5 } else { 0.0 };
+    let bg = mix(c.popover, c.accent, (rest + (1.0 - rest) * t) as f32);
     let fg = if p.disabled {
-        c.muted_foreground
+        // Dimmer than an enabled label but still >= 3:1.
+        mix(c.popover, c.muted_foreground, 0.7)
     } else {
         mix(c.popover_foreground, c.accent_foreground, t as f32)
     };
@@ -391,6 +406,11 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
         kids.push(gap_w(8.0).into_widget());
     }
     kids.push(text(p.label.clone()).size(14.0).color(fg).into_widget());
+    if let Some(t) = &p.tag {
+        kids.push(spacer().into_widget());
+        kids.push(gap_w(12.0).into_widget());
+        kids.push(badge(t.clone()).variant(BadgeVariant::Muted).into_widget());
+    }
 
     let body = Container::new()
         .width(p.width)
@@ -399,7 +419,7 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
         .child(row(kids));
 
     if p.disabled {
-        return GestureDetector::new(Opacity::new(0.55, body)).cursor(Cursor::NotAllowed).into_widget();
+        return GestureDetector::new(body).cursor(Cursor::NotAllowed).into_widget();
     }
 
     let pick = p.pick.clone();
@@ -421,6 +441,8 @@ fn render_select(p: &Props) -> AnyWidget {
     let on_changed = p.on_changed.clone();
     let node = create_focus();
     let nav = list_nav();
+    // True while this select's menu is up: the trigger wears the accent border.
+    let open = create_signal(false);
 
     // Keyboard model for the open menu: the enabled options in order; Enter picks
     // the active row, Escape dismisses.
@@ -438,6 +460,7 @@ fn render_select(p: &Props) -> AnyWidget {
     let open_menu: Rc<dyn Fn(f64, f64)> = {
         let options = options.clone();
         let on_changed = on_changed.clone();
+        let enabled = enabled.clone();
         Rc::new(move |trigger_left: f64, trigger_top: f64| {
             let trigger_h = control_h;
             let (ww, wh) = window_size();
@@ -462,6 +485,14 @@ fn render_select(p: &Props) -> AnyWidget {
             );
             // Guarded: tear the menu down if this select unmounts while open.
             show_overlay_guarded(menu.into_widget(), left, top, width, menu_h, move || selected.alive());
+            // The keyboard row starts on the current value.
+            nav.set_active(selected.peek().and_then(|s| enabled.iter().position(|&i| i == s)));
+            open.set(true);
+            crate::overlay::on_overlay_close(move || {
+                if open.alive() {
+                    open.set(false);
+                }
+            });
             node.request_focus();
         })
     };
@@ -581,7 +612,7 @@ fn render_select(p: &Props) -> AnyWidget {
     let deco = crate::style::style()
         .background(c.input_background)
         .border(Border::new(
-            crate::design::theme::hover_border(hovered.get(), c.input, c.foreground),
+            if open.get() { c.ring } else { crate::design::theme::hover_border(hovered.get(), c.input, c.foreground) },
             theme().border_width,
         ))
         .radius_all(theme().radius)

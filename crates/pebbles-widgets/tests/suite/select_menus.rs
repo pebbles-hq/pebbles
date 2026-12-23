@@ -100,6 +100,45 @@ fn select_escape_dismisses_without_picking() {
     assert_eq!(PICKED.with(|p| p.borrow().clone()), None, "Escape picks nothing");
 }
 
+fn current_root() -> impl IntoWidget {
+    OverlayHost::wrap(
+        column(vec![
+            select([select_item("Apple"), select_item("Banana").tag("Preview"), select_item("Cherry").tag("Soon").disabled(true), select_item("Date")])
+                .width(220.0)
+                .value(1)
+                .on_changed(|i, l| PICKED.with(|p| *p.borrow_mut() = Some((i, l.to_string()))))
+                .into_widget(),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Stretch),
+    )
+}
+
+#[test]
+fn select_keyboard_row_starts_on_the_current_value() {
+    overlay::init();
+    pebbles_core::focus::init();
+    PICKED.with(|p| *p.borrow_mut() = None);
+
+    let mut ui = Ui::new();
+    pebbles_widgets::Theme::tailwind().make_current();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 400.0);
+    ui.mount_root(View::new(palette::WHITE, component(current_root)).into_widget());
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+
+    tap(&mut ui, Offset::new(20.0, 18.0));
+    frame(&mut ui, &mut env, win);
+    assert!(overlay::is_open());
+    // The keyboard row is Banana (the value); Down skips the disabled, tagged Cherry and lands on Date.
+    ui.dispatch_key(down());
+    frame(&mut ui, &mut env, win);
+    ui.dispatch_key(KeyInput::Enter);
+    frame(&mut ui, &mut env, win);
+    assert_eq!(PICKED.with(|p| p.borrow().clone()), Some((3, "Date".to_string())));
+    assert!(!overlay::is_open());
+}
+
 fn clear_root() -> impl IntoWidget {
     OverlayHost::wrap(
         column(vec![
