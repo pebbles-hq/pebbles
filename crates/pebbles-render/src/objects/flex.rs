@@ -476,6 +476,21 @@ impl RenderObject for RenderFlex {
         }
     }
 
+    /// Flutter's `RenderFlex` (and a CSS flex container's first baseline): a row's highest child baseline, a column's
+    /// first child that has one. Without it a row nested in a baseline-aligned row sat with its top on the baseline.
+    fn baseline(&self, cx: &mut LayoutCx<'_>) -> Option<f64> {
+        let mut best: Option<f64> = None;
+        for child in cx.children() {
+            if let Some(b) = cx.child_baseline(child) {
+                if self.axis == Axis::Vertical {
+                    return Some(b);
+                }
+                best = Some(best.map_or(b, |m: f64| m.min(b)));
+            }
+        }
+        best
+    }
+
     fn intrinsic(&self, cx: &mut IntrinsicCx<'_>, axis: Axis, cross_extent: f64) -> Option<f64> {
         // On the main axis a flex is the sum of its children's intrinsic extents
         // plus the gaps between them; on the cross axis it's the largest child's.

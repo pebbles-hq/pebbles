@@ -6,7 +6,7 @@ use pebbles_foundation::{Alignment, CrossAxisAlignment, Offset, Rect, palette};
 use pebbles_render::{BoxDecoration, BoxShadow, IconKind, RenderDecoratedBox, RenderFlex, RenderParagraph};
 use pebbles_testing::{Harness, scene_op_bounds};
 use pebbles_widgets::{
-    GestureDetector, align, checkbox, chip, container, draggable, expanded, fab, opacity, pressable, radio,
+    GestureDetector, align, checkbox, chip, column, container, draggable, expanded, fab, opacity, pressable, radio,
     row, semantics, shrinkable, text, tooltip, wrap,
 };
 
@@ -111,6 +111,9 @@ fn baseline_passes_through_gesture_drag_tooltip_semantics_and_opacity() {
         ("tooltip", Box::new(|t| tooltip("tip", t).into_widget())),
         ("semantics", Box::new(|t| semantics(pebbles_render::SemanticsRole::Group, "g", t).into_widget())),
         ("opacity", Box::new(|t| opacity(0.9, t).into_widget())),
+        // A flex reports its children's baseline (a row's highest, a column's first), as Flutter's RenderFlex and CSS do.
+        ("nested row", Box::new(|t| row(vec![t.into_widget()]).into_widget())),
+        ("nested column", Box::new(|t| column(vec![t.into_widget(), container().height(6.0).into_widget()]).into_widget())),
     ];
     for (name, wrap) in cases {
         let ys = baseline_tops(wrap);
