@@ -117,6 +117,30 @@ fn fitted_box_scale_down_never_grows_a_small_child() {
 }
 
 #[test]
+fn fractionally_sized_box_keeps_its_fraction_under_a_tight_parent() {
+    // A progress bar: a 200 px track (tight) whose fill is 72 % of it, as Flutter's FractionallySizedBox and CSS `width: 72%`.
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                column(vec![
+                    pebbles_widgets::sized_box(fractionally_sized_box(text("x".to_string())).width_factor(0.72).alignment(Alignment::CENTER_LEFT))
+                        .width(200.0)
+                        .height(8.0)
+                        .into_widget(),
+                ])
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(300.0, 200.0));
+    assert_eq!(probe_size::<RenderFractionallySizedBox>(&ui), Size::new(200.0, 8.0));
+    assert!((probe_size::<RenderParagraph>(&ui).width - 144.0).abs() < 1e-6, "{:?}", probe_size::<RenderParagraph>(&ui));
+}
+
+#[test]
 fn fractionally_sized_box_takes_a_fraction_and_aligns() {
     let mut ui = Ui::new();
     let mut env = TextEnv::new();
@@ -124,8 +148,7 @@ fn fractionally_sized_box_takes_a_fraction_and_aligns() {
         View::new(
             palette::WHITE,
             component(|| {
-                // Loose constraints so the fractions take effect (under a tight
-                // parent, `enforce` correctly overrides them — Flutter parity).
+                // Loose constraints here; a tight parent keeps the fraction too (next test).
                 column(vec![
                     pebbles_widgets::constrained_box(
                         pebbles_render::BoxConstraints::loose(Size::new(200.0, 100.0)),
