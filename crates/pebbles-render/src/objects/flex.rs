@@ -48,11 +48,15 @@ pub struct FlexParentData {
     /// CSS `flex-shrink` for an inflexible child: `0` (the default) never shrinks, so it overflows;
     /// above `0` it gives up main-axis room in proportion to `shrink x natural size` (CSS section 9.7).
     pub shrink: f64,
+    /// CSS `min-width: 0` (`min-height: 0` in a column) on a flexible child: it takes its share even when its
+    /// content's min-content is wider (that content then wraps, clips or overflows inside it). `false` (the
+    /// default) keeps CSS `min-width: auto`: the share never goes below the min-content.
+    pub min_zero: bool,
 }
 
 impl Default for FlexParentData {
     fn default() -> Self {
-        FlexParentData { flex: 0.0, fit: FlexFit::Tight, shrink: 0.0 }
+        FlexParentData { flex: 0.0, fit: FlexFit::Tight, shrink: 0.0, min_zero: false }
     }
 }
 
@@ -211,7 +215,7 @@ impl RenderObject for RenderFlex {
         let mut flex_floor: Vec<f64> = vec![0.0; children.len()];
         if total_flex > 0.0 && main_max.is_finite() {
             for (i, &(child, data)) in children.iter().enumerate() {
-                if data.flex > 0.0 {
+                if data.flex > 0.0 && !data.min_zero {
                     let f = cx.child_min_content(child, self.axis, cross_max_child);
                     flex_floor[i] = f.filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0);
                 }
