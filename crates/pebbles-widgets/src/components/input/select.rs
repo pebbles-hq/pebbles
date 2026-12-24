@@ -22,7 +22,7 @@ use crate::components::{BadgeVariant, badge, icon};
 use crate::overlay::{hide_overlay, is_open as overlay_is_open, show_overlay_guarded, window_size};
 use crate::theme::{mix, theme};
 use crate::widgets::{
-    Container, GestureDetector, SingleChildScrollView, column, expanded, gap_h, gap_w, row, spacer, text,
+    Container, GestureDetector, SingleChildScrollView, align, column, expanded, gap_h, gap_w, row, spacer, text,
 };
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
@@ -335,7 +335,8 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
     // Raised: a lighter surface and a deeper shadow in dark, where a shadow alone barely shows.
     let dark = theme().dark;
     let (surface, shadow) = (menu_surface(), if dark { 150 } else { 45 });
-    Container::new()
+    // Aligned to the top so the panel hugs its rows (the overlay's slot is only an estimate of their height).
+    align(Alignment::TOP_LEFT, Container::new()
         .width(p.width)
         .decoration(
             BoxDecoration::new()
@@ -345,8 +346,8 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
                 .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, shadow), Offset::new(0.0, 8.0), 22.0, -4.0)),
         )
         .padding(theme().pad_all(4.0))
-        .child(body)
-        .into_widget()
+        .child(body))
+    .into_widget()
 }
 
 // ---------------------------------------------------------------------------
@@ -392,8 +393,8 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
     // The current value keeps a soft accent tint; hover and the keyboard row lift the row toward the text colour (the
     // theme's accent is too close to the dark surface to read as a row).
     let surface = menu_surface();
-    let base = if p.selected { mix(surface, c.primary, 0.2) } else { surface };
-    let bg = mix(base, c.foreground, 0.12 * t as f32);
+    let base = if p.selected { mix(surface, c.primary, 0.14) } else { surface };
+    let bg = mix(base, c.foreground, 0.09 * t as f32);
     let fg = if p.disabled {
         // Dimmer than an enabled label but still >= 3:1.
         mix(surface, c.muted_foreground, 0.7)
@@ -473,7 +474,8 @@ fn render_select(p: &Props) -> AnyWidget {
             let trigger_h = control_h;
             let (ww, wh) = window_size();
             let group_count = options.iter().filter(|o| o.group.is_some()).count();
-            let natural = options.len() as f64 * 34.0 + group_count as f64 * 28.0 + 8.0;
+            // A row is 14 px text + 2 x 7 padding (about 29); a group header about 26; the panel adds 4 + 4 padding and a border.
+            let natural = options.len() as f64 * 29.0 + group_count as f64 * 27.0 + 10.0;
             let below = trigger_top + trigger_h + 6.0;
             // Up to what fits under the trigger (300..480): a list of a dozen rows shows whole instead of behind a scrollbar.
             let room = if wh > 0.0 { (wh - below - 12.0).clamp(300.0, 480.0) } else { 300.0 };
