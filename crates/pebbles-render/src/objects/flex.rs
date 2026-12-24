@@ -503,7 +503,7 @@ impl RenderObject for RenderFlex {
         // so a row of Expanded wrapping texts reports the height they take at their own width.
         if !main && cross_extent.is_finite() && children.iter().any(|&c| cx.child_parent_data::<FlexParentData>(c).is_some_and(|d| d.flex > 0.0)) {
             let (mut inflexible, mut total_flex, mut acc) = ((count - 1.0).max(0.0) * self.spacing.max(0.0), 0.0_f64, 0.0_f64);
-            for &child in children {
+            for &child in children.iter() {
                 let data = cx.child_parent_data::<FlexParentData>(child).copied().unwrap_or_default();
                 if data.flex > 0.0 {
                     total_flex += data.flex;
@@ -514,7 +514,7 @@ impl RenderObject for RenderFlex {
                 }
             }
             let per_flex = ((cross_extent - inflexible) / total_flex).max(0.0);
-            for &child in children {
+            for &child in children.iter() {
                 let data = cx.child_parent_data::<FlexParentData>(child).copied().unwrap_or_default();
                 if data.flex > 0.0 {
                     acc = acc.max(cx.child_intrinsic(child, axis, per_flex * data.flex)?);

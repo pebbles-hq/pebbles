@@ -231,12 +231,11 @@ fn intrinsic_height_is_the_tallest_sibling() {
 fn intrinsic_height_of_a_row_of_expanded_texts_uses_each_childs_share() {
     let mut ui = Ui::new();
     let mut env = TextEnv::new();
-    let long = "A front end in the browser; data from an API, optionally one made here.".to_string();
     ui.mount_root(
         View::new(
             palette::WHITE,
-            component(move || {
-                let long = long.clone();
+            component(|| {
+                let long = "A front end in the browser; data from an API, optionally one made here.".to_string();
                 column(vec![
                     intrinsic_height(
                         row(vec![expanded(text(long.clone())).into_widget(), expanded(text("Short".to_string())).into_widget()])
