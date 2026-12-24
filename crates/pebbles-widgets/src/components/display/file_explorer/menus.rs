@@ -67,6 +67,8 @@ impl MenuTarget {
 }
 
 type Pred = Rc<dyn Fn(&MenuTarget) -> bool>;
+/// The full-colour icon of a menu row, decided when the menu opens (it may depend on the clicked entry).
+pub type ImageOf = Rc<dyn Fn(&MenuTarget) -> Option<pebbles_render::Image>>;
 /// A menu action.
 pub type MenuAction = Rc<dyn Fn(&MenuTarget)>;
 
@@ -79,6 +81,8 @@ pub struct ExplorerMenuItem {
     pub destructive: bool,
     /// A leading icon in the menu's gutter (items without one keep the column blank).
     pub icon: Option<IconData>,
+    /// A full-colour leading icon (wins over `icon`).
+    pub image: Option<ImageOf>,
     separator: bool,
     visible: Pred,
     enabled: Pred,
@@ -104,6 +108,7 @@ impl ExplorerMenuItem {
             shortcut: None,
             destructive: false,
             icon: None,
+            image: None,
             separator: false,
             visible: Rc::new(|_| true),
             enabled: Rc::new(|_| true),
@@ -118,6 +123,7 @@ impl ExplorerMenuItem {
             shortcut: None,
             destructive: false,
             icon: None,
+            image: None,
             separator: true,
             visible: Rc::new(|_| true),
             enabled: Rc::new(|_| true),
@@ -145,6 +151,18 @@ impl ExplorerMenuItem {
     #[must_use]
     pub fn shortcut(mut self, s: impl Into<String>) -> Self {
         self.shortcut = Some(s.into());
+        self
+    }
+    /// A full-colour leading icon (about 15 px square, rasterised by the caller).
+    #[must_use]
+    pub fn icon_image(mut self, image: pebbles_render::Image) -> Self {
+        self.image = Some(Rc::new(move |_| Some(image.clone())));
+        self
+    }
+    /// A full-colour leading icon chosen per click (e.g. by the folder right-clicked); `None` falls back to [`icon`](Self::icon).
+    #[must_use]
+    pub fn icon_image_with(mut self, f: impl Fn(&MenuTarget) -> Option<pebbles_render::Image> + 'static) -> Self {
+        self.image = Some(Rc::new(f));
         self
     }
     /// A leading icon.
@@ -534,6 +552,12 @@ impl FileExplorer {
             }
             if let Some(ic) = it.icon {
                 mi = mi.icon(ic);
+            }
+            if let Some(img) = it.image.as_ref().and_then(|f| f(&t)) {
+                mi = mi.icon_image(img);
+            }
+            if let Some(img) = it.image.as_ref().and_then(|f| f(&t)) {
+                mi = mi.icon_image(img);
             }
             if it.destructive {
                 mi = mi.destructive();

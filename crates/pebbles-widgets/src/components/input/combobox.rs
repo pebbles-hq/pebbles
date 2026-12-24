@@ -134,6 +134,7 @@ fn render_search_menu(p: &MenuProps) -> AnyWidget {
                 action_row(ActionRowProps {
                     label,
                     icon: None,
+                    image: None,
                     shortcut: None,
                     leading_check: Some(sel),
                     reserve_gutter: true,
