@@ -502,7 +502,13 @@ pub fn dispatch_key_event(event: &KeyEvent) -> KeyEventResult {
     let focused = focus_signal().peek();
     let handler = with_mgr(|m| focused.and_then(|k| m.raw.get(&k).cloned()));
     match handler {
-        Some(h) => h(event),
+        Some(h) => {
+            // A key the node handles itself (arrow keys of a radio group) is keyboard input too: the ring shows (`:focus-visible`).
+            if event.is_press() {
+                set_keyboard_focus(true);
+            }
+            h(event)
+        }
         None => KeyEventResult::Ignored,
     }
 }
@@ -605,5 +611,18 @@ mod focus_visible_tests {
         assert!(!node.is_focus_visible(), "the next press hides it");
         set_focus(None);
         assert!(!node.is_focus_visible());
+    }
+
+    /// A key press the focused node's own key handler takes still counts as keyboard input.
+    #[test]
+    fn a_handled_key_shows_the_ring() {
+        let node = FocusNode { window: 0, id: ElementId::default() };
+        set_focus(Some(node.key()));
+        note_pointer_press();
+        node.on_key_event(std::rc::Rc::new(|_| KeyEventResult::Handled));
+        let down = crate::shortcuts::chord_event("Right").unwrap();
+        assert_eq!(dispatch_key_event(&down), KeyEventResult::Handled);
+        assert!(node.is_focus_visible(), "an arrow key handled by the node shows its ring");
+        set_focus(None);
     }
 }
