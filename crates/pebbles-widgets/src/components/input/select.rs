@@ -22,7 +22,7 @@ use crate::components::{BadgeVariant, badge, icon};
 use crate::overlay::{hide_overlay, is_open as overlay_is_open, show_overlay_guarded, window_size};
 use crate::theme::{mix, theme};
 use crate::widgets::{
-    Container, GestureDetector, SingleChildScrollView, align, column, expanded, gap_h, gap_w, row, spacer, text,
+    Container, GestureDetector, SingleChildScrollView, column, expanded, gap_h, gap_w, row, spacer, text,
 };
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
@@ -335,8 +335,7 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
     // Raised: a lighter surface and a deeper shadow in dark, where a shadow alone barely shows.
     let dark = theme().dark;
     let (surface, shadow) = (menu_surface(), if dark { 150 } else { 45 });
-    // Aligned to the top so the panel hugs its rows (the overlay's slot is only an estimate of their height).
-    align(Alignment::TOP_LEFT, Container::new()
+    Container::new()
         .width(p.width)
         .decoration(
             BoxDecoration::new()
@@ -346,8 +345,8 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
                 .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, shadow), Offset::new(0.0, 8.0), 22.0, -4.0)),
         )
         .padding(theme().pad_all(4.0))
-        .child(body))
-    .into_widget()
+        .child(body)
+        .into_widget()
 }
 
 // ---------------------------------------------------------------------------
@@ -390,14 +389,14 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
     let hovered = create_signal(false);
     let highlighted = !p.disabled && (hovered.get() || p.active);
     let t = animated(if highlighted { 1.0 } else { 0.0 }, 0.1);
-    // The current value keeps a soft accent tint; hover and the keyboard row lift the row toward the text colour (the
+    // The current value keeps a soft accent tint; hover and the keyboard row deepen it toward the primary (the
     // theme's accent is too close to the dark surface to read as a row).
     let surface = menu_surface();
     let base = if p.selected { mix(surface, c.primary, 0.14) } else { surface };
-    let bg = mix(base, c.foreground, 0.09 * t as f32);
+    let bg = mix(base, c.primary, 0.14 * t as f32);
     let fg = if p.disabled {
         // Dimmer than an enabled label but still >= 3:1.
-        mix(surface, c.muted_foreground, 0.7)
+        mix(surface, c.muted_foreground, 0.75)
     } else {
         c.popover_foreground
     };
