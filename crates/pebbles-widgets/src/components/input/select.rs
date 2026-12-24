@@ -334,7 +334,7 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
 
     // Raised: a lighter surface and a deeper shadow in dark, where a shadow alone barely shows.
     let dark = theme().dark;
-    let (surface, shadow) = if dark { (mix(c.popover, Color::WHITE, 0.05), 150) } else { (c.popover, 45) };
+    let (surface, shadow) = (menu_surface(), if dark { 150 } else { 45 });
     Container::new()
         .width(p.width)
         .decoration(
@@ -352,6 +352,12 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
 // ---------------------------------------------------------------------------
 // Menu item — a hover-highlighting row (check gutter · optional icon · label).
 // ---------------------------------------------------------------------------
+
+/// The open list's surface: the popover colour, lifted a step in dark where a shadow alone barely raises it.
+fn menu_surface() -> Color {
+    let c = theme().colors;
+    if theme().dark { mix(c.popover, Color::WHITE, 0.05) } else { c.popover }
+}
 
 struct MenuItemProps {
     label: String,
@@ -383,14 +389,16 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
     let hovered = create_signal(false);
     let highlighted = !p.disabled && (hovered.get() || p.active);
     let t = animated(if highlighted { 1.0 } else { 0.0 }, 0.1);
-    // The current value keeps a soft accent fill; hover / the keyboard row deepen it.
-    let rest = if p.selected { 0.5 } else { 0.0 };
-    let bg = mix(c.popover, c.accent, (rest + (1.0 - rest) * t) as f32);
+    // The current value keeps a soft accent tint; hover and the keyboard row lift the row toward the text colour (the
+    // theme's accent is too close to the dark surface to read as a row).
+    let surface = menu_surface();
+    let base = if p.selected { mix(surface, c.primary, 0.2) } else { surface };
+    let bg = mix(base, c.foreground, 0.12 * t as f32);
     let fg = if p.disabled {
         // Dimmer than an enabled label but still >= 3:1.
-        mix(c.popover, c.muted_foreground, 0.7)
+        mix(surface, c.muted_foreground, 0.7)
     } else {
-        mix(c.popover_foreground, c.accent_foreground, t as f32)
+        c.popover_foreground
     };
 
     // shadcn layout: a fixed left check gutter, an optional item icon, then label.
@@ -466,9 +474,11 @@ fn render_select(p: &Props) -> AnyWidget {
             let (ww, wh) = window_size();
             let group_count = options.iter().filter(|o| o.group.is_some()).count();
             let natural = options.len() as f64 * 34.0 + group_count as f64 * 28.0 + 8.0;
-            let menu_h = natural.min(300.0);
-            let scrolls = natural > menu_h + 0.5;
             let below = trigger_top + trigger_h + 6.0;
+            // Up to what fits under the trigger (300..480): a list of a dozen rows shows whole instead of behind a scrollbar.
+            let room = if wh > 0.0 { (wh - below - 12.0).clamp(300.0, 480.0) } else { 300.0 };
+            let menu_h = natural.min(room);
+            let scrolls = natural > menu_h + 0.5;
             let above = trigger_top - menu_h - 6.0;
             let top = if wh > 0.0 && below + menu_h > wh - 8.0 && above >= 8.0 { above } else { below };
             let left = if ww > 0.0 { trigger_left.min(ww - width - 8.0).max(8.0) } else { trigger_left };
