@@ -641,10 +641,11 @@ fn clear(c: Color) -> Color {
     Color::new([r, g, b, 0.0])
 }
 
-/// Outline keeps the theme border; Secondary (outlined too) uses the stronger input-hover border.
+/// Outline wears the input border (shadcn's `border-input`: visible on a light panel as on a dark one, where the hairline
+/// `border` all but vanishes); Secondary (outlined too) uses the stronger input-hover border.
 fn outline_border(variant: ButtonVariant) -> Color {
     let c = theme().colors;
-    if matches!(variant, ButtonVariant::Secondary) { mix(c.input, c.foreground, 0.15) } else { c.border }
+    if matches!(variant, ButtonVariant::Secondary) { mix(c.input, c.foreground, 0.15) } else { c.input }
 }
 
 fn render_icon_button(b: &IconButton) -> Element {
