@@ -31,7 +31,7 @@ fn trigger_box(label: String, filled: bool, width: f64, user: Option<crate::styl
     let c = theme().colors;
     let fg = if filled { c.foreground } else { c.muted_foreground };
     let deco = crate::style::style()
-        .background(c.background)
+        .background(c.input_background)
         .border(Border::new(c.input, theme().border_width))
         .radius_all(theme().radius)
         .merge(user.unwrap_or_default())
@@ -134,6 +134,7 @@ fn render_search_menu(p: &MenuProps) -> AnyWidget {
                 action_row(ActionRowProps {
                     label,
                     icon: None,
+                    image: None,
                     shortcut: None,
                     leading_check: Some(sel),
                     reserve_gutter: true,

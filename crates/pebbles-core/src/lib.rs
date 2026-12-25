@@ -48,9 +48,9 @@ pub mod task;
 pub mod widget;
 
 pub use animation::{
-    Blink, Curve, Spring, Transition, animate_spring, animate_to, animate_to_with, animated, animated_spring,
-    animated_with, clear_timeout, create_blink, create_loop, create_loop_while, create_timeout, has_timeout,
-    prefers_reduced_motion, set_prefers_reduced_motion, set_timeout, transition,
+    Blink, Curve, Spring, StepPos, Transition, animate_spring, animate_to, animate_to_with, animated,
+    animated_spring, animated_with, clear_timeout, create_blink, create_loop, create_loop_while,
+    create_timeout, has_timeout, prefers_reduced_motion, set_prefers_reduced_motion, set_timeout, transition,
 };
 pub use bounds::use_bounds;
 pub use component::{Component, Element, component, component_memo, component_props};

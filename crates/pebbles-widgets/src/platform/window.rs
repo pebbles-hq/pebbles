@@ -460,7 +460,9 @@ pub fn window_closed(id: WindowId) {
     }
     OPEN_IDS.with(|o| o.borrow_mut().remove(&id));
     BOUNDS.with(|b| b.borrow_mut().remove(&id));
-    STATES.with(|m| m.borrow_mut().remove(&id));
+    if let Some(sig) = STATES.with(|m| m.borrow_mut().remove(&id)) {
+        pebbles_core::reactive::dispose_root_signal(sig);
+    }
     forget_close_handler(id);
 }
 

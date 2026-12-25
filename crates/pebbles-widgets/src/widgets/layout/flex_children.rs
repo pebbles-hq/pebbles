@@ -18,16 +18,23 @@ fn sanitize_flex(f: f64) -> f64 {
 #[derive(Clone)]
 pub struct Expanded {
     flex: f64,
+    min_zero: bool,
     child: Option<AnyWidget>,
 }
 
 impl Expanded {
     pub fn new(child: impl pebbles_core::IntoWidget) -> Self {
-        Expanded { flex: 1.0, child: Some(child.into_widget()) }
+        Expanded { flex: 1.0, min_zero: false, child: Some(child.into_widget()) }
     }
     /// Set the flex factor (default 1; `0` makes the child inflexible, fractions are ratios).
     pub fn flex(mut self, flex: impl Into<f64>) -> Self {
         self.flex = sanitize_flex(flex.into());
+        self
+    }
+    /// CSS `min-width: 0` on the item: it takes exactly its share, even when its content's min-content is wider.
+    /// By default (CSS `min-width: auto`) the share never goes below the content's min-content.
+    pub fn min_zero(mut self) -> Self {
+        self.min_zero = true;
         self
     }
 }
@@ -39,7 +46,12 @@ impl ParentDataWidget for Expanded {
         self.child.take()
     }
     fn parent_data(&self) -> Box<dyn Any> {
-        Box::new(FlexParentData { flex: self.flex, fit: FlexFit::Tight, ..Default::default() })
+        Box::new(FlexParentData {
+            flex: self.flex,
+            fit: FlexFit::Tight,
+            min_zero: self.min_zero,
+            ..Default::default()
+        })
     }
 }
 

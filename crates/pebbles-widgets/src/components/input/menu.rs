@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconData, IconKind, PointerEvent};
+use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconData, IconKind, Image, PointerEvent};
 
 use super::list_nav::{ListNav, list_nav};
 use super::popover::{anchor_below, popover_surface};
@@ -52,6 +52,8 @@ pub enum MenuEntry {
 pub struct MenuItem {
     label: String,
     icon: Option<IconData>,
+    /// A full-colour leading icon (wins over `icon`).
+    image: Option<Image>,
     shortcut: Option<String>,
     on_select: Option<Rc<dyn Fn()>>,
     disabled: bool,
@@ -63,6 +65,7 @@ pub fn menu_item(label: impl Into<String>) -> MenuItem {
     MenuItem {
         label: label.into(),
         icon: None,
+        image: None,
         shortcut: None,
         on_select: None,
         disabled: false,
@@ -74,6 +77,11 @@ impl MenuItem {
     /// A leading icon.
     pub fn icon(mut self, icon: impl Into<IconData>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+    /// A full-colour leading icon, an image about 15 logical px square (rasterised by the caller for the device pixel ratio); it wins over [`MenuItem::icon`].
+    pub fn icon_image(mut self, image: Image) -> Self {
+        self.image = Some(image);
         self
     }
     /// A trailing keyboard-shortcut hint (e.g. `"⇧⌘P"`).
@@ -282,10 +290,13 @@ pub(crate) struct MenuWidths {
 
 impl MenuWidths {
     pub(crate) fn of(entries: &[MenuEntry]) -> Self {
-        let gutter = if entries
-            .iter()
-            .any(|e| matches!(e, MenuEntry::Item(MenuItem { icon: Some(_), .. }) | MenuEntry::Check { .. }))
-        {
+        let gutter = if entries.iter().any(|e| {
+            matches!(
+                e,
+                MenuEntry::Item(MenuItem { icon: Some(_), .. } | MenuItem { image: Some(_), .. })
+                    | MenuEntry::Check { .. }
+            )
+        }) {
             24.0
         } else {
             0.0
@@ -757,6 +768,7 @@ enum BpEntry {
     Item {
         label: String,
         icon: Option<IconData>,
+        image: Option<Image>,
         shortcut: Option<String>,
         on_select: Option<Rc<dyn Fn()>>,
         disabled: bool,
@@ -782,6 +794,7 @@ fn bp_entry(e: &MenuEntry) -> BpEntry {
         MenuEntry::Item(i) => BpEntry::Item {
             label: i.label.clone(),
             icon: i.icon,
+            image: i.image.clone(),
             shortcut: i.shortcut.clone(),
             on_select: i.on_select.clone(),
             disabled: i.disabled,
@@ -903,10 +916,14 @@ impl RebuildableMenu {
         let inner = width - 8.0;
         // If any row carries an icon or is a checkbox, reserve the leading gutter on
         // every row so labels line up.
-        let reserve = self
-            .entries
-            .iter()
-            .any(|e| matches!(e, BpEntry::Item { icon: Some(_), .. } | BpEntry::Check { .. }));
+        let reserve = self.entries.iter().any(|e| {
+            matches!(
+                e,
+                BpEntry::Item { icon: Some(_), .. }
+                    | BpEntry::Item { image: Some(_), .. }
+                    | BpEntry::Check { .. }
+            )
+        });
         let mut kids: Vec<AnyWidget> = Vec::new();
         let mut row_idx = 0usize;
         let mut sub_idx = 0usize;
@@ -914,7 +931,7 @@ impl RebuildableMenu {
         for e in &self.entries {
             let row_top = y;
             kids.push(match e {
-                BpEntry::Item { label, icon, shortcut, on_select, disabled, destructive } => {
+                BpEntry::Item { label, icon, image, shortcut, on_select, disabled, destructive } => {
                     let (highlighted, pick): (bool, Rc<dyn Fn()>);
                     if *disabled {
                         let cb = on_select.clone();
@@ -947,6 +964,7 @@ impl RebuildableMenu {
                         action_row(ActionRowProps {
                             label: label.clone(),
                             icon: *icon,
+                            image: image.clone(),
                             shortcut: shortcut.clone(),
                             leading_check: None,
                             reserve_gutter: reserve,
@@ -1001,6 +1019,7 @@ impl RebuildableMenu {
                         action_row(ActionRowProps {
                             label: label.clone(),
                             icon: None,
+                            image: None,
                             shortcut: None,
                             leading_check: Some(now),
                             reserve_gutter: reserve,
@@ -1064,6 +1083,8 @@ impl RebuildableMenu {
 pub(crate) struct ActionRowProps {
     pub label: String,
     pub icon: Option<IconData>,
+    /// Full-colour leading icon; wins over `icon`.
+    pub image: Option<Image>,
     pub shortcut: Option<String>,
     pub leading_check: Option<bool>,
     /// Reserve the leading gutter even when this row has no icon/check, so labels
@@ -1100,10 +1121,15 @@ fn render_action_row(p: &ActionRowProps) -> AnyWidget {
     // so all rows in a menu align even when only some have a glyph.
     let leading: AnyWidget = match (p.leading_check, p.icon) {
         (Some(true), _) => icon(IconKind::Check).size(15.0).color(fg).into_widget(),
+        (None, _) if p.image.is_some() => Container::new()
+            .width(15.0)
+            .height(15.0)
+            .decoration(BoxDecoration::new().image(p.image.clone().unwrap()))
+            .into_widget(),
         (None, Some(ic)) => icon(ic).size(15.0).color(fg).into_widget(),
         _ => gap_h(0.0).into_widget(),
     };
-    let show_gutter = p.reserve_gutter || p.leading_check.is_some() || p.icon.is_some();
+    let show_gutter = p.reserve_gutter || p.leading_check.is_some() || p.icon.is_some() || p.image.is_some();
 
     let mut rowkids: Vec<AnyWidget> = Vec::new();
     if show_gutter {
@@ -1134,4 +1160,18 @@ fn render_action_row(p: &ActionRowProps) -> AnyWidget {
         .on_hover_exit(move || hovered.set(false))
         .on_tap(move || pick())
         .into_widget()
+}
+
+#[cfg(test)]
+mod icon_image_tests {
+    use super::*;
+
+    /// A menu whose only icon is a full-colour image still reserves the icon gutter.
+    #[test]
+    fn an_image_icon_reserves_the_gutter() {
+        let img = pebbles_render::image_from_rgba8(1, 1, vec![255, 0, 0, 255]);
+        let with = vec![MenuEntry::Item(menu_item("A").icon_image(img)), MenuEntry::Item(menu_item("B"))];
+        assert_eq!(MenuWidths::of(&with).gutter, 24.0);
+        assert_eq!(MenuWidths::of(&[MenuEntry::Item(menu_item("B"))]).gutter, 0.0);
+    }
 }

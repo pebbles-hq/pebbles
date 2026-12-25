@@ -67,6 +67,8 @@ impl MenuTarget {
 }
 
 type Pred = Rc<dyn Fn(&MenuTarget) -> bool>;
+/// The full-colour icon of a menu row, decided when the menu opens (it may depend on the clicked entry).
+pub type ImageOf = Rc<dyn Fn(&MenuTarget) -> Option<pebbles_render::Image>>;
 /// A menu action.
 pub type MenuAction = Rc<dyn Fn(&MenuTarget)>;
 
@@ -77,6 +79,10 @@ pub struct ExplorerMenuItem {
     pub label: String,
     pub shortcut: Option<String>,
     pub destructive: bool,
+    /// A leading icon in the menu's gutter (items without one keep the column blank).
+    pub icon: Option<IconData>,
+    /// A full-colour leading icon (wins over `icon`).
+    pub image: Option<ImageOf>,
     separator: bool,
     visible: Pred,
     enabled: Pred,
@@ -101,6 +107,8 @@ impl ExplorerMenuItem {
             label: label.into(),
             shortcut: None,
             destructive: false,
+            icon: None,
+            image: None,
             separator: false,
             visible: Rc::new(|_| true),
             enabled: Rc::new(|_| true),
@@ -114,6 +122,8 @@ impl ExplorerMenuItem {
             label: String::new(),
             shortcut: None,
             destructive: false,
+            icon: None,
+            image: None,
             separator: true,
             visible: Rc::new(|_| true),
             enabled: Rc::new(|_| true),
@@ -141,6 +151,27 @@ impl ExplorerMenuItem {
     #[must_use]
     pub fn shortcut(mut self, s: impl Into<String>) -> Self {
         self.shortcut = Some(s.into());
+        self
+    }
+    /// A full-colour leading icon (about 15 px square, rasterised by the caller).
+    #[must_use]
+    pub fn icon_image(mut self, image: pebbles_render::Image) -> Self {
+        self.image = Some(Rc::new(move |_| Some(image.clone())));
+        self
+    }
+    /// A full-colour leading icon chosen per click (e.g. by the folder right-clicked); `None` falls back to [`icon`](Self::icon).
+    #[must_use]
+    pub fn icon_image_with(
+        mut self,
+        f: impl Fn(&MenuTarget) -> Option<pebbles_render::Image> + 'static,
+    ) -> Self {
+        self.image = Some(Rc::new(f));
+        self
+    }
+    /// A leading icon.
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<IconData>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
     /// Danger colour.
@@ -424,6 +455,15 @@ impl FileExplorer {
         });
     }
 
+    /// Give the built-in item `id` a leading icon (e.g. a folder glyph on [`menu_ids::NEW_FOLDER`]).
+    pub fn set_menu_item_icon(&self, id: &str, icon: IconData) {
+        self.menu.update(|m| {
+            for it in m.iter_mut().filter(|it| !it.separator && it.id == id) {
+                it.icon = Some(icon);
+            }
+        });
+    }
+
     /// Called to open a file (Enter, double-click, Space = preview, menu Open).
     /// Without it, opening just activates the row ([`active_row`](Self::active_row)).
     pub fn on_open(&self, f: impl Fn(&ExplorerEntry, OpenMode) + 'static) {
@@ -512,6 +552,12 @@ impl FileExplorer {
             let mut mi = menu_item(it.label.clone()).disabled(!it.is_enabled(&t));
             if let Some(s) = &it.shortcut {
                 mi = mi.shortcut(s.clone());
+            }
+            if let Some(ic) = it.icon {
+                mi = mi.icon(ic);
+            }
+            if let Some(img) = it.image.as_ref().and_then(|f| f(&t)) {
+                mi = mi.icon_image(img);
             }
             if it.destructive {
                 mi = mi.destructive();

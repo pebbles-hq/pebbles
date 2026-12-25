@@ -256,6 +256,7 @@ fn render_command(p: &Props) -> AnyWidget {
             body.push(action_row(ActionRowProps {
                 label: it.label.clone(),
                 icon: it.icon,
+                image: None,
                 shortcut: it.shortcut.clone(),
                 leading_check: None,
                 reserve_gutter: true,

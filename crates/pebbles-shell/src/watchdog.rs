@@ -190,7 +190,7 @@ fn run() {
                 #[cfg(all(target_os = "linux", target_env = "gnu"))]
                 let note = stack::capture();
                 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-                let note = None;
+                let note: Option<String> = None;
                 let line = match note {
                     Some(s) => format!(
                         "still running after {} ms  {label}  stack: {s}",
@@ -442,10 +442,13 @@ mod tests {
         );
 
         // (2) idle: the watchdog parks after 1 s and then its context-switch count is frozen.
-        std::thread::sleep(Duration::from_millis(1800));
-        let before = thread_switches().expect("the watchdog thread exists");
-        std::thread::sleep(Duration::from_secs(5));
-        assert_eq!(thread_switches().unwrap(), before, "a parked watchdog must not wake");
+        // Only Linux tells a thread's switches (/proc).
+        if cfg!(target_os = "linux") {
+            std::thread::sleep(Duration::from_millis(1800));
+            let before = thread_switches().expect("the watchdog thread exists");
+            std::thread::sleep(Duration::from_secs(5));
+            assert_eq!(thread_switches().unwrap(), before, "a parked watchdog must not wake");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -16,7 +16,7 @@ use pebbles_render::{Cursor, IconData, IconKind, PointerEvent, TextFieldStyle, t
 
 use super::{ButtonVariant, icon_button};
 use crate::components::icon;
-use crate::theme::{mix, theme};
+use crate::theme::{hover_border, mix, theme};
 use crate::widgets::{
     Container, Expanded, GestureDetector, Opacity, column, editable, gap_h, gap_w, row, text,
 };
@@ -944,7 +944,7 @@ fn render_field(p: &Props) -> AnyWidget {
         weight: 400.0,
         line_height: 1.3,
         color: fg,
-        placeholder_color: c.muted_foreground,
+        placeholder_color: c.placeholder(),
         caret_color: c.foreground,
         selection_color: {
             let [r, g, b, _] = c.primary.components;
@@ -1041,6 +1041,7 @@ fn render_field(p: &Props) -> AnyWidget {
         (sm.padding_x + BASE_BORDER + lead_off, 10.0)
     };
 
+    let hovered = create_signal(false);
     let field: AnyWidget = if p.bare {
         // Plain selectable text: no border / background / padding.
         match p.width {
@@ -1050,9 +1051,15 @@ fn render_field(p: &Props) -> AnyWidget {
     } else {
         // Border: destructive when in error, else input→ring cross-fade on focus.
         let fr = animated(if focused { 1.0 } else { 0.0 }, 0.14);
-        let (border_color, border_w) =
-            if has_error { (c.destructive, 1.5) } else { (mix(c.input, c.ring, fr as f32), 1.0 + fr) };
-        let bg = if disabled { c.muted } else { c.background };
+        let (border_color, border_w) = if has_error {
+            (c.destructive, 1.5)
+        } else {
+            (
+                mix(hover_border(hovered.get() && !disabled, c.input, c.foreground), c.ring, fr as f32),
+                1.0 + fr,
+            )
+        };
+        let bg = if disabled { c.muted } else { c.input_background };
         // Height + padding follow the design language: compact fields are short &
         // tight, material roomy — and the single-line height matches every other
         // control (buttons, selects) so a form row is uniform.
@@ -1096,6 +1103,8 @@ fn render_field(p: &Props) -> AnyWidget {
             gd = gd.on_tap(move || cb());
         }
         gd.cursor(Cursor::Text)
+            .on_hover_enter(move || hovered.set(true))
+            .on_hover_exit(move || hovered.set(false))
             // The press focuses and places the caret (Shift extends); the field's
             // tap callback runs on release, as a tap. A drag past the gesture
             // layer's pan slop then extends the selection from the press point —

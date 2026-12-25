@@ -295,6 +295,10 @@ impl Harness {
         self.ui.make_current();
         // Like the shell's frame: deliver finished background tasks (spawn / resources).
         pebbles_core::task::pump();
+        // Like the runner's frame: merge fonts registered since the last one (`register_runtime_font`).
+        if self.env.poll_fonts() {
+            self.ui.invalidate_layout();
+        }
         self.publish_window();
         for _ in 0..8 {
             self.ui.make_current();

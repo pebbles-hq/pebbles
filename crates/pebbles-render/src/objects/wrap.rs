@@ -60,6 +60,24 @@ fn distribute(free: f64, n: usize, alignment: WrapAlignment) -> (f64, f64) {
 }
 
 impl RenderObject for RenderWrap {
+    /// Only a flex's CSS min-content floor: a wrap can break between any two items, so its floor is
+    /// its widest item's own min-content. (Its ordinary intrinsic stays unreported.)
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        if !cx.min_content || axis != pebbles_foundation::Axis::Horizontal {
+            return None;
+        }
+        let mut widest = 0.0_f64;
+        for child in cx.children() {
+            widest = widest.max(cx.child_intrinsic_nested(child, axis, cross_extent)?);
+        }
+        Some(widest)
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         let max_w = constraints.max_width;
         let child_constraints =

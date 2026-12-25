@@ -90,9 +90,9 @@ pub fn set_text_scale(scale: f64) {
 
 /// Forget a closed window's metrics (the shell calls this on window close).
 pub fn drop_window_metrics(window: u32) {
-    METRICS.with(|cell| {
-        cell.borrow_mut().remove(&window);
-    });
+    if let Some(sig) = METRICS.with(|cell| cell.borrow_mut().remove(&window)) {
+        pebbles_core::reactive::dispose_root_signal(sig);
+    }
 }
 
 /// Portrait (taller than wide) or landscape (wider than tall).

@@ -77,6 +77,7 @@ fn stack_signal() -> Signal<Vec<ToastEntry>> {
 pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = TOASTS.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(Vec::new());
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
 }
 
@@ -370,7 +371,7 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     // Anchor bottom-right; window_size gives the current window's logical bounds.
     let (ww, _wh) = window_size();
     let panel = if ww > 0.0 {
-        Positioned::new(stack).right(16.0).bottom(16.0)
+        Positioned::new(stack).right(16.0).bottom(16.0 + super::overlay::overlay_bottom_inset())
     } else {
         Positioned::new(stack).left(16.0).top(16.0)
     };

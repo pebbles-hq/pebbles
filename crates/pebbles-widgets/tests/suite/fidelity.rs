@@ -6,8 +6,8 @@ use pebbles_foundation::{Alignment, CrossAxisAlignment, Offset, Rect, palette};
 use pebbles_render::{BoxDecoration, BoxShadow, IconKind, RenderDecoratedBox, RenderFlex, RenderParagraph};
 use pebbles_testing::{Harness, scene_op_bounds};
 use pebbles_widgets::{
-    GestureDetector, align, checkbox, chip, container, draggable, expanded, fab, opacity, pressable, radio,
-    row, semantics, shrinkable, text, tooltip, wrap,
+    GestureDetector, align, checkbox, chip, column, container, draggable, expanded, fab, opacity, pressable,
+    radio, row, semantics, shrinkable, text, tooltip, wrap,
 };
 
 fn red() -> pebbles_foundation::Color {
@@ -111,6 +111,12 @@ fn baseline_passes_through_gesture_drag_tooltip_semantics_and_opacity() {
         ("tooltip", Box::new(|t| tooltip("tip", t).into_widget())),
         ("semantics", Box::new(|t| semantics(pebbles_render::SemanticsRole::Group, "g", t).into_widget())),
         ("opacity", Box::new(|t| opacity(0.9, t).into_widget())),
+        // A flex reports its children's baseline (a row's highest, a column's first), as Flutter's RenderFlex and CSS do.
+        ("nested row", Box::new(|t| row(vec![t.into_widget()]).into_widget())),
+        (
+            "nested column",
+            Box::new(|t| column(vec![t.into_widget(), container().height(6.0).into_widget()]).into_widget()),
+        ),
     ];
     for (name, wrap) in cases {
         let ys = baseline_tops(wrap);
@@ -205,4 +211,100 @@ fn wrap_keeps_an_exact_fit_on_one_line() {
     h.draw();
     let ys: Vec<f64> = h.find_all::<RenderDecoratedBox>().into_iter().map(|id| h.rect_of(id).y0).collect();
     assert!(ys.iter().all(|y| (y - ys[0]).abs() < 0.01), "one run: {ys:?}");
+}
+
+#[test]
+fn a_shrinkable_text_never_goes_below_its_longest_word() {
+    let mut h = Harness::new().window(400.0, 200.0);
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        container().width(100.0).child(
+            row(vec![shrinkable(text("overview of everything")).into_widget(), bar(80.0).into_widget()])
+                .spacing(8.0),
+        ),
+    ));
+    h.draw();
+    let t = h.rect_of(h.find::<RenderParagraph>().unwrap());
+    let word = {
+        let mut h2 = Harness::new().window(400.0, 50.0);
+        h2.mount_widget(align(Alignment::TOP_LEFT, text("everything")));
+        h2.draw();
+        h2.rect_of(h2.find::<RenderParagraph>().unwrap()).width()
+    };
+    assert!(t.width() >= word - 0.01, "the column keeps room for 'everything' ({word}), got {t:?}");
+    assert!(t.height() > 30.0, "and the other words wrap instead: {t:?}");
+}
+
+#[test]
+fn a_shrinkable_ellipsis_text_still_truncates_to_what_is_left() {
+    let mut h = Harness::new().window(400.0, 200.0);
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        container().width(100.0).child(
+            row(vec![
+                shrinkable(text("extraordinarily long single label").max_lines(1).ellipsis()).into_widget(),
+                bar(80.0).into_widget(),
+            ])
+            .spacing(8.0),
+        ),
+    ));
+    h.draw();
+    let t = h.rect_of(h.find::<RenderParagraph>().unwrap());
+    assert!(t.width() <= 100.0 - 80.0 - 8.0 + 0.01, "ellipsis text takes only the 12 px left: {t:?}");
+}
+
+#[test]
+fn an_expanded_text_keeps_its_longest_word_and_the_shrinkable_gives_way() {
+    let mut h = Harness::new().window(400.0, 200.0);
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        container().width(120.0).child(
+            row(vec![shrinkable(bar(100.0)).into_widget(), expanded(text("Quarrybank")).into_widget()])
+                .spacing(0.0),
+        ),
+    ));
+    h.draw();
+    let t = h.rect_of(h.find::<RenderParagraph>().unwrap());
+    assert!(t.width() > 40.0 && t.height() < 25.0, "'Quarrybank' stays whole on one line: {t:?}");
+    let w = widths(&h);
+    assert!(
+        w[0] < 100.0 && (w[0] + t.width() - 120.0).abs() < 0.5,
+        "the bar shrank to make room: {w:?} {t:?}"
+    );
+}
+
+#[test]
+fn a_shrinkable_wrap_keeps_room_for_its_widest_item() {
+    let mut h = Harness::new().window(400.0, 200.0);
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        container().width(100.0).child(
+            row(vec![
+                shrinkable(wrap(vec![text("In stock").into_widget()])).into_widget(),
+                bar(90.0).into_widget(),
+            ])
+            .spacing(0.0),
+        ),
+    ));
+    h.draw();
+    let t = h.rect_of(h.find::<RenderParagraph>().unwrap());
+    assert!(t.width() > 20.0, "the widest word 'stock' keeps its width: {t:?}");
+}
+
+#[test]
+fn ellipsis_text_inside_a_shrinkable_container_keeps_its_line() {
+    let mut h = Harness::new().window(400.0, 200.0);
+    h.mount_widget(align(
+        Alignment::TOP_LEFT,
+        container().width(100.0).child(
+            row(vec![
+                shrinkable(wrap(vec![text("In stock").max_lines(1).ellipsis().into_widget()])).into_widget(),
+                bar(90.0).into_widget(),
+            ])
+            .spacing(0.0),
+        ),
+    ));
+    h.draw();
+    let t = h.rect_of(h.find::<RenderParagraph>().unwrap());
+    assert!(t.width() > 40.0 && t.height() < 25.0, "a container floors at the nowrap line: {t:?}");
 }

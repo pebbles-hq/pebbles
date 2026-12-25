@@ -151,6 +151,7 @@ fn render_time(p: &Props) -> AnyWidget {
                     action_row(ActionRowProps {
                         label: slot.clone(),
                         icon: None,
+                        image: None,
                         shortcut: None,
                         leading_check: None,
                         reserve_gutter: false,

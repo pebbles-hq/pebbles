@@ -51,6 +51,7 @@ pub struct Button {
     radius: Option<f64>,
     padding: Option<EdgeInsets>,
     shadow: Option<BoxShadow>,
+    state_fill: Option<(Color, Color)>,
     full_width: bool,
     disabled: bool,
     loading: bool,
@@ -128,6 +129,12 @@ impl Button {
     /// Cast a drop shadow under the button (elevation).
     pub fn shadow(mut self, shadow: BoxShadow) -> Self {
         self.shadow = Some(shadow);
+        self
+    }
+    /// Ghost / Link only: the fill shown on hover and on press, replacing the theme accent. Each is
+    /// used with its own alpha (a translucent foreground tint reads the same over any backdrop).
+    pub fn state_fill(mut self, hover: Color, pressed: Color) -> Self {
+        self.state_fill = Some((hover, pressed));
         self
     }
     pub fn full_width(mut self) -> Self {
@@ -301,6 +308,7 @@ fn interactive_bg(
     variant: ButtonVariant,
     base_bg: Option<Color>,
     override_color: bool,
+    state_fill: Option<(Color, Color)>,
     hv: f64,
     pr: f64,
 ) -> Option<Color> {
@@ -323,9 +331,13 @@ fn interactive_bg(
         if level < 0.004 {
             None
         } else {
-            let acc = mix(c.accent, c.foreground, 0.10 * pr as f32);
-            let [r, g, b, _] = acc.components;
-            Some(Color::new([r, g, b, level as f32]))
+            // The target keeps its own alpha: the fade scales it, it never replaces it.
+            let acc = match state_fill {
+                Some((h, p)) => mix(h, p, pr as f32),
+                None => mix(c.accent, c.foreground, 0.10 * pr as f32),
+            };
+            let [r, g, b, a] = acc.components;
+            Some(Color::new([r, g, b, a * level as f32]))
         }
     }
 }
@@ -341,7 +353,7 @@ fn render_button(b: &Button) -> Element {
     let hv = if inert { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if inert { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
     let focused = !inert && node.is_focus_visible();
-    let bg = interactive_bg(b.variant, base_bg, b.color.is_some(), hv, pr);
+    let bg = interactive_bg(b.variant, base_bg, b.color.is_some(), b.state_fill, hv, pr);
 
     let content: AnyWidget = match b.content.clone() {
         Some(child) => child,
@@ -402,8 +414,9 @@ fn render_button(b: &Button) -> Element {
     if let Some(bg) = bg {
         decoration = decoration.color(bg);
     }
+    // The input border (shadcn's `border-input`): the hairline `border` all but vanishes on a dark panel.
     if border {
-        decoration = decoration.border(Border::new(th.colors.border, th.border_width));
+        decoration = decoration.border(Border::new(th.colors.input, th.border_width));
     }
     // Focus ring: a foreground decoration, so a border that takes layout space never moves the label on focus.
     let ring = focused.then(|| {
@@ -651,14 +664,14 @@ fn render_icon_button(b: &IconButton) -> Element {
     let hv = if b.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if b.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
     let focused = !b.disabled && node.is_focus_visible();
-    let bg = interactive_bg(b.variant, base_bg, false, hv, pr);
+    let bg = interactive_bg(b.variant, base_bg, false, None, hv, pr);
 
     let mut decoration = BoxDecoration::new().radius(BorderRadius::all(th.radius));
     if let Some(bg) = bg {
         decoration = decoration.color(bg);
     }
     if border {
-        decoration = decoration.border(Border::new(th.colors.border, 1.0));
+        decoration = decoration.border(Border::new(th.colors.input, 1.0));
     }
     // Focus ring: foreground, so the border's layout space never changes on focus.
     let ring = focused.then(|| {
@@ -718,4 +731,25 @@ fn render_icon_button(b: &IconButton) -> Element {
     // Icon buttons consume right-clicks by default (no global menu over them).
     gesture = gesture.on_secondary_tap(|| {});
     a11y(gesture.into_widget(), false)
+}
+
+#[cfg(test)]
+mod ghost_fill_tests {
+    use super::*;
+
+    #[test]
+    fn ghost_state_fill_keeps_its_own_alpha() {
+        let (h, p) = (Color::new([0.2, 0.4, 0.6, 0.08]), Color::new([0.2, 0.4, 0.6, 0.14]));
+        let a = |hv, pr| {
+            interactive_bg(ButtonVariant::Ghost, None, false, Some((h, p)), hv, pr).map(|c| c.components[3])
+        };
+        assert_eq!(a(0.0, 0.0), None);
+        assert!((a(1.0, 0.0).unwrap() - 0.08).abs() < 1e-6, "hover keeps the fill's alpha");
+        assert!((a(1.0, 1.0).unwrap() - 0.14).abs() < 1e-6, "pressed uses the pressed fill's alpha");
+        assert!((a(0.5, 0.0).unwrap() - 0.04).abs() < 1e-6, "the fade scales the alpha");
+        // A translucent theme accent is no longer forced opaque.
+        let acc = theme().colors.accent.components[3];
+        let g = interactive_bg(ButtonVariant::Ghost, None, false, None, 1.0, 0.0).unwrap().components[3];
+        assert!((g - acc).abs() < 1e-6, "accent alpha {acc} kept, got {g}");
+    }
 }

@@ -187,13 +187,16 @@ fn render_row(p: &RowProps) -> AnyWidget {
             Some(l) if chain.len() == 1 => l,
             _ => chain_label.clone(),
         };
-        let mut t = text(shown).size(st.font_size as f32).color(if dragged || cut_pending || faded {
-            st.muted_text
-        } else if selected {
-            sel_fg
-        } else {
-            deco_color.unwrap_or(st.text)
-        });
+        // One line, cut with "…" at the row's slot (a long name never paints past the row, as in VS Code).
+        let mut t = text(shown).max_lines(1).ellipsis().size(st.font_size as f32).color(
+            if dragged || cut_pending || faded {
+                st.muted_text
+            } else if selected {
+                sel_fg
+            } else {
+                deco_color.unwrap_or(st.text)
+            },
+        );
         if let Some(f) = &st.font_family {
             t = t.font_family(f.clone());
         }

@@ -17,7 +17,7 @@ serde_json = "1"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Local, offline persistence: a real embedded SQLite database (bundled — no system
 # SQLite needed). See `src/db/`.
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # Optional "Sync from cloud" pull of fresh products from a public test API, off the
 # UI thread — same stack the mobile sample uses. See `src/net.rs`.
 ureq = "2"

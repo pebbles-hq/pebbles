@@ -27,6 +27,30 @@ thread_local! {
     static WINDOW: RefCell<HashMap<u32, Signal<(f64, f64)>>> = RefCell::new(HashMap::new());
 }
 
+thread_local! {
+    /// Per-window bottom inset (logical px) that bottom-anchored overlays such as toasts
+    /// keep clear, e.g. an app's status bar. Keyed by window id; default 0.
+    static BOTTOM_INSET: RefCell<HashMap<u32, Signal<f64>>> = RefCell::new(HashMap::new());
+}
+
+fn bottom_inset_signal() -> Signal<f64> {
+    let window = current_window();
+    BOTTOM_INSET.with(|m| *m.borrow_mut().entry(window).or_insert_with(|| create_root_signal(0.0)))
+}
+
+/// Set the current window's overlay bottom inset (only writes on change).
+pub fn set_overlay_bottom_inset(px: f64) {
+    let sig = bottom_inset_signal();
+    if sig.peek() != px {
+        sig.set(px);
+    }
+}
+
+/// The current window's overlay bottom inset. **Reactive.**
+pub fn overlay_bottom_inset() -> f64 {
+    bottom_inset_signal().get()
+}
+
 /// The current window's size signal, created on first access.
 fn window_signal() -> Signal<(f64, f64)> {
     let window = current_window();
@@ -281,15 +305,22 @@ pub fn dismiss_topmost_modal() {
 pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = OVERLAY.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
     if let Some(sig) = PASSIVE.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
     if let Some(sig) = DRAG_LAYER.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
     if let Some(sig) = WINDOW.with(|m| m.borrow_mut().remove(&window)) {
         sig.set((0.0, 0.0));
+        pebbles_core::reactive::dispose_root_signal(sig);
+    }
+    if let Some(sig) = BOTTOM_INSET.with(|m| m.borrow_mut().remove(&window)) {
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
 }
 

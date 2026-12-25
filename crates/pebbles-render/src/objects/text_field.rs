@@ -250,12 +250,17 @@ impl RenderObject for RenderTextField {
         // text / style / wrap-width change shapes. One shape per keystroke, zero otherwise
         // (the P5 editor contract). Colors are painted, never part of the key.
         let spec = TextStyleSpec::for_field(&self.style);
+        // A single-line placeholder that doesn't fit ends in "…" instead of being cut mid-glyph.
+        let ellipsize = !self.multiline
+            && self.text.is_empty()
+            && self.preedit.is_empty()
+            && constraints.has_bounded_width();
         let params = LayoutParams {
-            width: max_advance,
-            wrap: max_advance.is_some(),
+            width: if ellipsize { Some(constraints.max_width as f32) } else { max_advance },
+            wrap: !ellipsize && max_advance.is_some(),
             align: None,
-            max_lines: None,
-            ellipsis: false,
+            max_lines: if ellipsize { Some(1) } else { None },
+            ellipsis: ellipsize,
             strut: None,
             min_width: None,
         };

@@ -77,9 +77,11 @@ pub fn init() {
 pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = SHEET.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(None);
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
     if let Some(t) = SHEET_T.with(|m| m.borrow_mut().remove(&window)) {
         t.set(0.0);
+        pebbles_core::reactive::dispose_root_signal(t);
     }
     animation::clear_timeout(removal_key(window));
 }

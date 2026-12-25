@@ -195,13 +195,14 @@ impl IntoWidget for ToggleGroup {
         for (i, cell) in cells.into_iter().enumerate() {
             kids.push(cell_widget(i, cell));
             if i + 1 < n {
-                kids.push(Container::new().color(th.colors.border).width(1.0).into_widget());
+                kids.push(Container::new().color(th.colors.input).width(1.0).into_widget());
             }
         }
         Container::new()
             .decoration(
                 BoxDecoration::new()
-                    .border(Border::new(th.colors.border, th.border_width))
+                    .color(th.colors.input_background)
+                    .border(Border::new(th.colors.input, th.border_width))
                     .radius(BorderRadius::all(th.radius)),
             )
             .clip()
