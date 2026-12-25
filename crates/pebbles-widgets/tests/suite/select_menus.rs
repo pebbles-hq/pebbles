@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use pebbles_core::{IntoWidget, KeyInput, Motion, Ui, animation, component};
 use pebbles_foundation::{CrossAxisAlignment, Offset, Size, palette};
-use pebbles_render::TextEnv;
+use pebbles_render::{SemanticsRole, TextEnv};
 use pebbles_testing::draw_frame as frame;
 use pebbles_widgets::{
     OverlayHost, View, column, dropdown_menu, menu_item, menu_sub, overlay, select, select_item,
@@ -546,4 +546,37 @@ fn select_reports_focus_changes() {
     pebbles_core::focus::set_focus(None);
     frame(&mut ui, &mut env, win);
     assert_eq!(FOCUS_LOG.with(|l| l.borrow().clone()), vec![true, false]);
+}
+
+/// Screen readers get the open list: its options by name, which one is current, which are disabled, and their tags.
+#[test]
+fn an_open_select_announces_its_options() {
+    overlay::init();
+    pebbles_core::focus::init();
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 400.0);
+    ui.mount_root(View::new(palette::WHITE, component(current_root)).into_widget());
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+    tap(&mut ui, Offset::new(20.0, 18.0));
+    frame(&mut ui, &mut env, win);
+
+    let tree = ui.render_tree().semantics_tree();
+    assert!(tree.iter().any(|n| n.props.role == SemanticsRole::ListBox), "the panel is a list box");
+    let options: Vec<_> = tree
+        .iter()
+        .filter(|n| n.props.role == SemanticsRole::ListBoxOption)
+        .map(|n| (n.props.label.as_str(), n.props.checked, n.props.disabled, n.props.value.as_deref()))
+        .collect();
+    assert_eq!(
+        options,
+        [
+            ("Apple", Some(false), false, None),
+            ("Banana", Some(true), false, Some("Preview")),
+            ("Cherry", Some(false), true, Some("Soon")),
+            ("Date", Some(false), false, None),
+        ]
+    );
+    overlay::hide_overlay();
 }

@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, Color, MainAxisSize, Offset};
 use pebbles_render::{
-    Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData, IconKind, PointerEvent,
+    Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData, IconKind, PointerEvent, SemanticsRole,
 };
 
 use super::list_nav::list_nav;
@@ -22,7 +22,8 @@ use crate::components::{BadgeVariant, badge, icon};
 use crate::overlay::{hide_overlay, is_open as overlay_is_open, show_overlay_guarded, window_size};
 use crate::theme::{mix, theme};
 use crate::widgets::{
-    Container, GestureDetector, SingleChildScrollView, column, expanded, gap_h, gap_w, row, spacer, text,
+    Container, GestureDetector, SingleChildScrollView, column, expanded, gap_h, gap_w, row, semantics,
+    spacer, text,
 };
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
@@ -335,7 +336,7 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
     // Raised: a lighter surface and a deeper shadow in dark, where a shadow alone barely shows.
     let dark = theme().dark;
     let (surface, shadow) = (menu_surface(), if dark { 150 } else { 45 });
-    Container::new()
+    let panel = Container::new()
         .width(p.width)
         .decoration(
             BoxDecoration::new()
@@ -350,8 +351,8 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
                 )),
         )
         .padding(theme().pad_all(4.0))
-        .child(body)
-        .into_widget()
+        .child(body);
+    semantics(SemanticsRole::ListBox, "", panel).into_widget()
 }
 
 // ---------------------------------------------------------------------------
@@ -435,17 +436,24 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
         .padding(theme().pad(8.0, 7.0))
         .child(row(kids));
 
-    if p.disabled {
-        return GestureDetector::new(body).cursor(Cursor::NotAllowed).into_widget();
+    let gesture = if p.disabled {
+        GestureDetector::new(body).cursor(Cursor::NotAllowed)
+    } else {
+        let pick = p.pick.clone();
+        GestureDetector::new(body)
+            .cursor(crate::design::theme::action_cursor())
+            .on_hover_enter(move || hovered.set(true))
+            .on_hover_exit(move || hovered.set(false))
+            .on_tap(move || pick())
+    };
+    // An option of the open list, with its tag as the value read after it.
+    let mut option = semantics(SemanticsRole::ListBoxOption, p.label.clone(), gesture)
+        .checked(p.selected)
+        .disabled(p.disabled);
+    if let Some(t) = &p.tag {
+        option = option.value(t.clone());
     }
-
-    let pick = p.pick.clone();
-    GestureDetector::new(body)
-        .cursor(crate::design::theme::action_cursor())
-        .on_hover_enter(move || hovered.set(true))
-        .on_hover_exit(move || hovered.set(false))
-        .on_tap(move || pick())
-        .into_widget()
+    option.into_widget()
 }
 
 fn render_select(p: &Props) -> AnyWidget {
@@ -665,7 +673,7 @@ fn render_select(p: &Props) -> AnyWidget {
 
     // Accessibility: a combo box announcing its name + current value.
     let name = label.clone();
-    let labelled = crate::widgets::semantics(pebbles_render::SemanticsRole::ComboBox, name.clone(), control)
+    let labelled = semantics(SemanticsRole::ComboBox, name.clone(), control)
         .value(if has_value { name } else { String::new() })
         .into_widget();
     // Report the trigger's window rect every paint so keyboard-open can anchor the menu.

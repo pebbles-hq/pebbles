@@ -154,6 +154,8 @@ fn map_role(role: SemanticsRole) -> Role {
         SemanticsRole::Label => Role::Label,
         SemanticsRole::Group => Role::GenericContainer,
         SemanticsRole::MenuItem => Role::MenuItem,
+        SemanticsRole::ListBox => Role::ListBox,
+        SemanticsRole::ListBoxOption => Role::ListBoxOption,
         SemanticsRole::Menu => Role::Menu,
         SemanticsRole::Tab => Role::Tab,
         SemanticsRole::TabList => Role::TabList,
@@ -185,7 +187,9 @@ fn build_update(nodes: &[SemanticsNode], focus: Option<u64>) -> TreeUpdate {
         if let Some(d) = &n.props.description {
             node.set_description(d.clone());
         }
-        if let Some(checked) = n.props.checked {
+        if let Some(checked) = n.props.checked.filter(|_| n.props.role == SemanticsRole::ListBoxOption) {
+            node.set_selected(checked);
+        } else if let Some(checked) = n.props.checked {
             node.set_toggled(if checked { Toggled::True } else { Toggled::False });
         }
         if n.props.disabled {
