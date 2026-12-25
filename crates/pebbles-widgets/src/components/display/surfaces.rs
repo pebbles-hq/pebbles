@@ -154,6 +154,8 @@ pub enum BadgeVariant {
     Destructive,
     Outline,
     Success,
+    /// A quiet tag ("Preview", "Soon"): no fill, an input-strength border, secondary text (>= 4.5:1 on the surface).
+    Muted,
 }
 
 /// A small status pill.
@@ -191,6 +193,7 @@ impl IntoWidget for Badge {
             BadgeVariant::Destructive => (Some(c.destructive), c.destructive_foreground, false),
             BadgeVariant::Success => (Some(c.success), Color::WHITE, false),
             BadgeVariant::Outline => (None, c.foreground, true),
+            BadgeVariant::Muted => (None, c.muted_foreground, true),
         };
         // Pill in Tailwind/Material, rectangular (square) + tighter in Default.
         let mut base = style().radius_all(th.pill()).padding(th.pad(10.0, 3.0));
@@ -198,7 +201,8 @@ impl IntoWidget for Badge {
             base = base.background(bg);
         }
         if border {
-            base = base.border(Border::new(c.border, th.border_width));
+            let edge = if self.variant == BadgeVariant::Muted { c.input } else { c.border };
+            base = base.border(Border::new(edge, th.border_width));
         }
         let label = text(std::mem::take(&mut self.label)).size(12.0).weight(500.0).color(fg);
         styled(label, base.merge(self.style.take().unwrap_or_default()))

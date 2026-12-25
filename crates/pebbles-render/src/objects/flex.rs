@@ -498,6 +498,30 @@ impl RenderObject for RenderFlex {
         let main = self.axis == axis;
         let count = children.len() as f64;
         let gaps = if main && count > 1.0 { (count - 1.0) * self.spacing.max(0.0) } else { 0.0 };
+        // The cross extent of a flex with room to share (a row's height, given its width): each flexible child is
+        // asked at ITS share of the main extent, not at the whole of it (Flutter's RenderFlex._getIntrinsicSize),
+        // so a row of Expanded wrapping texts reports the height they take at their own width.
+        if !main && cross_extent.is_finite() && children.iter().any(|&c| cx.child_parent_data::<FlexParentData>(c).is_some_and(|d| d.flex > 0.0)) {
+            let (mut inflexible, mut total_flex, mut acc) = ((count - 1.0).max(0.0) * self.spacing.max(0.0), 0.0_f64, 0.0_f64);
+            for &child in children.iter() {
+                let data = cx.child_parent_data::<FlexParentData>(child).copied().unwrap_or_default();
+                if data.flex > 0.0 {
+                    total_flex += data.flex;
+                } else {
+                    let m = cx.child_intrinsic_nested(child, self.axis, f64::INFINITY)?;
+                    inflexible += m;
+                    acc = acc.max(cx.child_intrinsic(child, axis, m)?);
+                }
+            }
+            let per_flex = ((cross_extent - inflexible) / total_flex).max(0.0);
+            for &child in children.iter() {
+                let data = cx.child_parent_data::<FlexParentData>(child).copied().unwrap_or_default();
+                if data.flex > 0.0 {
+                    acc = acc.max(cx.child_intrinsic(child, axis, per_flex * data.flex)?);
+                }
+            }
+            return Some(acc);
+        }
         let mut acc = 0.0_f64;
         for child in children {
             // An item that can give up main-axis room (Expanded/Flexible/shrinkable) may itself clip

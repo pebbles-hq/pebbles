@@ -11,7 +11,7 @@ use pebbles_render::{
 };
 use pebbles_widgets::{
     SizedBox, View, column, container, fitted_box, fractionally_sized_box, intrinsic_height, intrinsic_width,
-    limited_box, overflow_box, row, text, wrap,
+    expanded, limited_box, overflow_box, row, text, wrap,
 };
 
 fn probe_size<T: pebbles_render::RenderObject>(ui: &Ui) -> Size {
@@ -223,6 +223,34 @@ fn intrinsic_height_is_the_tallest_sibling() {
     );
     ui.layout(&mut env, Size::new(300.0, 200.0));
     assert_eq!(probe_size::<RenderIntrinsicHeight>(&ui).height, 90.0, "height = tallest sibling");
+}
+
+/// A row of Expanded cards reports the height its texts take at THEIR share of the width (Flutter's RenderFlex cross-axis
+/// intrinsic), not at the whole row's width where they would fit on one line.
+#[test]
+fn intrinsic_height_of_a_row_of_expanded_texts_uses_each_childs_share() {
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                let long = "A front end in the browser; data from an API, optionally one made here.".to_string();
+                column(vec![
+                    intrinsic_height(
+                        row(vec![expanded(text(long.clone())).into_widget(), expanded(text("Short".to_string())).into_widget()])
+                            .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Stretch),
+                    )
+                    .into_widget(),
+                ])
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(200.0, 300.0));
+    let h = probe_size::<RenderIntrinsicHeight>(&ui).height;
+    let one_line = 20.0;
+    assert!(h > 2.5 * one_line, "the long text wraps in its 100 px share, so the row is several lines tall: {h}");
 }
 
 /// A child with no intrinsic extent (a Wrap) is laid out by the box protocol: it used to be tightened to an unbounded height and collapse to 0.
