@@ -12,7 +12,8 @@ fn line() -> AnyWidget {
         expanded(text("Send revised proposal to Quarrybank").size(14.0)).min_zero()
     ])
     .main_axis_size(MainAxisSize::Min);
-    row(children![done, expanded(text("Quarrybank").size(14.0)).min_zero(), text("9:30").size(14.0)]).into_widget()
+    row(children![done, expanded(text("Quarrybank").size(14.0)).min_zero(), text("9:30").size(14.0)])
+        .into_widget()
 }
 
 #[test]

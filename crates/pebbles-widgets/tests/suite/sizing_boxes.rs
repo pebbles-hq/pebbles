@@ -236,7 +236,7 @@ fn intrinsic_height_is_the_tallest_sibling() {
 /// A row of Expanded cards reports the height its texts take at THEIR share of the width (Flutter's RenderFlex cross-axis
 /// intrinsic), not at the whole row's width where they would fit on one line.
 #[test]
-fn intrinsic_height_of_a_row_of_expanded_texts_uses_each_childs_share() {
+fn intrinsic_height_of_a_row_of_expanded_texts_uses_the_share_of_each_child() {
     let mut ui = Ui::new();
     let mut env = TextEnv::new();
     ui.mount_root(

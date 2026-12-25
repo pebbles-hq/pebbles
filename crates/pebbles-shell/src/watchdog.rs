@@ -190,7 +190,7 @@ fn run() {
                 #[cfg(all(target_os = "linux", target_env = "gnu"))]
                 let note = stack::capture();
                 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-                let note = None;
+                let note: Option<String> = None;
                 let line = match note {
                     Some(s) => format!(
                         "still running after {} ms  {label}  stack: {s}",
