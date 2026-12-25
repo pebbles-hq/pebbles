@@ -1,5 +1,5 @@
 //! UI2: fields fill with `Colors::input_background`, border with `input`, nudge the border on
-//! hover, and Secondary buttons are outlined.
+//! hover; an Outline button wears the same border and a Secondary one is filled.
 
 use pebbles_core::IntoWidget;
 use pebbles_foundation::{Alignment, Offset, palette};
@@ -15,10 +15,11 @@ fn decorated(h: &Harness) -> Vec<pebbles_render::BoxDecoration> {
 }
 
 #[test]
-fn field_select_and_secondary_button_use_the_input_tokens() {
+fn field_select_and_outline_button_use_the_input_tokens() {
     let mut t = Theme::dark();
     t.colors.input_background = palette::BLUE;
     t.colors.input = palette::RED;
+    let fill = t.colors.secondary;
     set_theme(t);
 
     let mut h = Harness::new().window(300.0, 200.0);
@@ -35,11 +36,18 @@ fn field_select_and_secondary_button_use_the_input_tokens() {
     h.draw();
     assert!(decorated(&h).iter().any(|d| d.color == Some(palette::BLUE)), "select fill");
 
-    let mut h = Harness::new().window(300.0, 200.0);
-    h.mount_widget(align(Alignment::TOP_LEFT, button("Go").variant(ButtonVariant::Secondary).into_widget()));
-    h.draw();
-    let b = decorated(&h).into_iter().find(|d| d.border.is_some()).expect("secondary is outlined");
-    assert!(b.color.is_none_or(|c| c.components[3] < 0.01), "secondary fill is transparent");
+    let shown = |v: ButtonVariant| {
+        let mut h = Harness::new().window(300.0, 200.0);
+        h.mount_widget(align(Alignment::TOP_LEFT, button("Go").variant(v).into_widget()));
+        h.draw();
+        decorated(&h)
+    };
+    let outline = shown(ButtonVariant::Outline);
+    let edge = outline.iter().find_map(|d| d.border).expect("outline has a border");
+    assert_eq!(edge.top.color, palette::RED, "border = input");
+    let secondary = shown(ButtonVariant::Secondary);
+    assert!(secondary.iter().any(|d| d.color == Some(fill)), "secondary is filled");
+    assert!(secondary.iter().all(|d| d.border.is_none()), "secondary has no border");
     set_theme(Theme::dark());
 }
 
