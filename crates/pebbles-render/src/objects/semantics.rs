@@ -44,6 +44,10 @@ pub enum SemanticsRole {
     List,
     /// A row within a list.
     ListItem,
+    /// The open list of a select.
+    ListBox,
+    /// One option of a [`ListBox`](Self::ListBox); `checked` says whether it is the current value.
+    ListBoxOption,
 }
 
 /// The accessibility description a widget attaches to its render subtree.
