@@ -8,10 +8,13 @@
 
 use std::rc::Rc;
 
-use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::Signal;
+use pebbles_core::widget::{AnyWidget, IntoWidget};
 
 use super::{InputKind, text_field};
+
+/// A handler that gets the text.
+type TextCallback = Rc<dyn Fn(&str)>;
 
 /// Build with [`search_bar`].
 pub struct SearchBar {
@@ -20,12 +23,20 @@ pub struct SearchBar {
     bind: Option<Signal<String>>,
     width: Option<f64>,
     disabled: bool,
-    on_changed: Option<Rc<dyn Fn(&str)>>,
-    on_search: Option<Rc<dyn Fn(&str)>>,
+    on_changed: Option<TextCallback>,
+    on_search: Option<TextCallback>,
 }
 
 pub fn search_bar() -> SearchBar {
-    SearchBar { placeholder: "Search".into(), value: None, bind: None, width: None, disabled: false, on_changed: None, on_search: None }
+    SearchBar {
+        placeholder: "Search".into(),
+        value: None,
+        bind: None,
+        width: None,
+        disabled: false,
+        on_changed: None,
+        on_search: None,
+    }
 }
 
 impl SearchBar {
@@ -66,7 +77,8 @@ impl SearchBar {
 
 impl IntoWidget for SearchBar {
     fn into_widget(self) -> AnyWidget {
-        let mut f = text_field().kind(InputKind::Search).placeholder(self.placeholder).disabled(self.disabled);
+        let mut f =
+            text_field().kind(InputKind::Search).placeholder(self.placeholder).disabled(self.disabled);
         if let Some(v) = self.value {
             f = f.value(v);
         }

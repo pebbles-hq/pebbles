@@ -162,7 +162,9 @@ pub enum StepPos {
 /// Solve the CSS cubic-bezier easing at progress `x` (Newton, bisection fallback).
 fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     let (x1, x2) = (x1.clamp(0.0, 1.0), x2.clamp(0.0, 1.0));
-    let at = |a: f64, b: f64, t: f64| 3.0 * a * (1.0 - t) * (1.0 - t) * t + 3.0 * b * (1.0 - t) * t * t + t * t * t;
+    let at = |a: f64, b: f64, t: f64| {
+        3.0 * a * (1.0 - t) * (1.0 - t) * t + 3.0 * b * (1.0 - t) * t * t + t * t * t
+    };
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
     let mut t = x;
     for _ in 0..40 {
@@ -170,7 +172,11 @@ fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
         if (cx - x).abs() < 1e-7 {
             break;
         }
-        if cx < x { lo = t } else { hi = t }
+        if cx < x {
+            lo = t
+        } else {
+            hi = t
+        }
         t = (lo + hi) / 2.0;
     }
     at(y1, y2, t)

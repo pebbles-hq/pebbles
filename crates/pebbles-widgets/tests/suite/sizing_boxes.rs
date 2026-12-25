@@ -10,8 +10,8 @@ use pebbles_render::{
     TextEnv,
 };
 use pebbles_widgets::{
-    SizedBox, View, column, container, fitted_box, fractionally_sized_box, intrinsic_height, intrinsic_width,
-    expanded, limited_box, overflow_box, row, text, wrap,
+    SizedBox, View, column, container, expanded, fitted_box, fractionally_sized_box, intrinsic_height,
+    intrinsic_width, limited_box, overflow_box, row, text, wrap,
 };
 
 fn probe_size<T: pebbles_render::RenderObject>(ui: &Ui) -> Size {
@@ -126,10 +126,14 @@ fn fractionally_sized_box_keeps_its_fraction_under_a_tight_parent() {
             palette::WHITE,
             component(|| {
                 column(vec![
-                    pebbles_widgets::sized_box(fractionally_sized_box(text("x".to_string())).width_factor(0.72).alignment(Alignment::CENTER_LEFT))
-                        .width(200.0)
-                        .height(8.0)
-                        .into_widget(),
+                    pebbles_widgets::sized_box(
+                        fractionally_sized_box(text("x".to_string()))
+                            .width_factor(0.72)
+                            .alignment(Alignment::CENTER_LEFT),
+                    )
+                    .width(200.0)
+                    .height(8.0)
+                    .into_widget(),
                 ])
             }),
         )
@@ -137,7 +141,11 @@ fn fractionally_sized_box_keeps_its_fraction_under_a_tight_parent() {
     );
     ui.layout(&mut env, Size::new(300.0, 200.0));
     assert_eq!(probe_size::<RenderFractionallySizedBox>(&ui), Size::new(200.0, 8.0));
-    assert!((probe_size::<RenderParagraph>(&ui).width - 144.0).abs() < 1e-6, "{:?}", probe_size::<RenderParagraph>(&ui));
+    assert!(
+        (probe_size::<RenderParagraph>(&ui).width - 144.0).abs() < 1e-6,
+        "{:?}",
+        probe_size::<RenderParagraph>(&ui)
+    );
 }
 
 #[test]
@@ -235,11 +243,15 @@ fn intrinsic_height_of_a_row_of_expanded_texts_uses_each_childs_share() {
         View::new(
             palette::WHITE,
             component(|| {
-                let long = "A front end in the browser; data from an API, optionally one made here.".to_string();
+                let long =
+                    "A front end in the browser; data from an API, optionally one made here.".to_string();
                 column(vec![
                     intrinsic_height(
-                        row(vec![expanded(text(long.clone())).into_widget(), expanded(text("Short".to_string())).into_widget()])
-                            .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Stretch),
+                        row(vec![
+                            expanded(text(long.clone())).into_widget(),
+                            expanded(text("Short".to_string())).into_widget(),
+                        ])
+                        .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Stretch),
                     )
                     .into_widget(),
                 ])
@@ -250,7 +262,10 @@ fn intrinsic_height_of_a_row_of_expanded_texts_uses_each_childs_share() {
     ui.layout(&mut env, Size::new(200.0, 300.0));
     let h = probe_size::<RenderIntrinsicHeight>(&ui).height;
     let one_line = 20.0;
-    assert!(h > 2.5 * one_line, "the long text wraps in its 100 px share, so the row is several lines tall: {h}");
+    assert!(
+        h > 2.5 * one_line,
+        "the long text wraps in its 100 px share, so the row is several lines tall: {h}"
+    );
 }
 
 /// A child with no intrinsic extent (a Wrap) is laid out by the box protocol: it used to be tightened to an unbounded height and collapse to 0.
@@ -261,7 +276,12 @@ fn intrinsic_height_over_a_child_without_an_intrinsic_keeps_its_height() {
     ui.mount_root(
         View::new(
             palette::WHITE,
-            component(|| column(vec![intrinsic_height(wrap(vec![SizedBox::exact(40.0, 30.0, container()).into_widget()])).into_widget()])),
+            component(|| {
+                column(vec![
+                    intrinsic_height(wrap(vec![SizedBox::exact(40.0, 30.0, container()).into_widget()]))
+                        .into_widget(),
+                ])
+            }),
         )
         .into_widget(),
     );

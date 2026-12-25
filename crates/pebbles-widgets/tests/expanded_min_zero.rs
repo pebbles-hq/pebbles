@@ -7,7 +7,12 @@ use pebbles_testing::Harness;
 use pebbles_widgets::*;
 
 fn page(item: Expanded) -> AnyWidget {
-    row(children![sized_box(spacer()).width(40.0).height(30.0), item, sized_box(text("after")).width(10.0).height(20.0)]).into_widget()
+    row(children![
+        sized_box(spacer()).width(40.0).height(30.0),
+        item,
+        sized_box(text("after")).width(10.0).height(20.0)
+    ])
+    .into_widget()
 }
 
 fn wide() -> Column {
@@ -26,7 +31,10 @@ fn after_x(mount: fn() -> AnyWidget) -> f64 {
 #[test]
 fn min_zero_item_takes_its_share() {
     let x = after_x(|| page(expanded(wide()).min_zero()));
-    assert!((x - 290.0).abs() < 0.5, "a min-width: 0 item takes the 250 px left, so the last box starts at 290: {x}");
+    assert!(
+        (x - 290.0).abs() < 0.5,
+        "a min-width: 0 item takes the 250 px left, so the last box starts at 290: {x}"
+    );
 }
 
 #[test]

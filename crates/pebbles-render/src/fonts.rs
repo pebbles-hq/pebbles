@@ -71,7 +71,10 @@ fn runtime_fonts() -> &'static RwLock<Vec<std::sync::Arc<Vec<u8>>>> {
 /// are owned (kept for the process lifetime: fonts are few), and each window's text environment picks them up on its next
 /// `poll_fonts`; wake the UI after calling this (set a signal) so a frame runs. Bytes that aren't a font are ignored then.
 pub fn register_runtime_font(bytes: Vec<u8>) {
-    runtime_fonts().write().expect("runtime-font registry lock poisoned (a prior panic held it)").push(std::sync::Arc::new(bytes));
+    runtime_fonts()
+        .write()
+        .expect("runtime-font registry lock poisoned (a prior panic held it)")
+        .push(std::sync::Arc::new(bytes));
 }
 
 /// The family names a font file declares (empty when the bytes aren't a TrueType/OpenType font): what
@@ -86,7 +89,13 @@ pub fn font_family_names(bytes: &[u8]) -> Vec<String> {
 
 /// The runtime fonts from index `from` on (the caller remembers how many it has merged).
 pub(crate) fn runtime_fonts_from(from: usize) -> Vec<std::sync::Arc<Vec<u8>>> {
-    runtime_fonts().read().expect("runtime-font registry lock poisoned (a prior panic held it)").iter().skip(from).cloned().collect()
+    runtime_fonts()
+        .read()
+        .expect("runtime-font registry lock poisoned (a prior panic held it)")
+        .iter()
+        .skip(from)
+        .cloned()
+        .collect()
 }
 
 /// Last known family snapshot (built-ins first, then system families sorted).

@@ -46,7 +46,12 @@ impl ParentDataWidget for Expanded {
         self.child.take()
     }
     fn parent_data(&self) -> Box<dyn Any> {
-        Box::new(FlexParentData { flex: self.flex, fit: FlexFit::Tight, min_zero: self.min_zero, ..Default::default() })
+        Box::new(FlexParentData {
+            flex: self.flex,
+            fit: FlexFit::Tight,
+            min_zero: self.min_zero,
+            ..Default::default()
+        })
     }
 }
 

@@ -251,7 +251,10 @@ impl RenderObject for RenderTextField {
         // (the P5 editor contract). Colors are painted, never part of the key.
         let spec = TextStyleSpec::for_field(&self.style);
         // A single-line placeholder that doesn't fit ends in "…" instead of being cut mid-glyph.
-        let ellipsize = !self.multiline && self.text.is_empty() && self.preedit.is_empty() && constraints.has_bounded_width();
+        let ellipsize = !self.multiline
+            && self.text.is_empty()
+            && self.preedit.is_empty()
+            && constraints.has_bounded_width();
         let params = LayoutParams {
             width: if ellipsize { Some(constraints.max_width as f32) } else { max_advance },
             wrap: !ellipsize && max_advance.is_some(),

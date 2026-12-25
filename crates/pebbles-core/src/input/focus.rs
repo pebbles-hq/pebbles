@@ -619,7 +619,7 @@ mod focus_visible_tests {
         let node = FocusNode { window: 0, id: ElementId::default() };
         set_focus(Some(node.key()));
         note_pointer_press();
-        node.on_key_event(std::rc::Rc::new(|_| KeyEventResult::Handled));
+        node.on_key_event(Rc::new(|_| KeyEventResult::Handled));
         let down = crate::shortcuts::chord_event("Right").unwrap();
         assert_eq!(dispatch_key_event(&down), KeyEventResult::Handled);
         assert!(node.is_focus_visible(), "an arrow key handled by the node shows its ring");

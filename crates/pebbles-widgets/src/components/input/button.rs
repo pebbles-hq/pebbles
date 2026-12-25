@@ -313,8 +313,7 @@ fn interactive_bg(
     pr: f64,
 ) -> Option<Color> {
     let c = theme().colors;
-    let filled = override_color
-        || matches!(variant, ButtonVariant::Primary | ButtonVariant::Destructive);
+    let filled = override_color || matches!(variant, ButtonVariant::Primary | ButtonVariant::Destructive);
     if filled {
         let base = base_bg.unwrap_or(c.primary);
         let hover_c = mix(base, c.background, 0.14);
@@ -752,7 +751,9 @@ mod ghost_fill_tests {
     #[test]
     fn ghost_state_fill_keeps_its_own_alpha() {
         let (h, p) = (Color::new([0.2, 0.4, 0.6, 0.08]), Color::new([0.2, 0.4, 0.6, 0.14]));
-        let a = |hv, pr| interactive_bg(ButtonVariant::Ghost, None, false, Some((h, p)), hv, pr).map(|c| c.components[3]);
+        let a = |hv, pr| {
+            interactive_bg(ButtonVariant::Ghost, None, false, Some((h, p)), hv, pr).map(|c| c.components[3])
+        };
         assert_eq!(a(0.0, 0.0), None);
         assert!((a(1.0, 0.0).unwrap() - 0.08).abs() < 1e-6, "hover keeps the fill's alpha");
         assert!((a(1.0, 1.0).unwrap() - 0.14).abs() < 1e-6, "pressed uses the pressed fill's alpha");

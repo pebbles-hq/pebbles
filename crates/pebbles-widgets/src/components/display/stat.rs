@@ -113,7 +113,12 @@ impl IntoWidget for Stat {
                 said.push_str(&format!(" {}", self.helper));
             }
             col.push(gap_h(8.0).into_widget());
-            col.push(row(meta).cross_axis_alignment(CrossAxisAlignment::Center).main_axis_size(MainAxisSize::Min).into_widget());
+            col.push(
+                row(meta)
+                    .cross_axis_alignment(CrossAxisAlignment::Center)
+                    .main_axis_size(MainAxisSize::Min)
+                    .into_widget(),
+            );
         }
         let stretch = self.sparkline.is_some();
         if let Some(s) = self.sparkline {

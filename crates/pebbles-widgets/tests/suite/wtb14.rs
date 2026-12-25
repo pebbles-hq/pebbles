@@ -68,7 +68,10 @@ fn link_underlines_while_the_pointer_is_on_it() {
     h.frames(10);
     // The underline is drawn with the text (same box): hovering does not move or resize it.
     let hovered = h.size_of(h.find_all_text("Terms of service")[0]);
-    assert!((plain.width - hovered.width).abs() < 0.5 && (plain.height - hovered.height).abs() < 0.5, "{plain:?} {hovered:?}");
+    assert!(
+        (plain.width - hovered.width).abs() < 0.5 && (plain.height - hovered.height).abs() < 0.5,
+        "{plain:?} {hovered:?}"
+    );
 }
 
 // ----- SearchBar -----------------------------------------------------------------
@@ -94,18 +97,34 @@ fn search_bar_types_searches_on_enter_and_clears_with_its_button() {
     let mut h = start();
     h.mount(search_root);
     h.draw();
-    assert_eq!(node(&h, "Search orders").props.role, SemanticsRole::TextInput, "named by its placeholder for screen readers");
+    assert_eq!(
+        node(&h, "Search orders").props.role,
+        SemanticsRole::TextInput,
+        "named by its placeholder for screen readers"
+    );
     assert!(h.find_text("Search orders"), "the placeholder shows while it is empty");
     let field = node(&h, "Search orders").bounds;
     h.click(Offset::new(field.x0 + 60.0, (field.y0 + field.y1) / 2.0));
     h.ime("mug");
-    assert_eq!(CHANGED.with(|c| c.borrow().last().cloned()), Some("mug".to_string()), "every edit is reported");
+    assert_eq!(
+        CHANGED.with(|c| c.borrow().last().cloned()),
+        Some("mug".to_string()),
+        "every edit is reported"
+    );
     h.press("Enter");
-    assert_eq!(SEARCHED.with(|c| c.borrow().clone()), vec!["mug".to_string()], "Enter searches with the text");
+    assert_eq!(
+        SEARCHED.with(|c| c.borrow().clone()),
+        vec!["mug".to_string()],
+        "Enter searches with the text"
+    );
     // The clear button sits at the end while there is text.
     h.click(Offset::new(field.x1 - 16.0, (field.y0 + field.y1) / 2.0));
     h.frames(3);
-    assert_eq!(CHANGED.with(|c| c.borrow().last().cloned()), Some(String::new()), "the clear button empties it");
+    assert_eq!(
+        CHANGED.with(|c| c.borrow().last().cloned()),
+        Some(String::new()),
+        "the clear button empties it"
+    );
     assert!(h.find_text("Search orders"), "the placeholder is back");
 }
 
@@ -115,7 +134,13 @@ fn timeline_root() -> impl IntoWidget {
     column(vec![
         timeline()
             .label("Order history")
-            .item(timeline_item("Order placed").time("Mar 4").description("Card payment accepted.").tone(TimelineTone::Success).icon(tabler::SHOPPING_CART))
+            .item(
+                timeline_item("Order placed")
+                    .time("Mar 4")
+                    .description("Card payment accepted.")
+                    .tone(TimelineTone::Success)
+                    .icon(tabler::SHOPPING_CART),
+            )
             .item(timeline_item("Packed").time("Mar 5"))
             .item(timeline_item("Shipped").time("Mar 6").tone(TimelineTone::Info))
             .into_widget(),
@@ -132,11 +157,21 @@ fn timeline_is_a_list_of_events_in_order_with_the_line_between_them() {
     assert_eq!(list.props.role, SemanticsRole::List);
     let items = ["Order placed", "Packed", "Shipped"].map(|t| node(&h, t));
     assert!(items.iter().all(|n| n.props.role == SemanticsRole::ListItem), "one list item per event");
-    assert!(items[0].bounds.y1 <= items[1].bounds.y0 + 0.5 && items[1].bounds.y1 <= items[2].bounds.y0 + 0.5, "in order, one under the other");
+    assert!(
+        items[0].bounds.y1 <= items[1].bounds.y0 + 0.5 && items[1].bounds.y1 <= items[2].bounds.y0 + 0.5,
+        "in order, one under the other"
+    );
     // The first event: 2 + title row + 2 + description rows, plus the 20 before the next; the last has no space below.
-    assert!(items[0].bounds.height() > items[1].bounds.height(), "a description makes an event taller: {:?}", items.iter().map(|n| n.bounds).collect::<Vec<_>>());
+    assert!(
+        items[0].bounds.height() > items[1].bounds.height(),
+        "a description makes an event taller: {:?}",
+        items.iter().map(|n| n.bounds).collect::<Vec<_>>()
+    );
     assert!(items[1].bounds.height() >= 44.0, "the 24 marker and the 20 gap: {}", items[1].bounds.height());
-    assert!(items[2].bounds.height() >= 24.0 && items[2].bounds.height() < items[1].bounds.height(), "the last event has no line and no gap below it");
+    assert!(
+        items[2].bounds.height() >= 24.0 && items[2].bounds.height() < items[1].bounds.height(),
+        "the last event has no line and no gap below it"
+    );
     assert!(h.find_text("Mar 4") && h.find_text("Card payment accepted."));
     // Times are at the end of the title row: to the right of the title.
     let title = h.ui.render_tree().absolute_offset(h.find_all_text("Packed")[0]);

@@ -82,13 +82,19 @@ fn render(l: &Link) -> Element {
     let mut body = Container::new().child(label);
     if focused {
         // A foreground ring never moves the text (PB2).
-        body = body.foreground_decoration(BoxDecoration::new().radius(BorderRadius::all(2.0)).border(Border::new(c.ring, 2.0)));
+        body = body.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(2.0)).border(Border::new(c.ring, 2.0)),
+        );
     }
 
     if l.disabled {
-        return semantics(SemanticsRole::Link, l.label.clone(), GestureDetector::new(Opacity::new(0.55, body)).cursor(Cursor::NotAllowed))
-            .disabled(true)
-            .into_widget();
+        return semantics(
+            SemanticsRole::Link,
+            l.label.clone(),
+            GestureDetector::new(Opacity::new(0.55, body)).cursor(Cursor::NotAllowed),
+        )
+        .disabled(true)
+        .into_widget();
     }
 
     let activation: Rc<dyn Fn()> = match &l.on_click {

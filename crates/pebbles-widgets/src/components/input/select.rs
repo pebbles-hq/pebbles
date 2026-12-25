@@ -342,7 +342,12 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
                 .color(surface)
                 .border(Border::new(if dark { c.input } else { c.border }, theme().border_width))
                 .radius(BorderRadius::all(theme().radius))
-                .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, shadow), Offset::new(0.0, 8.0), 22.0, -4.0)),
+                .shadow(BoxShadow::new(
+                    Color::from_rgba8(0, 0, 0, shadow),
+                    Offset::new(0.0, 8.0),
+                    22.0,
+                    -4.0,
+                )),
         )
         .padding(theme().pad_all(4.0))
         .child(body)
@@ -370,6 +375,7 @@ struct MenuItemProps {
     pick: Rc<dyn Fn()>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn menu_item(
     label: String,
     icon: Option<IconData>,
@@ -380,8 +386,11 @@ fn menu_item(
     active: bool,
     pick: Rc<dyn Fn()>,
 ) -> AnyWidget {
-    component_props(render_menu_item, MenuItemProps { label, icon, selected, width, disabled, tag, active, pick })
-        .into_widget()
+    component_props(
+        render_menu_item,
+        MenuItemProps { label, icon, selected, width, disabled, tag, active, pick },
+    )
+    .into_widget()
 }
 
 fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
@@ -623,7 +632,11 @@ fn render_select(p: &Props) -> AnyWidget {
     let deco = crate::style::style()
         .background(c.input_background)
         .border(Border::new(
-            if open.get() { c.ring } else { crate::design::theme::hover_border(hovered.get(), c.input, c.foreground) },
+            if open.get() {
+                c.ring
+            } else {
+                crate::design::theme::hover_border(hovered.get(), c.input, c.foreground)
+            },
             theme().border_width,
         ))
         .radius_all(theme().radius)
@@ -642,15 +655,13 @@ fn render_select(p: &Props) -> AnyWidget {
         .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || hovered.set(false))
-        .on_tap(
-        action_event(move |e: PointerEvent| {
+        .on_tap(action_event(move |e: PointerEvent| {
             // Pointer open uses the live click rect (most precise); keyboard open uses
             // the probe-reported rect below.
             let trigger_left = e.global.x - e.position.x;
             let trigger_top = e.global.y - e.position.y;
             open_menu(trigger_left, trigger_top);
-        }),
-    );
+        }));
 
     // Accessibility: a combo box announcing its name + current value.
     let name = label.clone();

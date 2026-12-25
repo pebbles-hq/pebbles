@@ -161,7 +161,10 @@ impl ExplorerMenuItem {
     }
     /// A full-colour leading icon chosen per click (e.g. by the folder right-clicked); `None` falls back to [`icon`](Self::icon).
     #[must_use]
-    pub fn icon_image_with(mut self, f: impl Fn(&MenuTarget) -> Option<pebbles_render::Image> + 'static) -> Self {
+    pub fn icon_image_with(
+        mut self,
+        f: impl Fn(&MenuTarget) -> Option<pebbles_render::Image> + 'static,
+    ) -> Self {
         self.image = Some(Rc::new(f));
         self
     }
@@ -552,9 +555,6 @@ impl FileExplorer {
             }
             if let Some(ic) = it.icon {
                 mi = mi.icon(ic);
-            }
-            if let Some(img) = it.image.as_ref().and_then(|f| f(&t)) {
-                mi = mi.icon_image(img);
             }
             if let Some(img) = it.image.as_ref().and_then(|f| f(&t)) {
                 mi = mi.icon_image(img);

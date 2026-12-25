@@ -47,8 +47,8 @@ pub use direction::{set_text_direction, text_direction};
 pub use inspect::{InspectNode, format_chain, inspect_at};
 // (Image = peniko ImageBrush)
 pub use fonts::{
-    BUILTIN_FAMILIES, available_families, builtin_families, builtin_fonts, font_family_names, has_family, is_builtin,
-    register_runtime_font, register_user_font,
+    BUILTIN_FAMILIES, available_families, builtin_families, builtin_fonts, font_family_names, has_family,
+    is_builtin, register_runtime_font, register_user_font,
 };
 pub use object::{HitBehavior, RenderObject, SemanticsFlag};
 pub use objects::{

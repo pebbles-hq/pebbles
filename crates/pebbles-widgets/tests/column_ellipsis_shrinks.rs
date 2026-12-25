@@ -15,7 +15,11 @@ fn expanded_column_of_ellipsis_text_shrinks_to_its_slot() {
             expanded(
                 column(children![
                     text("Title").max_lines(1),
-                    text("A very long subtitle that cannot possibly fit in the room that is left of this row").max_lines(1).ellipsis(),
+                    text(
+                        "A very long subtitle that cannot possibly fit in the room that is left of this row"
+                    )
+                    .max_lines(1)
+                    .ellipsis(),
                 ])
                 .cross_axis_alignment(CrossAxisAlignment::Start)
                 .main_axis_size(MainAxisSize::Min)
@@ -24,7 +28,10 @@ fn expanded_column_of_ellipsis_text_shrinks_to_its_slot() {
         .into_widget()
     });
     h.draw();
-    let sub = *h.find_all_text("A very long subtitle that cannot possibly fit in the room that is left of this row").first().expect("subtitle");
+    let sub = *h
+        .find_all_text("A very long subtitle that cannot possibly fit in the room that is left of this row")
+        .first()
+        .expect("subtitle");
     let o = h.ui.render_tree().absolute_offset(sub);
     let s = h.size_of(sub);
     assert!(o.x + s.width <= 300.5, "subtitle ends inside the 300 px row: x={} w={}", o.x, s.width);

@@ -138,6 +138,9 @@ impl IntoWidget for Form {
                 .main_axis_size(MainAxisSize::Max)
                 .into_widget(),
         );
-        column(col).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min).into_widget()
+        column(col)
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .main_axis_size(MainAxisSize::Min)
+            .into_widget()
     }
 }

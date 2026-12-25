@@ -12,9 +12,7 @@ use pebbles_render::{BorderRadius, BoxDecoration, IconData, SemanticsRole};
 
 use crate::components::icon;
 use crate::theme::theme;
-use crate::widgets::{
-    Container, column, expanded, gap_h, gap_w, positioned, row, semantics, stack, text,
-};
+use crate::widgets::{Container, column, expanded, gap_h, gap_w, positioned, row, semantics, stack, text};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 
 /// The colour of an event's marker.
@@ -39,7 +37,13 @@ pub struct TimelineItem {
 }
 
 pub fn timeline_item(title: impl Into<String>) -> TimelineItem {
-    TimelineItem { title: title.into(), time: String::new(), description: String::new(), icon: None, tone: TimelineTone::Neutral }
+    TimelineItem {
+        title: title.into(),
+        time: String::new(),
+        description: String::new(),
+        icon: None,
+        tone: TimelineTone::Neutral,
+    }
 }
 
 impl TimelineItem {
@@ -93,9 +97,14 @@ impl Timeline {
 impl IntoWidget for Timeline {
     fn into_widget(self) -> AnyWidget {
         let n = self.items.len();
-        let rows: Vec<AnyWidget> = self.items.into_iter().enumerate().map(|(i, it)| event(it, i + 1 == n)).collect();
-        semantics(SemanticsRole::List, self.label, column(rows).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min))
-            .into_widget()
+        let rows: Vec<AnyWidget> =
+            self.items.into_iter().enumerate().map(|(i, it)| event(it, i + 1 == n)).collect();
+        semantics(
+            SemanticsRole::List,
+            self.label,
+            column(rows).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min),
+        )
+        .into_widget()
     }
 }
 
@@ -121,15 +130,22 @@ fn event(it: TimelineItem, last: bool) -> AnyWidget {
             .width(24.0)
             .height(24.0)
             .alignment(Alignment::CENTER)
-            .child(Container::new().width(10.0).height(10.0).decoration(BoxDecoration::new().color(tone).radius(BorderRadius::all(5.0))))
+            .child(
+                Container::new()
+                    .width(10.0)
+                    .height(10.0)
+                    .decoration(BoxDecoration::new().color(tone).radius(BorderRadius::all(5.0))),
+            )
             .into_widget(),
     };
-    let mut head: Vec<AnyWidget> = vec![expanded(text(it.title.clone()).size(14.0).semibold().color(c.foreground)).into_widget()];
+    let mut head: Vec<AnyWidget> =
+        vec![expanded(text(it.title.clone()).size(14.0).semibold().color(c.foreground)).into_widget()];
     if !it.time.is_empty() {
         head.push(gap_w(12.0).into_widget());
         head.push(text(it.time).size(12.0).color(c.muted_foreground).into_widget());
     }
-    let mut body: Vec<AnyWidget> = vec![row(head).cross_axis_alignment(CrossAxisAlignment::Center).into_widget()];
+    let mut body: Vec<AnyWidget> =
+        vec![row(head).cross_axis_alignment(CrossAxisAlignment::Center).into_widget()];
     if !it.description.is_empty() {
         body.push(gap_h(2.0).into_widget());
         body.push(text(it.description).size(14.0).color(c.muted_foreground).into_widget());
@@ -137,23 +153,27 @@ fn event(it: TimelineItem, last: bool) -> AnyWidget {
     let content = row(vec![
         marker,
         gap_w(12.0).into_widget(),
-        expanded(
-            Container::new()
-                .padding(EdgeInsets::only(0.0, 2.0, 0.0, 0.0))
-                .child(column(body).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min)),
-        )
+        expanded(Container::new().padding(EdgeInsets::only(0.0, 2.0, 0.0, 0.0)).child(
+            column(body).cross_axis_alignment(CrossAxisAlignment::Stretch).main_axis_size(MainAxisSize::Min),
+        ))
         .into_widget(),
     ])
     .cross_axis_alignment(CrossAxisAlignment::Start);
     // 20 px of space under every event but the last, inside the item (the line runs through it).
-    let content = Container::new().padding(EdgeInsets::only(0.0, 0.0, 0.0, if last { 0.0 } else { 20.0 })).child(content);
+    let content = Container::new()
+        .padding(EdgeInsets::only(0.0, 0.0, 0.0, if last { 0.0 } else { 20.0 }))
+        .child(content);
     // The line to the next event runs from under the marker to the bottom of the event (the stack is as tall as the row).
     let item: AnyWidget = if last {
         content.into_widget()
     } else {
         stack(vec![
             content.into_widget(),
-            positioned(Container::new().width(2.0).color(c.border)).left(11.0).top(24.0).bottom(0.0).into_widget(),
+            positioned(Container::new().width(2.0).color(c.border))
+                .left(11.0)
+                .top(24.0)
+                .bottom(0.0)
+                .into_widget(),
         ])
         .into_widget()
     };

@@ -103,11 +103,16 @@ fn select_escape_dismisses_without_picking() {
 fn current_root() -> impl IntoWidget {
     OverlayHost::wrap(
         column(vec![
-            select([select_item("Apple"), select_item("Banana").tag("Preview"), select_item("Cherry").tag("Soon").disabled(true), select_item("Date")])
-                .width(220.0)
-                .value(1)
-                .on_changed(|i, l| PICKED.with(|p| *p.borrow_mut() = Some((i, l.to_string()))))
-                .into_widget(),
+            select([
+                select_item("Apple"),
+                select_item("Banana").tag("Preview"),
+                select_item("Cherry").tag("Soon").disabled(true),
+                select_item("Date"),
+            ])
+            .width(220.0)
+            .value(1)
+            .on_changed(|i, l| PICKED.with(|p| *p.borrow_mut() = Some((i, l.to_string()))))
+            .into_widget(),
         ])
         .cross_axis_alignment(CrossAxisAlignment::Stretch),
     )

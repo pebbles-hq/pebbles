@@ -49,10 +49,18 @@ impl IntoWidget for Region {
             BoxDecoration::new().border(Border::only(s(top), s(right), s(bottom), s(left)))
         };
         let (pad, deco, name) = match self.area {
-            RegionArea::Header => (EdgeInsets::symmetric(16.0, 10.0), rule(false, false, true, false), "Header"),
-            RegionArea::Footer => (EdgeInsets::symmetric(16.0, 10.0), rule(true, false, false, false), "Footer"),
-            RegionArea::Bottom => (EdgeInsets::symmetric(16.0, 10.0), rule(true, false, false, false), "Bottom"),
-            RegionArea::Sidebar => (EdgeInsets::all(8.0), rule(false, true, false, false).color(c.card), "Sidebar"),
+            RegionArea::Header => {
+                (EdgeInsets::symmetric(16.0, 10.0), rule(false, false, true, false), "Header")
+            }
+            RegionArea::Footer => {
+                (EdgeInsets::symmetric(16.0, 10.0), rule(true, false, false, false), "Footer")
+            }
+            RegionArea::Bottom => {
+                (EdgeInsets::symmetric(16.0, 10.0), rule(true, false, false, false), "Bottom")
+            }
+            RegionArea::Sidebar => {
+                (EdgeInsets::all(8.0), rule(false, true, false, false).color(c.card), "Sidebar")
+            }
             RegionArea::Aside => (EdgeInsets::all(16.0), rule(false, false, false, true), "Aside"),
             RegionArea::Main => (EdgeInsets::all(16.0), BoxDecoration::new(), "Main"),
         };

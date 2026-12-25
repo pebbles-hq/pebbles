@@ -120,7 +120,8 @@ fn render(p: &Rating) -> AnyWidget {
     let mut stars: Vec<AnyWidget> = Vec::with_capacity(max);
     for i in 0..max {
         let fill = (shown - i as f64).clamp(0.0, 1.0);
-        let mut layers: Vec<AnyWidget> = vec![icon(tabler::STAR).size(px).color(c.muted_foreground).into_widget()];
+        let mut layers: Vec<AnyWidget> =
+            vec![icon(tabler::STAR).size(px).color(c.muted_foreground).into_widget()];
         if fill >= 0.75 || (!p.allow_half && fill >= 0.5) {
             layers.push(icon(tabler::filled::STAR).size(px).color(c.warning).into_widget());
         } else if p.allow_half && fill >= 0.25 {
@@ -143,17 +144,24 @@ fn render(p: &Rating) -> AnyWidget {
         });
     }
     // A 2px frame that only shows its ring colour while keyboard focus is on the row.
-    let ring = if input && node.is_focus_visible() { c.ring } else { pebbles_foundation::palette::TRANSPARENT };
+    let ring =
+        if input && node.is_focus_visible() { c.ring } else { pebbles_foundation::palette::TRANSPARENT };
     let mut body = Container::new()
         .padding(pebbles_foundation::EdgeInsets::all(2.0))
         .decoration(BoxDecoration::new().border(Border::new(ring, 2.0)).radius(BorderRadius::all(4.0)))
         .child(row(stars))
         .into_widget();
     if p.disabled {
-        body = GestureDetector::new(crate::widgets::Opacity::new(0.55, body)).cursor(Cursor::NotAllowed).into_widget();
+        body = GestureDetector::new(crate::widgets::Opacity::new(0.55, body))
+            .cursor(Cursor::NotAllowed)
+            .into_widget();
     }
     let name = if p.label.is_empty() { "Rating".to_string() } else { p.label.clone() };
-    let text = if p.allow_half { format!("{value} out of {max}") } else { format!("{} out of {max}", value.round()) };
+    let text = if p.allow_half {
+        format!("{value} out of {max}")
+    } else {
+        format!("{} out of {max}", value.round())
+    };
     let role = if input { SemanticsRole::Slider } else { SemanticsRole::Image };
     crate::widgets::semantics(role, name, body).value(text).disabled(p.disabled).into_widget()
 }

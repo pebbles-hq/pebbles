@@ -10,8 +10,8 @@ use pebbles_render::{RenderParagraph, SemanticsNode, SemanticsRole};
 use pebbles_testing::Harness;
 use pebbles_widgets::theme::{Theme, ThemeMode, set_theme, set_theme_mode, theme_mode};
 use pebbles_widgets::{
-    RegionArea, Trend, column, field, form, number_stepper, rating, region, segmented, stat, text, text_field,
-    theme_switcher,
+    RegionArea, Trend, column, field, form, number_stepper, rating, region, segmented, stat, text,
+    text_field, theme_switcher,
 };
 
 thread_local! {
@@ -156,13 +156,10 @@ fn number_stepper_decimals_do_not_drift() {
 
 fn segmented_root() -> impl IntoWidget {
     let v = create_signal("Week".to_string());
-    segmented(["Day", "Week", "Month"])
-        .label("Range")
-        .value(v.get())
-        .on_changed(move |s| {
-            PICKED.with(|p| *p.borrow_mut() = s.to_string());
-            v.set(s.to_string());
-        })
+    segmented(["Day", "Week", "Month"]).label("Range").value(v.get()).on_changed(move |s| {
+        PICKED.with(|p| *p.borrow_mut() = s.to_string());
+        v.set(s.to_string());
+    })
 }
 
 #[test]

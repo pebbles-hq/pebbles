@@ -8,7 +8,10 @@ use pebbles_testing::Harness;
 use pebbles_widgets::{ButtonVariant, Theme, align, button, select, set_theme, text_field};
 
 fn decorated(h: &Harness) -> Vec<pebbles_render::BoxDecoration> {
-    h.find_all::<RenderDecoratedBox>().into_iter().map(|id| h.object::<RenderDecoratedBox>(id).decoration.clone()).collect()
+    h.find_all::<RenderDecoratedBox>()
+        .into_iter()
+        .map(|id| h.object::<RenderDecoratedBox>(id).decoration.clone())
+        .collect()
 }
 
 #[test]
@@ -33,10 +36,7 @@ fn field_select_and_secondary_button_use_the_input_tokens() {
     assert!(decorated(&h).iter().any(|d| d.color == Some(palette::BLUE)), "select fill");
 
     let mut h = Harness::new().window(300.0, 200.0);
-    h.mount_widget(align(
-        Alignment::TOP_LEFT,
-        button("Go").variant(ButtonVariant::Secondary).into_widget(),
-    ));
+    h.mount_widget(align(Alignment::TOP_LEFT, button("Go").variant(ButtonVariant::Secondary).into_widget()));
     h.draw();
     let b = decorated(&h).into_iter().find(|d| d.border.is_some()).expect("secondary is outlined");
     assert!(b.color.is_none_or(|c| c.components[3] < 0.01), "secondary fill is transparent");

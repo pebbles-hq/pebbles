@@ -501,8 +501,14 @@ impl RenderObject for RenderFlex {
         // The cross extent of a flex with room to share (a row's height, given its width): each flexible child is
         // asked at ITS share of the main extent, not at the whole of it (Flutter's RenderFlex._getIntrinsicSize),
         // so a row of Expanded wrapping texts reports the height they take at their own width.
-        if !main && cross_extent.is_finite() && children.iter().any(|&c| cx.child_parent_data::<FlexParentData>(c).is_some_and(|d| d.flex > 0.0)) {
-            let (mut inflexible, mut total_flex, mut acc) = ((count - 1.0).max(0.0) * self.spacing.max(0.0), 0.0_f64, 0.0_f64);
+        if !main
+            && cross_extent.is_finite()
+            && children
+                .iter()
+                .any(|&c| cx.child_parent_data::<FlexParentData>(c).is_some_and(|d| d.flex > 0.0))
+        {
+            let (mut inflexible, mut total_flex, mut acc) =
+                ((count - 1.0).max(0.0) * self.spacing.max(0.0), 0.0_f64, 0.0_f64);
             for &child in children.iter() {
                 let data = cx.child_parent_data::<FlexParentData>(child).copied().unwrap_or_default();
                 if data.flex > 0.0 {

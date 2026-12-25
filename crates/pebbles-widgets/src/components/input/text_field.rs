@@ -1051,8 +1051,14 @@ fn render_field(p: &Props) -> AnyWidget {
     } else {
         // Border: destructive when in error, else input→ring cross-fade on focus.
         let fr = animated(if focused { 1.0 } else { 0.0 }, 0.14);
-        let (border_color, border_w) =
-            if has_error { (c.destructive, 1.5) } else { (mix(hover_border(hovered.get() && !disabled, c.input, c.foreground), c.ring, fr as f32), 1.0 + fr) };
+        let (border_color, border_w) = if has_error {
+            (c.destructive, 1.5)
+        } else {
+            (
+                mix(hover_border(hovered.get() && !disabled, c.input, c.foreground), c.ring, fr as f32),
+                1.0 + fr,
+            )
+        };
         let bg = if disabled { c.muted } else { c.input_background };
         // Height + padding follow the design language: compact fields are short &
         // tight, material roomy — and the single-line height matches every other

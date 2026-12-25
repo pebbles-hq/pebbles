@@ -15,6 +15,9 @@ use crate::components::toggle_group_labels;
 use crate::theme::ControlSize;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 
+/// A handler that gets the text.
+type TextCallback = Rc<dyn Fn(&str)>;
+
 /// Build with [`segmented`].
 pub struct Segmented {
     options: Vec<String>,
@@ -22,7 +25,7 @@ pub struct Segmented {
     label: String,
     size: ControlSize,
     disabled: bool,
-    on_changed: Option<Rc<dyn Fn(&str)>>,
+    on_changed: Option<TextCallback>,
 }
 
 pub fn segmented<I, S>(options: I) -> Segmented

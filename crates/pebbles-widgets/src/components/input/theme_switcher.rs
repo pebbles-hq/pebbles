@@ -4,8 +4,8 @@
 //! (Pebbles has one palette pair, so there is no theme *list*; a host with several
 //! themes adds its own `select` beside it.)
 
-use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::component_props;
+use pebbles_core::widget::{AnyWidget, IntoWidget};
 
 use crate::components::segmented;
 use crate::theme::{ControlSize, ThemeMode, set_theme_mode, theme_mode};

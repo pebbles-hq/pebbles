@@ -181,13 +181,24 @@ fn render(p: &NumberStepper) -> AnyWidget {
         col.push(text(p.label.clone()).size(13.5).weight(500.0).color(c.foreground).into_widget());
         col.push(gap_h(7.0).into_widget());
     }
-    col.push(row(vec![dec.into_widget(), gap_w(6.0).into_widget(), field.into_widget(), gap_w(6.0).into_widget(), inc.into_widget()])
+    col.push(
+        row(vec![
+            dec.into_widget(),
+            gap_w(6.0).into_widget(),
+            field.into_widget(),
+            gap_w(6.0).into_widget(),
+            inc.into_widget(),
+        ])
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .main_axis_size(MainAxisSize::Min)
-        .into_widget());
+        .into_widget(),
+    );
     if !p.helper.is_empty() {
         col.push(gap_h(6.0).into_widget());
         col.push(text(p.helper.clone()).size(12.5).color(c.muted_foreground).into_widget());
     }
-    column(col).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min).into_widget()
+    column(col)
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .main_axis_size(MainAxisSize::Min)
+        .into_widget()
 }

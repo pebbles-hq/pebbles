@@ -290,10 +290,13 @@ pub(crate) struct MenuWidths {
 
 impl MenuWidths {
     pub(crate) fn of(entries: &[MenuEntry]) -> Self {
-        let gutter = if entries
-            .iter()
-            .any(|e| matches!(e, MenuEntry::Item(MenuItem { icon: Some(_), .. } | MenuItem { image: Some(_), .. }) | MenuEntry::Check { .. }))
-        {
+        let gutter = if entries.iter().any(|e| {
+            matches!(
+                e,
+                MenuEntry::Item(MenuItem { icon: Some(_), .. } | MenuItem { image: Some(_), .. })
+                    | MenuEntry::Check { .. }
+            )
+        }) {
             24.0
         } else {
             0.0
@@ -913,10 +916,14 @@ impl RebuildableMenu {
         let inner = width - 8.0;
         // If any row carries an icon or is a checkbox, reserve the leading gutter on
         // every row so labels line up.
-        let reserve = self
-            .entries
-            .iter()
-            .any(|e| matches!(e, BpEntry::Item { icon: Some(_), .. } | BpEntry::Item { image: Some(_), .. } | BpEntry::Check { .. }));
+        let reserve = self.entries.iter().any(|e| {
+            matches!(
+                e,
+                BpEntry::Item { icon: Some(_), .. }
+                    | BpEntry::Item { image: Some(_), .. }
+                    | BpEntry::Check { .. }
+            )
+        });
         let mut kids: Vec<AnyWidget> = Vec::new();
         let mut row_idx = 0usize;
         let mut sub_idx = 0usize;
@@ -1114,7 +1121,11 @@ fn render_action_row(p: &ActionRowProps) -> AnyWidget {
     // so all rows in a menu align even when only some have a glyph.
     let leading: AnyWidget = match (p.leading_check, p.icon) {
         (Some(true), _) => icon(IconKind::Check).size(15.0).color(fg).into_widget(),
-        (None, _) if p.image.is_some() => Container::new().width(15.0).height(15.0).decoration(BoxDecoration::new().image(p.image.clone().unwrap())).into_widget(),
+        (None, _) if p.image.is_some() => Container::new()
+            .width(15.0)
+            .height(15.0)
+            .decoration(BoxDecoration::new().image(p.image.clone().unwrap()))
+            .into_widget(),
         (None, Some(ic)) => icon(ic).size(15.0).color(fg).into_widget(),
         _ => gap_h(0.0).into_widget(),
     };
