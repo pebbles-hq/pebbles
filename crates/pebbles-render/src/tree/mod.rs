@@ -477,15 +477,11 @@ impl RenderTree {
                         }
                     } else {
                         let node = &self.nodes[id];
-                        let origin = self.absolute_offset(id);
                         out.push(crate::SemanticsNode {
                             id: node.source.unwrap_or_else(|| Self::synth_id(synth)),
                             props: crate::SemanticsProps::new(crate::SemanticsRole::Label, "")
                                 .description(desc),
-                            bounds: Rect::from_origin_size(
-                                (origin.x, origin.y),
-                                (node.size.width, node.size.height),
-                            ),
+                            bounds: self.absolute_rect(id),
                         });
                     }
                 }
@@ -497,13 +493,8 @@ impl RenderTree {
 
         let node = &self.nodes[id];
         if let Some(props) = &node.semantics {
-            let origin = self.absolute_offset(id);
             let nid = node.source.unwrap_or_else(|| Self::synth_id(synth));
-            out.push(crate::SemanticsNode {
-                id: nid,
-                props: props.clone(),
-                bounds: Rect::from_origin_size((origin.x, origin.y), (node.size.width, node.size.height)),
-            });
+            out.push(crate::SemanticsNode { id: nid, props: props.clone(), bounds: self.absolute_rect(id) });
         }
         self.collect_semantics_children(id, out, synth);
     }
@@ -532,7 +523,6 @@ impl RenderTree {
             return None;
         }
         let node = &self.nodes[id];
-        let origin = self.absolute_offset(id);
         let nid = node.source.unwrap_or_else(|| Self::synth_id(synth));
         Some(crate::SemanticsNode {
             id: nid,
@@ -544,7 +534,7 @@ impl RenderTree {
                 disabled,
                 description: None,
             },
-            bounds: Rect::from_origin_size((origin.x, origin.y), (node.size.width, node.size.height)),
+            bounds: self.absolute_rect(id),
         })
     }
 

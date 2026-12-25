@@ -4,13 +4,13 @@
 //! headlessly — no screen reader or platform needed to prove the tree is correct.
 
 use pebbles_core::{IntoWidget, Ui, component};
-use pebbles_foundation::{Size, palette};
+use pebbles_foundation::{Alignment, MainAxisSize, Rect, Size, palette};
 use pebbles_render::{SemanticsRole, TextEnv};
 use pebbles_testing::draw_frame as frame;
 use pebbles_widgets::components::{TabsVariant, list_tile, progress, tabs};
 use pebbles_widgets::{
-    ListView, OverlayHost, View, block_semantics, button, checkbox, column, container, exclude_semantics,
-    merge_semantics, select, semantics, slider, stack, switch, text, text_field,
+    ListView, OverlayHost, SizedBox, Transform, View, block_semantics, button, checkbox, column, container,
+    exclude_semantics, merge_semantics, select, semantics, slider, stack, switch, text, text_field,
 };
 
 fn root() -> impl IntoWidget {
@@ -299,4 +299,38 @@ fn an_open_modal_blocks_the_page_semantics_behind_it() {
     );
     assert!(tree.iter().any(|n| n.props.role == SemanticsRole::Dialog), "the modal itself is announced");
     assert!(tree.iter().any(|n| n.props.label == "Inside Modal"), "the modal's own content is announced");
+}
+
+// --- bounds under ancestor transforms ---------------------------------------
+
+fn transformed() -> impl IntoWidget {
+    // A 100x40 area scaled 2x about its top-left, then shifted: it paints at (30, 20)..(230, 100).
+    let button = semantics(SemanticsRole::Button, "Scaled", SizedBox::new(Some(100.0), Some(40.0), None));
+    let merged = merge_semantics(semantics(
+        SemanticsRole::Label,
+        "Merged",
+        SizedBox::new(Some(100.0), Some(40.0), None),
+    ));
+    let inner = column(vec![button.into_widget(), merged.into_widget()])
+        .main_axis_size(MainAxisSize::Min)
+        .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Start);
+    column(vec![
+        Transform::translate(30.0, 20.0, Transform::scale(2.0, inner).alignment(Alignment::TOP_LEFT))
+            .alignment(Alignment::TOP_LEFT)
+            .into_widget(),
+    ])
+    .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Start)
+}
+
+#[test]
+fn bounds_include_ancestor_transforms() {
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(View::new(palette::WHITE, component(transformed)).into_widget());
+    ui.layout(&mut env, Size::new(600.0, 400.0));
+
+    let tree = ui.render_tree().semantics_tree();
+    let bounds = |label: &str| tree.iter().find(|n| n.props.label == label).expect(label).bounds;
+    assert_eq!(bounds("Scaled"), Rect::new(30.0, 20.0, 230.0, 100.0));
+    assert_eq!(bounds("Merged"), Rect::new(30.0, 100.0, 230.0, 180.0));
 }
