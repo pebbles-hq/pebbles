@@ -16,5 +16,6 @@ pub use file_drop::{FileDropTarget, file_drop_target};
 pub use focus_scope::focus_scope;
 pub use gesture::{GestureDetector, gesture_detector};
 pub use interactive_viewer::{InteractiveViewer, interactive_viewer};
+pub(crate) use pointer_control::block_hover;
 pub use pointer_control::{PointerControl, absorb_pointer, ignore_pointer};
 pub use reorderable::{ReorderableListView, reorderable_list_view};

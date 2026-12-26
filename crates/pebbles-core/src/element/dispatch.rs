@@ -563,7 +563,7 @@ impl Ui {
     /// rebuilds); exit actions are stored on enter so they fire reliably even after
     /// the widget restyles itself. A pointer staying over the same widget is a no-op.
     pub fn dispatch_hover(&mut self, point: Offset) -> bool {
-        let hits = self.render.hit_test(point);
+        let hits = self.render.hover_test(point);
         // Every hover listener on the hit path, innermost first: (source, enter, exit, move).
         // Flutter's MouseTracker delivers enter/exit to each MouseRegion under the pointer,
         // not only the innermost, so an ancestor (a tooltip) still sees a hoverable child.
@@ -642,7 +642,7 @@ impl Ui {
         if self.scrollbar_at(point).is_some() {
             return None;
         }
-        let hits = self.render.hit_test(point);
+        let hits = self.render.hover_test(point);
         hits.iter()
             .rev()
             .find_map(|&rid| self.render.object_ref(rid).downcast_ref::<RenderPointerListener>()?.cursor)
