@@ -528,7 +528,8 @@ impl RenderObject for RenderParagraph {
                 let (layout, _) = self.layout_with(cx.text, params);
                 let (min, max) = cx.text.intrinsic_widths(&layout);
                 if cx.max_content {
-                    return Some(f64::from(max));
+                    // A hair more than the sum of the advances: at exactly that width, rounding wraps the last word.
+                    return Some(f64::from(max) + 0.01);
                 }
                 // One-line ellipsis text inside a container contributes its whole line (a multi-line one wraps).
                 let one_line = !self.style.soft_wrap || self.style.max_lines == Some(1);

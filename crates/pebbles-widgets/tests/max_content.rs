@@ -114,3 +114,95 @@ fn a_row_sums_its_childrens_max_content() {
     });
     assert!((row_w.unwrap() - a.unwrap() - 30.0).abs() < 0.5, "{row_w:?} {a:?}");
 }
+
+/// A text laid out at exactly its max-content width stays on its lines: no rounding hair makes it wrap.
+#[test]
+fn a_text_at_its_own_max_content_width_does_not_wrap() {
+    for size in [11.0, 12.0, 13.0, 14.0, 15.5, 16.0, 20.0, 28.0] {
+        for spacing in [0.0, 0.3, 1.2] {
+            for t in [
+                "Reference",
+                "req_01HZX4K7 8QWE",
+                "Something went wrong on our side",
+                "The quick brown fox, jumps over: the lazy dog",
+            ] {
+                let mut h = Harness::new().window(900.0, 400.0);
+                CASE.with(|c| c.set((t, size, spacing)));
+                h.mount(|| {
+                    let (t, size, spacing) = CASE.with(|c| c.get());
+                    AtOwn(vec![text(t).size(size).letter_spacing(spacing).into_widget()]).into_widget()
+                });
+                h.draw();
+                let (_, one, own) = SEEN.with(|s| *s.borrow());
+                assert_eq!(one, own, "{t:?} at {size} px, spacing {spacing}: one line and at its own width");
+            }
+        }
+    }
+}
+
+thread_local! {
+    static CASE: std::cell::Cell<(&'static str, f32, f32)> = const { std::cell::Cell::new(("", 0.0, 0.0)) };
+}
+
+/// Seen: (width, height unwrapped, height at the width).
+#[derive(Clone)]
+struct AtOwn(Vec<AnyWidget>);
+
+pebbles_core::render_widget!(AtOwn);
+
+impl RenderWidget for AtOwn {
+    fn create_render_object(&self) -> Box<dyn RenderObject> {
+        Box::new(RenderAtOwn)
+    }
+    fn update_render_object(&self, _: &mut dyn RenderObject) {}
+    fn take_children(&mut self) -> Vec<AnyWidget> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+struct RenderAtOwn;
+
+impl RenderObject for RenderAtOwn {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, c: BoxConstraints) -> Size {
+        let k = cx.children()[0];
+        let w = cx.child_max_content(k, Axis::Horizontal, f64::INFINITY).unwrap();
+        let one = cx.child_max_content(k, Axis::Vertical, f64::INFINITY);
+        let laid = cx.layout_child(
+            k,
+            BoxConstraints { min_width: w, max_width: w, min_height: 0.0, max_height: f64::INFINITY },
+        );
+        SEEN.with(|s| *s.borrow_mut() = (Some(w), one, Some(laid.height)));
+        c.biggest()
+    }
+    fn paint(&self, _: &mut PaintCx<'_>, _: pebbles_foundation::Offset) {}
+    fn debug_name(&self) -> &'static str {
+        "RenderAtOwn"
+    }
+}
+
+/// A box with a maximum width wraps its text there, so that is the width its height is asked at.
+#[test]
+fn a_capped_boxs_height_is_measured_at_its_cap() {
+    let (.., at) = measured(|| {
+        Probe(vec![text("The quick brown fox jumps over the lazy dog").into_widget()]).into_widget()
+    });
+    let (.., capped) = measured(|| {
+        let b =
+            BoxConstraints { min_width: 0.0, max_width: 50.0, min_height: 0.0, max_height: f64::INFINITY };
+        Probe(vec![constrained_box(b, text("The quick brown fox jumps over the lazy dog")).into_widget()])
+            .into_widget()
+    });
+    assert!(
+        capped.unwrap() > at.unwrap() * 1.4,
+        "at 50 px it takes more lines than at 100: {capped:?} {at:?}"
+    );
+}
+
+/// A box that keeps a ratio is as tall as its width makes it, whatever its child says.
+#[test]
+fn a_ratio_box_is_measured_by_its_ratio() {
+    let (.., tall) = measured(|| {
+        Probe(vec![aspect_ratio(2.0, sized_box(gap_h(0.0)).height(3.0)).into_widget()]).into_widget()
+    });
+    assert_eq!(tall, Some(AT / 2.0));
+}
