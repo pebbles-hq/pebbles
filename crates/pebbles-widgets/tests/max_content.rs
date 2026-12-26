@@ -12,7 +12,7 @@ use pebbles_widgets::*;
 
 thread_local! {
     /// (max-content width, ordinary intrinsic width, height at `AT`)
-    static SEEN: RefCell<(Option<f64>, Option<f64>, Option<f64>)> = RefCell::new((None, None, None));
+    static SEEN: RefCell<(Option<f64>, Option<f64>, Option<f64>)> = const { RefCell::new((None, None, None)) };
 }
 const AT: f64 = 100.0;
 
@@ -182,7 +182,7 @@ impl RenderObject for RenderAtOwn {
 
 /// A box with a maximum width wraps its text there, so that is the width its height is asked at.
 #[test]
-fn a_capped_boxs_height_is_measured_at_its_cap() {
+fn the_height_of_a_capped_box_is_measured_at_its_cap() {
     let (.., at) = measured(|| {
         Probe(vec![text("The quick brown fox jumps over the lazy dog").into_widget()]).into_widget()
     });
