@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use render_check::args::{self, Args};
-use render_check::case::{Case, Expect, Slice};
+use render_check::case::{Case, Expect, Reference, Slice};
 use render_check::report::{CaseResult, RunInfo, write_report_json, write_report_md};
 use render_check::run::{RunOptions, Runner, needs_recreate};
 use render_check::{Status, corpus, exit_code, png_io};
@@ -100,12 +100,14 @@ fn run(args: Args) -> ExitCode {
     pebbles_core::set_prefers_reduced_motion(true);
     let opts = RunOptions {
         reference: args.reference,
-        smoke: args.smoke,
         reference_dir: args.reference_dir.clone(),
         tolerance: args.tolerance,
         determinism: args.determinism,
         keep_images: args.keep_images,
+        tier_a: args.tier_a,
+        glyph_hint: args.glyph_hint,
         cases_dir: None,
+        cross_backend: false,
     };
     let mut runner = match Runner::new(opts) {
         Ok(r) => r,
@@ -119,6 +121,7 @@ fn run(args: Args) -> ExitCode {
         eprintln!("render-check: --write-refs needs an llvmpipe adapter, got `{}`", ai.name);
         return ExitCode::from(2);
     }
+    runner.opts.cross_backend = !ai.name.to_lowercase().contains("llvmpipe");
     let tag = args
         .platform_tag
         .clone()
@@ -130,7 +133,6 @@ fn run(args: Args) -> ExitCode {
         git_rev: git_rev(),
         platform_tag: tag,
         reference_mode: args.reference.label().to_string(),
-        smoke: args.smoke,
         tolerance: args.tolerance.label().to_string(),
         adapter_name: ai.name.clone(),
         backend: format!("{:?}", ai.backend),
@@ -162,8 +164,12 @@ fn run(args: Args) -> ExitCode {
             r.name,
             if r.note.is_empty() { String::new() } else { format!("  ({})", r.note) }
         );
+        // A self-golden case (widget, screen, stress) has no model to pass: with its probes green it
+        // is UNJUDGED, and its candidate is exactly what the reviewed reference records (V12).
+        let writable = r.status == Status::Pass
+            || (r.status == Status::Unjudged && case.reference == Reference::SelfGolden);
         if let (Some(refs), Some(img), true) =
-            (&args.write_refs, &outcome.candidate, case.in_refs && r.status == Status::Pass)
+            (&args.write_refs, &outcome.candidate, case.in_refs && writable)
             && let Err(e) = png_io::encode(&refs.join(format!("{}.png", case.file_stem())), img)
         {
             eprintln!("render-check: {e}");
@@ -216,7 +222,6 @@ fn runner_placeholder(case: &Case) -> CaseResult {
         limits: None,
         probes: Vec::new(),
         fallbacks: Vec::new(),
-        smoke: None,
         note: String::new(),
         artifacts: None,
         millis_reference: 0,
@@ -225,7 +230,20 @@ fn runner_placeholder(case: &Case) -> CaseResult {
 }
 
 fn main() -> ExitCode {
-    let args = match args::parse(std::env::args().skip(1)) {
+    // Test fonts join every TextEnv as user fonts, before any Harness exists (V22).
+    render_check::register_test_fonts();
+    let mut argv = std::env::args().skip(1).peekable();
+    if argv.peek().is_some_and(|a| a == "bench") {
+        argv.next();
+        return match render_check::bench::parse(argv) {
+            Ok(a) => ExitCode::from(render_check::bench::run(&a)),
+            Err(e) => {
+                eprintln!("render-check bench: {e}\n{}", render_check::bench::USAGE);
+                ExitCode::from(2)
+            }
+        };
+    }
+    let args = match args::parse(argv) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("render-check: {e}\n{}", args::USAGE);

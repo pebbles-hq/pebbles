@@ -263,11 +263,17 @@ impl RenderObject for RenderPointerBarrier {
 /// Layout and paint pass straight through.
 pub struct RenderSemanticsBoundary {
     pub flag: SemanticsFlag,
+    /// The description a [`SemanticsFlag::Describe`] boundary attaches.
+    pub description: Option<String>,
 }
 
 impl RenderSemanticsBoundary {
     pub fn new(flag: SemanticsFlag) -> Self {
-        RenderSemanticsBoundary { flag }
+        RenderSemanticsBoundary { flag, description: None }
+    }
+    /// A [`SemanticsFlag::Describe`] boundary carrying `description` (a tooltip message).
+    pub fn describe(description: impl Into<String>) -> Self {
+        RenderSemanticsBoundary { flag: SemanticsFlag::Describe, description: Some(description.into()) }
     }
 }
 
@@ -301,6 +307,10 @@ impl RenderObject for RenderSemanticsBoundary {
         Some(self.flag)
     }
 
+    fn semantics_description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
     fn debug_name(&self) -> &'static str {
         "RenderSemanticsBoundary"
     }
@@ -322,8 +332,36 @@ impl RenderObject for RenderConstrainedBox {
     fn intrinsic(&self, cx: &mut IntrinsicCx<'_>, axis: Axis, cross_extent: f64) -> Option<f64> {
         // A constrained box clamps the child's intrinsic extent to the additional
         // constraints (a tight SizedBox's intrinsic is exactly its size).
+        // For its max-content the child is asked at the size it will really have across: a text in a box with a maximum width
+        // wraps there, and a box larger than its room gets the room (as `enforce` does in `layout`).
+        let cross_extent = if cx.max_content && cross_extent.is_finite() {
+            match axis {
+                Axis::Horizontal => cross_extent.min(self.additional.max_height),
+                Axis::Vertical => cross_extent.min(self.additional.max_width),
+            }
+        } else {
+            cross_extent
+        };
         let from_child =
             only_child_intrinsic(cx).and_then(|child| cx.child_intrinsic(child, axis, cross_extent));
+        if cx.min_content {
+            // CSS 4.5: the floor is min(specified size, content min-content); no content is 0.
+            let tight = match axis {
+                Axis::Horizontal => self.additional.has_tight_width().then_some(self.additional.min_width),
+                Axis::Vertical => self.additional.has_tight_height().then_some(self.additional.min_height),
+            };
+            return match (tight, from_child) {
+                (Some(t), Some(v)) => Some(v.min(t)),
+                (Some(_), None) => Some(0.0),
+                (None, Some(v)) => Some(match axis {
+                    Axis::Horizontal => self.additional.constrain_width(v),
+                    Axis::Vertical => self.additional.constrain_height(v),
+                }),
+                (None, None) => None,
+            };
+        }
+        // An empty box is laid out as small as its limits let it.
+        let from_child = from_child.or_else(|| (cx.max_content && cx.children().is_empty()).then_some(0.0));
         match from_child {
             Some(v) => Some(match axis {
                 Axis::Horizontal => self.additional.constrain_width(v),

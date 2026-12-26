@@ -66,6 +66,14 @@ pub struct RenderNode {
     pub last_constraints: Option<BoxConstraints>,
     pub needs_layout: bool,
     pub needs_paint: bool,
+    /// Repaint boundaries (Flutter `isRepaintBoundary`): the subtree's retained paint at
+    /// the LOCAL origin, plus the local visible window it was recorded under. Re-appended
+    /// (same `Arc`) while [`layer_valid`](Self::layer_valid) holds.
+    pub(crate) layer: std::cell::RefCell<Option<(crate::paint::Scene, Rect)>>,
+    /// Whether [`layer`](Self::layer) still equals what painting this subtree would record.
+    /// Cleared on every node of a dirty path (paint marks, layout marks, a layout pass that
+    /// ran this node, mutable object access); set when a boundary records its layer.
+    pub(crate) layer_valid: std::cell::Cell<bool>,
 }
 
 impl RenderNode {
@@ -84,6 +92,8 @@ impl RenderNode {
             last_constraints: None,
             needs_layout: true,
             needs_paint: true,
+            layer: std::cell::RefCell::new(None),
+            layer_valid: std::cell::Cell::new(false),
         }
     }
 }
@@ -91,8 +101,8 @@ impl RenderNode {
 /// Replace any non-finite (∞ / NaN) dimension of a laid-out `size` with a finite
 /// value — the finite max constraint if there is one, else 0. A non-finite size
 /// is always a layout bug (a fill/stretch inside an unbounded constraint, a
-/// divide-by-zero); left alone it becomes a NaN path coordinate that corrupts
-/// vello's GPU glyph atlas and hard-panics its CPU renderer. Clamping here — the
+/// divide-by-zero); left alone it becomes a NaN path coordinate the renderer has to
+/// drop. Clamping here — the
 /// single chokepoint every node size passes through — makes a layout bug degrade
 /// to a visual glitch instead of a crash. In dev mode the `nan_report` tripwire
 /// still surfaces the offending widget.
@@ -141,6 +151,10 @@ pub struct RenderTree {
     /// The root constraints the last `layout()` ran under — so an idle frame
     /// (nothing dirty, same window size) can skip the whole pass.
     last_constraints: Option<BoxConstraints>,
+    /// Scroll views whose [`ScrollHandle`](crate::ScrollHandle) queued a programmatic move
+    /// since the last layout: marked dirty at the next `layout()`, so `scroll_to` applies
+    /// even when nothing else changed (Flutter's `jumpTo` marks the viewport for layout).
+    pub(crate) scroll_wake: std::rc::Rc<std::cell::RefCell<Vec<RenderId>>>,
 }
 
 impl RenderTree {
@@ -155,6 +169,11 @@ impl RenderTree {
 
     pub fn contains(&self, id: RenderId) -> bool {
         self.nodes.contains_key(id)
+    }
+
+    /// The parent of `id` (`None` for the root or a missing node).
+    pub fn parent(&self, id: RenderId) -> Option<RenderId> {
+        self.nodes.get(id).and_then(|n| n.parent)
     }
 
     /// Number of live render nodes in this tree (debug observability for the
@@ -205,8 +224,8 @@ impl RenderTree {
     }
 
     /// Dev diagnostic: the first render node whose size or offset is non-finite
-    /// (NaN / ∞) — such a value becomes a NaN path coordinate that corrupts the
-    /// GPU glyph atlas and hard-panics vello's CPU renderer. Returns the node's
+    /// (NaN / ∞) — such a value becomes a NaN path coordinate the renderer has to
+    /// drop. Returns the node's
     /// debug name + the bad numbers so the offending widget can be found.
     pub fn nan_report(&self) -> Option<String> {
         fn bad(f: f64) -> bool {
@@ -288,6 +307,9 @@ impl RenderTree {
     /// currently taken out of the tree (i.e. called during that node's own layout pass).
     /// Use [`try_object_mut`](Self::try_object_mut) when the node may be gone.
     pub fn object_mut(&mut self, id: RenderId) -> &mut dyn RenderObject {
+        // A mutable borrow may change what the object paints: drop the retained layers on
+        // its path (conservative — a stale repaint boundary is a bug, a re-record is not).
+        self.invalidate_layers(id);
         self.nodes[id].object.as_deref_mut().expect("object present outside of layout")
     }
 
@@ -303,6 +325,7 @@ impl RenderTree {
     /// Like [`object_mut`](Self::object_mut) but returns `None` if the node no longer
     /// exists (e.g. an animating scroll view was unmounted mid-tick).
     pub fn try_object_mut(&mut self, id: RenderId) -> Option<&mut dyn RenderObject> {
+        self.invalidate_layers(id);
         self.nodes.get_mut(id)?.object.as_deref_mut()
     }
 
@@ -332,6 +355,7 @@ impl RenderTree {
     /// tree onto the render tree after a build.
     pub fn set_children(&mut self, parent: RenderId, children: Vec<RenderId>) {
         let old = std::mem::take(&mut self.nodes[parent].children);
+        let unchanged = old.len() == children.len() && old.iter().zip(&children).all(|(a, b)| a == b);
         for c in old {
             if self.nodes.contains_key(c) {
                 self.nodes[c].parent = None;
@@ -345,7 +369,12 @@ impl RenderTree {
             }
         }
         self.nodes[parent].children = next;
-        self.mark_needs_layout(parent);
+        // The widget layer re-projects the whole tree after every build: an unchanged child
+        // list is not a change (object updates mark their own nodes), so it must not dirty
+        // the path — that would invalidate every repaint boundary on every rebuild.
+        if !unchanged {
+            self.mark_needs_layout(parent);
+        }
     }
 
     /// Remove a single node (not its descendants), detaching it from its parent.
@@ -360,6 +389,7 @@ impl RenderTree {
             && let Some(pos) = self.nodes[parent].children.iter().position(|&c| c == id)
         {
             self.nodes[parent].children.remove(pos);
+            self.mark_needs_layout(parent);
         }
         self.nodes.remove(id);
         if self.root == Some(id) {
@@ -431,24 +461,49 @@ impl RenderTree {
                 }
                 return;
             }
+            // Describe the subtree's first node (the trigger), or stand in for it.
+            Some(SemanticsFlag::Describe) => {
+                let desc = self.nodes[id]
+                    .object
+                    .as_deref()
+                    .and_then(|o| o.semantics_description())
+                    .map(str::to_owned);
+                let before = out.len();
+                self.collect_semantics_children(id, out, synth);
+                if let Some(desc) = desc.filter(|d| !d.is_empty()) {
+                    if let Some(first) = out.get_mut(before) {
+                        if first.props.description.is_none() {
+                            first.props.description = Some(desc);
+                        }
+                    } else {
+                        let node = &self.nodes[id];
+                        out.push(crate::SemanticsNode {
+                            id: node.source.unwrap_or_else(|| Self::synth_id(synth)),
+                            props: crate::SemanticsProps::new(crate::SemanticsRole::Label, "")
+                                .description(desc),
+                            bounds: self.absolute_rect(id),
+                        });
+                    }
+                }
+                return;
+            }
             // Block is handled by the PARENT's child loop below; here it's ordinary.
             _ => {}
         }
 
         let node = &self.nodes[id];
         if let Some(props) = &node.semantics {
-            let origin = self.absolute_offset(id);
             let nid = node.source.unwrap_or_else(|| Self::synth_id(synth));
-            out.push(crate::SemanticsNode {
-                id: nid,
-                props: props.clone(),
-                bounds: Rect::from_origin_size((origin.x, origin.y), (node.size.width, node.size.height)),
-            });
+            out.push(crate::SemanticsNode { id: nid, props: props.clone(), bounds: self.absolute_rect(id) });
         }
+        self.collect_semantics_children(id, out, synth);
+    }
+
+    fn collect_semantics_children(&self, id: RenderId, out: &mut Vec<crate::SemanticsNode>, synth: &mut u64) {
         // A `Block` child drops the semantics of everything collected from EARLIER
         // siblings in this parent (lower layers) — the modal-barrier behavior.
         let after_self = out.len();
-        for &child in &node.children {
+        for &child in &self.nodes[id].children {
             if self.semantics_flag_of(child) == Some(SemanticsFlag::Block) {
                 out.truncate(after_self);
             }
@@ -468,7 +523,6 @@ impl RenderTree {
             return None;
         }
         let node = &self.nodes[id];
-        let origin = self.absolute_offset(id);
         let nid = node.source.unwrap_or_else(|| Self::synth_id(synth));
         Some(crate::SemanticsNode {
             id: nid,
@@ -478,8 +532,9 @@ impl RenderTree {
                 value,
                 checked,
                 disabled,
+                description: None,
             },
-            bounds: Rect::from_origin_size((origin.x, origin.y), (node.size.width, node.size.height)),
+            bounds: self.absolute_rect(id),
         })
     }
 
@@ -537,10 +592,52 @@ impl RenderTree {
         acc
     }
 
+    /// A node's window-space bounding rect with every ancestor's transform applied (a
+    /// `FittedBox` scale, a `Transform`…) — the same mapping [`hit_test`](Self::hit_test)
+    /// inverts, so a rect published from here agrees with where the pointer lands.
+    pub fn absolute_rect(&self, id: RenderId) -> Rect {
+        let mut chain = Vec::new();
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            chain.push(c);
+            cur = self.nodes[c].parent;
+        }
+        let mut frame = Affine::IDENTITY;
+        for &c in chain.iter().rev() {
+            let node = &self.nodes[c];
+            let mut local = Affine::translate((node.offset.x, node.offset.y));
+            if let Some(t) = node_transform(node) {
+                local *= t;
+            }
+            frame *= local;
+        }
+        let size = self.nodes[id].size;
+        let corners = [(0.0, 0.0), (size.width, 0.0), (0.0, size.height), (size.width, size.height)]
+            .map(|(x, y)| frame * kurbo::Point::new(x, y));
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in corners {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        Rect::new(x0, y0, x1, y1)
+    }
+
     /// Mark `id` (and, transitively, the path to the root) as needing layout.
     ///
     /// A production framework would stop at the nearest *relayout boundary*; v0
     /// keeps it simple and dirties up to the root, which is correct if less optimal.
+    /// Mark every live node for layout and paint, and every repaint boundary dirty — the
+    /// font set changed (a system-font scan merged), so every shaped text may differ.
+    pub fn mark_all_needs_layout(&mut self) {
+        for node in self.nodes.values_mut() {
+            node.layer_valid.set(false);
+            node.needs_layout = true;
+            node.needs_paint = true;
+        }
+    }
+
     pub fn mark_needs_layout(&mut self, id: RenderId) {
         let mut cur = Some(id);
         while let Some(c) = cur {
@@ -548,17 +645,16 @@ impl RenderTree {
             // node they drive by a frame) — a dirty-mark on a dead node is a
             // no-op, never a panic.
             let Some(node) = self.nodes.get_mut(c) else { return };
-            // A repaint boundary on the dirty path must re-encode its fragment.
-            // (Ancestors above an already-dirty node were flagged when IT was
-            // first marked, so the early break below stays sound.)
-            if let Some(b) =
-                node.object.as_deref_mut().and_then(|o| o.downcast_mut::<crate::objects::RenderBoundary>())
-            {
-                b.mark_dirty();
-            }
+            node.layer_valid.set(false);
             if node.needs_layout {
-                // Ancestors above an already-dirty node are dirty too; stop early.
+                // Ancestors above an already-dirty node are dirty too; stop early. Their
+                // retained layers may have been re-recorded since (a parent that skipped
+                // laying this node out still painted), so keep invalidating those.
                 node.needs_paint = true;
+                let parent = node.parent;
+                if let Some(p) = parent {
+                    self.invalidate_layers(p);
+                }
                 break;
             }
             node.needs_layout = true;
@@ -567,22 +663,38 @@ impl RenderTree {
         }
     }
 
-    /// Mark `id` as needing paint, walking up and invalidating the nearest
-    /// enclosing repaint boundary's retained fragment (paint-only changes —
-    /// scroll offsets, recolors — must re-encode the fragment they live in).
+    /// Mark `id` as needing paint: every retained layer on the path to the root is
+    /// invalidated. An enclosing boundary's layer holds the inner boundary's fragment by
+    /// `Arc`, so it must be re-recorded too (cheaply: its clean child boundaries re-append).
     pub fn mark_needs_paint(&mut self, id: RenderId) {
         let mut cur = Some(id);
         while let Some(c) = cur {
             let Some(node) = self.nodes.get_mut(c) else { return };
             node.needs_paint = true;
-            if let Some(b) =
-                node.object.as_deref_mut().and_then(|o| o.downcast_mut::<crate::objects::RenderBoundary>())
-            {
-                b.mark_dirty();
-                return; // contained: outer composition re-appends fragments anyway
-            }
+            node.layer_valid.set(false);
             cur = node.parent;
         }
+    }
+
+    /// Drop the retained layers of `id` and its ancestors.
+    fn invalidate_layers(&self, id: RenderId) {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            let Some(node) = self.nodes.get(c) else { return };
+            node.layer_valid.set(false);
+            cur = node.parent;
+        }
+    }
+
+    /// Whether `id` currently holds a valid retained layer (tests / diagnostics).
+    pub fn has_valid_layer(&self, id: RenderId) -> bool {
+        self.nodes.get(id).is_some_and(|n| n.layer_valid.get() && n.layer.borrow().is_some())
+    }
+
+    /// The retained layer's op list address, if `id` is a recorded repaint boundary
+    /// (tests / diagnostics: the same address frame to frame means the same fragment).
+    pub fn layer_ptr(&self, id: RenderId) -> Option<usize> {
+        self.nodes.get(id)?.layer.borrow().as_ref().map(|(s, _)| s.ops().as_ptr() as usize)
     }
 
     /// Re-position a scroll viewport's (single, clipped) content child without a
@@ -596,6 +708,7 @@ impl RenderTree {
         if let Some(node) = self.nodes.get_mut(child) {
             node.offset = offset;
         }
+        self.invalidate_layers(viewport);
     }
 
     /// Run a layout pass from the root under `root_constraints`.
@@ -609,9 +722,14 @@ impl RenderTree {
     /// constraints.
     pub fn layout(&mut self, text: &mut TextEnv, root_constraints: BoxConstraints) {
         let Some(root) = self.root else { return };
+        let woken = std::mem::take(&mut *self.scroll_wake.borrow_mut());
+        for id in woken {
+            self.mark_needs_layout(id);
+        }
         if !self.nodes[root].needs_layout && self.last_constraints == Some(root_constraints) {
             return;
         }
+        self.nodes[root].layer_valid.set(false);
         let mut object = self.nodes[root].object.take().expect("root object present");
         let size = {
             let mut cx = LayoutCx { tree: self, current: root, text };
@@ -666,6 +784,7 @@ impl RenderTree {
     pub fn paint(&self, text: &mut TextEnv, scene: &mut crate::paint::Scene) -> SmallVec<[RenderId; 2]> {
         let Some(root) = self.root else { return SmallVec::new() };
         let relayout = std::cell::RefCell::new(SmallVec::new());
+        let volatile = std::cell::Cell::new(false);
         let visible = Rect::from_origin_size((0.0, 0.0), self.nodes[root].size);
         let mut cx = PaintCx {
             scene: crate::paint::Painter::new(scene),
@@ -674,6 +793,8 @@ impl RenderTree {
             current: root,
             visible,
             relayout: &relayout,
+            volatile: &volatile,
+            origin: Offset::ZERO,
         };
         cx.paint_child(root, Offset::ZERO);
         relayout.into_inner()
@@ -690,7 +811,14 @@ impl RenderTree {
         // barrier's subtree and everything painted behind it at this point.
         let mut absorbed: Option<Vec<RenderId>> = None;
         if let Some(root) = self.root {
-            self.hit_test_node(root, point, Affine::IDENTITY, &mut hits, &mut path, &mut absorbed);
+            self.hit_test_node(
+                root,
+                point,
+                crate::paint::Projective::from_affine(Affine::IDENTITY),
+                &mut hits,
+                &mut path,
+                &mut absorbed,
+            );
         }
         absorbed.unwrap_or(hits)
     }
@@ -707,21 +835,25 @@ impl RenderTree {
         &self,
         id: RenderId,
         point: Offset,
-        to_window: Affine,
+        to_window: crate::paint::Projective,
         out: &mut Vec<RenderId>,
         path: &mut Vec<RenderId>,
         absorbed: &mut Option<Vec<RenderId>>,
     ) {
         let node = &self.nodes[id];
         // This node's local frame, then its transform (parent-applied ∘ own).
-        let mut frame = to_window * Affine::translate((node.offset.x, node.offset.y));
+        use crate::paint::Projective;
+        let mut local_t = Affine::translate((node.offset.x, node.offset.y));
         if let Some(t) = node_transform(node) {
-            frame *= t;
+            local_t *= t;
         }
-        if frame.determinant().abs() < 1e-9 {
-            return; // degenerate transform — nothing is hittable
+        let mut frame = Projective::from_affine(local_t).then(&to_window);
+        // A perspective node (09 §10.7, L66) maps its subtree through its projection.
+        if let Some(h) = node.object.as_deref().and_then(|o| o.projection(node.size)) {
+            frame = h.then(&frame);
         }
-        let local = frame.inverse() * point.to_point();
+        // Degenerate transforms and points behind the camera hit nothing.
+        let Some(local) = frame.inverse().and_then(|inv| inv.map_point(point.to_point())) else { return };
         if !Rect::from_origin_size((0.0, 0.0), node.size).contains(local) {
             return;
         }

@@ -75,8 +75,17 @@ fn cmd_ops_are_non_decreasing() {
             target_size: (256, 256),
             root_transform: Affine::IDENTITY,
             vertex_limit: u32::MAX,
+            scale_factor: 1.0,
+            glyph_hint: None,
+            lcd: None,
         };
-        prepare(&scene, &input, &mut scratch, &mut crate::stats::FrameStats::default());
+        prepare(
+            &scene,
+            &input,
+            &crate::test_support::webgl2_limits(),
+            &mut scratch,
+            &mut crate::stats::FrameStats::default(),
+        );
         assert!(
             scratch.plan.cmd_ops.windows(2).all(|w| w[0] <= w[1]),
             "seed {seed}: painter's order violated in cmd_ops"

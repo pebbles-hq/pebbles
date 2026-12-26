@@ -25,8 +25,8 @@ mod ids;
 mod lifecycle;
 mod root;
 mod selector;
-pub use error_scope::ErrorBoundaryHandle;
-pub(crate) use error_scope::trip_nearest_error_boundary;
+pub use error_scope::{ErrorBoundaryHandle, clear_render_panic_handler, set_render_panic_handler};
+pub(crate) use error_scope::{handle_uncaught_render_panic, trip_nearest_error_boundary};
 pub use ids::create_unique_id;
 pub use lifecycle::on_mount;
 pub use root::{RootDisposer, create_root};
@@ -240,6 +240,13 @@ struct Runtime {
     /// [`push_ancestor_contexts`] — so `consume_context` resolves the same as in a
     /// top-down render (fixes e.g. a themed button reverting on hover).
     provided: std::collections::HashMap<CompKey, Vec<Rc<dyn Any>>>,
+    /// Per-component snapshot of the render-time context stack as it stood when the
+    /// component last rendered (its ancestors' contexts, before its own provides).
+    /// Holding the `Rc`s keeps their addresses from being reused, so a pointer
+    /// comparison is exact. Lets the reconciler skip re-running a component handed
+    /// back unchanged by its parent only when every context it can see is unchanged
+    /// (see [`contexts_unchanged_since_render`]).
+    render_contexts: std::collections::HashMap<CompKey, Vec<Rc<dyn Any>>>,
     /// A globally-unique u64 per component instance — the id the render-side
     /// registries (text-edit layout, scroll) key by, so they never collide across
     /// windows even though raw element ids do.
@@ -322,6 +329,28 @@ impl<T> Eq for Signal<T> {}
 impl<T> std::fmt::Debug for Signal<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Signal({:?})", self.id)
+    }
+}
+
+thread_local! {
+    /// Signals currently lent out by `with` / `peek_with` (their value box is held by that call's
+    /// frame, unmoved and unmutated until it returns): nested READS of the same signal borrow it
+    /// through the pointer instead of finding the slot empty.
+    static LENT: RefCell<Vec<(SignalId, *const ())>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The value of `id` lent out by an enclosing `with`, if any.
+fn lent<T: 'static>(id: SignalId) -> Option<*const T> {
+    LENT.with(|l| l.borrow().iter().rev().find(|(i, _)| *i == id).map(|(_, p)| p.cast::<T>()))
+}
+
+/// Clone the value in `slot`, or the one lent out by an enclosing `with`.
+fn read_clone<T: 'static + Clone>(slot: &SignalSlot, id: SignalId) -> Option<T> {
+    match slot.value.downcast_ref::<T>() {
+        Some(v) => Some(v.clone()),
+        // SAFETY: the pointer targets the box an enclosing `with` frame keeps alive and does not
+        // mutate until it returns (pushed after taking the box, popped before restoring it).
+        None => lent::<T>(id).map(|p| unsafe { (*p).clone() }),
     }
 }
 
@@ -507,32 +536,44 @@ impl<T: 'static + Clone> Signal<T> {
                 "signal read after dispose — a callback outlived its component; \
                  use try_peek() in timers/closures that can fire after unmount"
             );
-            if let Some(observer) = rt.observer {
-                match observer {
-                    Observer::Component(key) => {
-                        rt.signals[self.id].component_subs.insert(key);
-                        // Record the reverse edge so we can clear this component's
-                        // subscriptions later without walking every signal.
-                        rt.subs_of.entry(key).or_default().insert(self.id);
+            self.track_read(rt);
+            read_clone::<T>(&rt.signals[self.id], self.id).expect(REENTRANT_READ_MSG)
+        })
+    }
+
+    /// Subscribe the current observer (component, effect or recomputing memo) to this signal.
+    fn track_read(self, rt: &mut Runtime) {
+        if let Some(observer) = rt.observer {
+            match observer {
+                Observer::Component(key) => {
+                    rt.signals[self.id].component_subs.insert(key);
+                    // Record the reverse edge so we can clear this component's
+                    // subscriptions later without walking every signal.
+                    rt.subs_of.entry(key).or_default().insert(self.id);
+                }
+                Observer::Effect(id) => {
+                    // Prune ids of disposed effects before growing past the inline
+                    // capacity: a signal nobody writes never drains its list, so dead
+                    // ids would pile up per remount. O(len) like `push_unique`'s scan.
+                    let (effects, subs) = (&rt.effects, &mut rt.signals[self.id].effect_subs);
+                    if subs.len() >= 2 && !subs.contains(&id) {
+                        subs.retain(|e| effects.contains_key(*e));
                     }
-                    Observer::Effect(id) => {
-                        push_unique(&mut rt.signals[self.id].effect_subs, id);
-                    }
-                    Observer::Memo(_mid) => {
-                        // A recomputing memo COLLECTS this signal into its source
-                        // buffer (the top of the stack). The subscription edges are
-                        // reconciled by the diff at the end of the recompute, so a
-                        // stable-dependency recompute touches no edges at all.
-                        if let Some(buf) = rt.source_stack.last_mut()
-                            && !buf.contains(&self.id)
-                        {
-                            buf.push(self.id);
-                        }
+                    push_unique(subs, id);
+                }
+                Observer::Memo(_mid) => {
+                    // A recomputing memo COLLECTS this signal into its source
+                    // buffer (the top of the stack). The subscription edges are
+                    // reconciled by the diff at the end of the recompute, so a
+                    // stable-dependency recompute touches no edges at all.
+                    if let Some(buf) = rt.source_stack.last_mut()
+                        && !buf.contains(&self.id)
+                    {
+                        buf.push(self.id);
                     }
                 }
             }
-            rt.signals[self.id].value.downcast_ref::<T>().expect(REENTRANT_READ_MSG).clone()
-        })
+        }
     }
 
     /// Read without subscribing (but still pulls a stale memo so the value is
@@ -551,7 +592,7 @@ impl<T: 'static + Clone> Signal<T> {
                      use try_peek() in timers/closures that can fire after unmount"
                 )
             });
-            slot.value.downcast_ref::<T>().expect(REENTRANT_READ_MSG).clone()
+            read_clone::<T>(slot, self.id).expect(REENTRANT_READ_MSG)
         })
     }
 
@@ -566,7 +607,7 @@ impl<T: 'static + Clone> Signal<T> {
     /// closure, where the value is temporarily moved out.
     pub fn try_peek(&self) -> Option<T> {
         self.pull_if_memo();
-        with_rt(|rt| rt.signals.get(self.id).map(|s| s.value.downcast_ref::<T>().unwrap().clone()))
+        with_rt(|rt| rt.signals.get(self.id).map(|s| read_clone::<T>(s, self.id).expect(REENTRANT_READ_MSG)))
     }
 
     /// If this signal backs a memo, bring it up to date (Reactively's
@@ -603,6 +644,18 @@ impl<T: 'static + Clone> Signal<T> {
         });
     }
 
+    /// Replace the value WITHOUT notifying anyone (Leptos' `set_untracked`): no reader
+    /// re-runs and no frame is requested. For bookkeeping state that is only ever
+    /// [`peek`](Self::peek)ed (request tickets, fingerprints) — a plain `set` there wakes
+    /// an idle window to draw an unchanged frame.
+    pub fn set_untracked(&self, value: T) {
+        with_rt(|rt| {
+            if let Some(slot) = rt.signals.get_mut(self.id) {
+                write_value(slot, value);
+            }
+        });
+    }
+
     /// Mutate the value in place and schedule dependents. The closure must not touch
     /// the runtime (don't read/write *this* signal inside it). A no-op if the signal
     /// was already disposed (mirrors [`set`](Self::set)), so a lingering handler on an
@@ -626,14 +679,79 @@ impl<T: 'static + Clone> Signal<T> {
         });
     }
 
-    /// Read via a borrow, subscribing.
+    /// Read via a borrow, subscribing — without cloning `T` (the value is moved out of the
+    /// runtime for the call, like [`update`](Self::update), so `f` may freely read and write
+    /// OTHER signals).
+    ///
+    /// Reading THIS signal inside `f` (a nested `with` / `get` / `peek`) works: it borrows the
+    /// same value. Writing it inside `f` works too: the write wins over the value `f` borrowed.
+    /// Only inside an `update` closure of the signal is a read an error (the value is out).
     ///
     /// # Panics
     /// Same as [`get`](Self::get): panics if the signal has been disposed or is read
-    /// reentrantly inside its own [`update`](Self::update) closure.
+    /// reentrantly inside its own [`update`](Self::update) / `with` closure.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        let value = self.get();
-        f(&value)
+        self.with_inner(true, f)
+    }
+
+    /// [`with`](Self::with) without subscribing — a borrowing [`peek`](Self::peek) (no clone of
+    /// `T`). Same contract: do not read this signal inside `f`.
+    pub fn peek_with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.with_inner(false, f)
+    }
+
+    fn with_inner<R>(self, track: bool, f: impl FnOnce(&T) -> R) -> R {
+        self.pull_if_memo();
+        let taken = with_rt(|rt| {
+            assert!(
+                rt.signals.contains_key(self.id),
+                "signal read after dispose — a callback outlived its component; \
+                 use try_peek() in timers/closures that can fire after unmount"
+            );
+            if track {
+                self.track_read(rt);
+            }
+            std::mem::replace(&mut rt.signals[self.id].value, Box::new(()))
+        });
+        // Nested read of a signal an enclosing `with` already lent out: borrow through it.
+        if !taken.is::<T>()
+            && let Some(p) = lent::<T>(self.id)
+        {
+            // SAFETY: see `read_clone`.
+            return f(unsafe { &*p });
+        }
+        // Put the value back even if `f` panics (a caught panic must not leave a hole).
+        struct Restore<'a, T: 'static> {
+            id: SignalId,
+            boxed: &'a mut Option<Box<dyn Any>>,
+            _t: PhantomData<T>,
+        }
+        impl<T: 'static> Drop for Restore<'_, T> {
+            fn drop(&mut self) {
+                LENT.with(|l| {
+                    l.borrow_mut().pop();
+                });
+                if let Some(b) = self.boxed.take() {
+                    with_rt(|rt| {
+                        if let Some(s) = rt.signals.get_mut(self.id)
+                            && !s.value.is::<T>()
+                        {
+                            s.value = b; // not rewritten meanwhile: restore ours
+                        }
+                    });
+                }
+            }
+        }
+        let mut slot = Some(taken);
+        let value = slot.as_ref().expect("held").downcast_ref::<T>().expect(REENTRANT_READ_MSG) as *const T;
+        LENT.with(|l| l.borrow_mut().push((self.id, value.cast::<()>())));
+        let guard = Restore::<T> { id: self.id, boxed: &mut slot, _t: PhantomData };
+        let r = {
+            // SAFETY: the box lives in `slot` (held by `guard`) until after `f` returns.
+            f(unsafe { &*value })
+        };
+        drop(guard);
+        r
     }
 }
 
@@ -690,7 +808,21 @@ fn schedule_subscribers(rt: &mut Runtime, id: SignalId) {
         mark_memos(rt, &mut work);
         rt.mark_worklist = work; // capacity-retaining, empty after mark_memos drains it
     }
+    if !rt.frame_requested {
+        trace_wake("signal write");
+    }
     rt.frame_requested = true;
+}
+
+/// `PEBBLES_TRACE_WAKE=1`: print a backtrace for every write/request that wakes an idle
+/// window (the first per frame) — finds what keeps an idle app drawing.
+#[doc(hidden)]
+pub fn trace_wake(what: &str) {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("PEBBLES_TRACE_WAKE").is_ok_and(|v| v == "1")) {
+        eprintln!("[pebbles wake] {what}\n{}", std::backtrace::Backtrace::force_capture());
+    }
 }
 
 /// Schedule only the LEAF readers (components/effects) of a signal — the settle
@@ -1252,6 +1384,8 @@ pub(crate) fn begin_component(id: ElementId) -> ComponentGuard {
         // Provided contexts are re-declared each render; drop the previous set so a
         // component that stops providing a context doesn't keep a stale entry.
         rt.provided.remove(&key);
+        let snapshot: Vec<Rc<dyn Any>> = rt.contexts.iter().map(|e| e.value.clone()).collect();
+        rt.render_contexts.insert(key, snapshot);
         // Clear this component's old subscriptions so tracking is fresh each run —
         // touching only the signals it actually read (via the reverse index).
         if let Some(sids) = rt.subs_of.remove(&key) {
@@ -1295,8 +1429,12 @@ pub(crate) fn dispose_component(id: ElementId) {
     let key = with_rt(|rt| (rt.current_window, id));
     // Run unmount callbacks first (outside the borrow, so they may touch signals).
     let cleanups = with_rt(|rt| rt.cleanups.remove(&key).unwrap_or_default());
-    for f in cleanups {
-        f();
+    // While unwinding (a tree torn down from a `Drop` after a panic), a panicking user
+    // cleanup would abort the process; skip them — the window is going away anyway.
+    if !std::thread::panicking() {
+        for f in cleanups {
+            f();
+        }
     }
     with_rt(|rt| {
         if let Some(ids) = rt.hooks.remove(&key) {
@@ -1325,7 +1463,22 @@ pub(crate) fn dispose_component(id: ElementId) {
         }
         rt.instances.remove(&key);
         rt.provided.remove(&key);
+        rt.render_contexts.remove(&key);
     });
+}
+
+/// `true` if the render-time context stack visible right now is identical (same
+/// provided values, by `Rc` identity) to the one component `id` saw on its last
+/// render. The reconciler uses this before skipping a component whose parent handed
+/// back the very same instance: a re-rendered ancestor provider (new theme, new focus
+/// scope) produces fresh context values, which forces the re-run.
+pub(crate) fn contexts_unchanged_since_render(id: ElementId) -> bool {
+    with_rt(|rt| {
+        let key = (rt.current_window, id);
+        let Some(prev) = rt.render_contexts.get(&key) else { return false };
+        prev.len() == rt.contexts.len()
+            && prev.iter().zip(rt.contexts.iter()).all(|(a, e)| Rc::ptr_eq(a, &e.value))
+    })
 }
 
 /// Register a callback to run when the current component unmounts (React's
@@ -1343,38 +1496,51 @@ pub fn create_cleanup(f: impl FnOnce() + 'static) {
 }
 
 // ---------------------------------------------------------------------------
-// Debug-only census (lifecycle soak tripwire — see performance-standards.md E6c)
+// Runtime census (lifecycle soak tripwire — see performance-standards.md E6c)
 // ---------------------------------------------------------------------------
 
-/// Number of live signals (debug-only).
-#[cfg(debug_assertions)]
+/// Number of live signals .
 pub fn census_signals() -> usize {
     with_rt(|rt| rt.signals.len())
 }
 
-/// Number of live memo (lazy derived) nodes (debug-only) — a memo that fails to
+/// Number of live memo (lazy derived) nodes  — a memo that fails to
 /// dispose with its component is a leak the soak catches.
-#[cfg(debug_assertions)]
 pub fn census_memos() -> usize {
     with_rt(|rt| rt.memos.len())
 }
 
-/// Number of active component→signal subscription edges (debug-only).
-#[cfg(debug_assertions)]
+/// Number of active component→signal subscription edges .
 pub fn census_subscriptions() -> usize {
     with_rt(|rt| rt.subs_of.values().map(|s| s.len()).sum())
 }
 
-/// Number of pending (registered, not-yet-run) unmount cleanups (debug-only).
-#[cfg(debug_assertions)]
+/// Number of pending (registered, not-yet-run) unmount cleanups .
 pub fn census_cleanups() -> usize {
     with_rt(|rt| rt.cleanups.values().map(|v| v.len()).sum())
 }
 
-/// Number of components + effects + memos scheduled/queued to settle (debug-only).
-#[cfg(debug_assertions)]
+/// Number of components + effects + memos scheduled/queued to settle .
 pub fn census_pending() -> usize {
     with_rt(|rt| rt.pending_components.len() + rt.pending_effects.len() + rt.pending_memos.len())
+}
+
+/// One line of runtime sizes for memory traces: signals, memos, effects, subscription
+/// edges, cleanups, hooks, components with contexts.
+pub fn census_line() -> String {
+    with_rt(|rt| {
+        format!(
+            "signals {} memos {} effects {} subs {} cleanups {} hook-owners {} roots {} instances {}",
+            rt.signals.len(),
+            rt.memos.len(),
+            rt.effects.len(),
+            rt.subs_of.values().map(|s| s.len()).sum::<usize>(),
+            rt.cleanups.values().map(|v| v.len()).sum::<usize>(),
+            rt.hooks.len(),
+            rt.roots.len(),
+            rt.instances.len(),
+        )
+    })
 }
 
 /// Provide a value to the current component's **whole subtree** while it renders.
@@ -1500,7 +1666,12 @@ pub fn frame_requested() -> bool {
 /// that changes what should be on screen without writing a signal (e.g. registering a
 /// background [`task`](crate::task) whose result will land on a later frame).
 pub fn request_frame() {
-    with_rt(|rt| rt.frame_requested = true);
+    with_rt(|rt| {
+        if !rt.frame_requested {
+            trace_wake("request_frame");
+        }
+        rt.frame_requested = true;
+    });
 }
 
 /// The component element currently rendering, if any. Used to give a focus node a
@@ -1524,6 +1695,11 @@ pub(crate) fn set_current_window(window: u32) {
 /// windows, unlike the raw element id.
 pub fn owner_id() -> Option<u64> {
     with_rt(|rt| rt.owner.and_then(|key| rt.instances.get(&key).copied()))
+}
+
+/// The element a component instance id (from [`owner_id`]) belongs to in `window`.
+pub(crate) fn element_of_instance(window: u32, instance: u64) -> Option<ElementId> {
+    with_rt(|rt| rt.instances.iter().find(|(k, v)| k.0 == window && **v == instance).map(|(k, _)| k.1))
 }
 
 /// The globally-unique instance id for `(window, element)`, assigning one if the
@@ -1582,5 +1758,83 @@ mod unwind_safety {
 
         let s = create_signal(1);
         assert_eq!(s.get(), 1);
+    }
+}
+
+#[cfg(test)]
+mod effect_subs_residue {
+    use super::*;
+
+    /// Disposed effects must not pile up in the `effect_subs` of a signal nobody writes.
+    #[test]
+    fn dead_effect_ids_are_pruned_on_subscribe() {
+        let s = create_root(|_| create_signal(1));
+        for _ in 0..500 {
+            create_root(|d| {
+                create_effect(move || {
+                    s.get();
+                });
+                d.dispose();
+            });
+        }
+        let len = with_rt(|rt| rt.signals[s.id].effect_subs.len());
+        assert!(len <= 4, "effect_subs kept {len} ids");
+    }
+}
+
+#[cfg(test)]
+mod with_borrows {
+    use super::*;
+    use std::cell::Cell;
+
+    thread_local! { static CLONES: Cell<usize> = const { Cell::new(0) }; }
+
+    #[derive(Debug)]
+    struct Counted(Vec<u32>);
+    impl Clone for Counted {
+        fn clone(&self) -> Self {
+            CLONES.with(|c| c.set(c.get() + 1));
+            Counted(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn with_does_not_clone_and_still_tracks() {
+        let s = create_signal(Counted(vec![1, 2, 3]));
+        let other = create_signal(7);
+        CLONES.with(|c| c.set(0));
+        // Reading other signals (and writing them) inside `with` is fine.
+        let n = s.with(|v| {
+            other.set(other.peek() + 1);
+            v.0.len() + other.peek() as usize
+        });
+        assert_eq!(n, 3 + 8);
+        assert_eq!(CLONES.with(Cell::get), 0, "with cloned the value");
+        // It subscribes like `get`: an effect re-runs when the signal changes.
+        let runs = create_signal(0);
+        let seen = Rc::new(Cell::new(0usize));
+        let seen2 = seen.clone();
+        create_effect(move || {
+            seen2.set(s.with(|v| v.0.len()));
+            runs.update(|r| *r += 1);
+        });
+        flush_effects();
+        assert_eq!(seen.get(), 3);
+        s.set(Counted(vec![1]));
+        flush_effects();
+        assert_eq!(seen.get(), 1, "the effect did not re-run after a write");
+        assert_eq!(CLONES.with(Cell::get), 0);
+    }
+
+    #[test]
+    fn with_survives_a_write_to_itself_and_a_panic() {
+        let s = create_signal(Counted(vec![1]));
+        // A nested read of the same signal inside `with` borrows the same value.
+        assert_eq!(s.with(|v| s.with(|w| w.0.len() + s.get().0.len() + v.0.len())), 3);
+        s.with(|_| s.set(Counted(vec![9, 9])));
+        assert_eq!(s.peek().0, vec![9, 9], "a write inside `with` wins");
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.with(|_| panic!("boom"))));
+        assert!(caught.is_err());
+        assert_eq!(s.peek().0, vec![9, 9], "the value is back after a panic in `with`");
     }
 }

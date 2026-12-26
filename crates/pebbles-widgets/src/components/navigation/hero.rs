@@ -24,8 +24,8 @@ use crate::{hide_overlay, show_overlay};
 use pebbles_core::reactive::dispose_root_signal;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{
-    Element, Signal, animate_to, component_props, create_cleanup, create_root_signal, create_signal,
-    create_timeout, use_bounds,
+    Element, Signal, animate_to, component_props, create_cleanup, create_root_signal, create_timeout,
+    use_bounds,
 };
 
 /// A hero's last-known geometry + the widget to fly.
@@ -69,17 +69,14 @@ fn render_hero(h: &Hero) -> Element {
         REGISTRY.with(|r| r.borrow_mut().insert(tag.clone(), HeroSnapshot { rect, child: child.clone() }));
     }
 
-    // Drop this tag from the registry on unmount (registered once).
-    let registered = create_signal(false);
-    if !registered.peek() {
-        registered.set(true);
-        let t = tag.clone();
-        create_cleanup(move || {
-            REGISTRY.with(|r| {
-                r.borrow_mut().remove(&t);
-            });
+    // Drop this tag from the registry on unmount. Re-registered every render: the
+    // runtime drops a component's cleanups when it re-renders.
+    let t = tag.clone();
+    create_cleanup(move || {
+        REGISTRY.with(|r| {
+            r.borrow_mut().remove(&t);
         });
-    }
+    });
 
     child
 }

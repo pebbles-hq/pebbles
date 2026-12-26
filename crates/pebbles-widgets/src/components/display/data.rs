@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BoxDecoration, Cursor, IconKind, TableColumnWidth};
+use pebbles_render::{Border, BoxDecoration, IconKind, TableColumnWidth};
 
 use crate::components::{checkbox, icon};
 use crate::style::{Style, styled};
@@ -288,7 +288,7 @@ impl Table {
         self
     }
     /// The cells' padding (default `(12, 10)` — horizontal 12, vertical 10 —
-    /// scaled by the design language's density; tighter on Compact, roomier on
+    /// scaled by the design language's density; tighter on Default, roomier on
     /// Material). An explicit value here is used verbatim.
     pub fn cell_padding(mut self, insets: EdgeInsets) -> Self {
         self.cell_padding = Some(insets);
@@ -413,7 +413,7 @@ fn render_sort_header(p: &SortHeaderProps) -> AnyWidget {
         row(items).cross_axis_alignment(CrossAxisAlignment::Center).main_axis_size(MainAxisSize::Max),
     );
     let mut g = GestureDetector::new(Container::new().color(bg).child(inner))
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || hovered.set(false));
     if let Some(f) = p.on_tap.clone() {
@@ -482,7 +482,7 @@ fn data_slot(
 fn render_data_table(t: &Table) -> AnyWidget {
     let th = theme();
     let c = th.colors;
-    // Cell padding follows the design language's density (Compact tight, Material
+    // Cell padding follows the design language's density (Default tight, Material
     // roomy) — which also drives the row height, since rows size to content.
     let cell_padding = t.cell_padding.unwrap_or_else(|| th.pad(12.0, 10.0));
 
@@ -536,7 +536,7 @@ fn render_data_table(t: &Table) -> AnyWidget {
         let all = all_selected;
         let mut cb = checkbox(all).indeterminate(some_selected);
         if let Some(f) = on_selection {
-            cb = cb.on_changed(move || {
+            cb = cb.on_changed(move |_| {
                 let next: Vec<usize> = if all { Vec::new() } else { (0..n).collect() };
                 f(&next);
             });
@@ -609,7 +609,7 @@ fn render_data_table(t: &Table) -> AnyWidget {
                     f(&next);
                 }
             });
-            let cb = center(checkbox(checked).on_changed(move || toggle())).into_widget();
+            let cb = center(checkbox(checked).on_changed(move |_| toggle())).into_widget();
             drow.push(data_slot(r, striped, t.row_hover, hovered, cb));
         }
         // `i` indexes align/overflow/cells/caps together, so a range loop is clearest.

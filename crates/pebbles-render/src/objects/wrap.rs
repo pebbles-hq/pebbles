@@ -59,7 +59,65 @@ fn distribute(free: f64, n: usize, alignment: WrapAlignment) -> (f64, f64) {
     }
 }
 
+impl RenderWrap {
+    /// CSS max-content: everything on one line, or the height of the runs its items break into at a width.
+    fn max_content(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        width: f64,
+    ) -> Option<f64> {
+        use pebbles_foundation::Axis;
+        let (mut run_w, mut run_h, mut total, mut runs) = (0.0_f64, 0.0_f64, 0.0_f64, 0usize);
+        let mut empty = true;
+        for child in cx.children() {
+            let w = cx.child_intrinsic_nested(child, Axis::Horizontal, f64::INFINITY)?;
+            if axis == Axis::Horizontal {
+                run_w += w + if empty { 0.0 } else { self.spacing };
+                empty = false;
+                continue;
+            }
+            let w = w.min(width);
+            let h = cx.child_intrinsic_nested(child, Axis::Vertical, w)?;
+            if !empty && run_w + self.spacing + w > width + 0.01 {
+                total += run_h;
+                runs += 1;
+                (run_w, run_h, empty) = (0.0, 0.0, true);
+            }
+            run_w += w + if empty { 0.0 } else { self.spacing };
+            run_h = run_h.max(h);
+            empty = false;
+        }
+        if axis == Axis::Horizontal {
+            Some(run_w)
+        } else {
+            Some(total + run_h + self.run_spacing * runs as f64)
+        }
+    }
+}
+
 impl RenderObject for RenderWrap {
+    /// Only a flex's CSS min-content floor: a wrap can break between any two items, so its floor is
+    /// its widest item's own min-content; and its max-content. (Its ordinary intrinsic stays unreported.)
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        if cx.max_content {
+            return self.max_content(cx, axis, cross_extent);
+        }
+        if !cx.min_content || axis != pebbles_foundation::Axis::Horizontal {
+            return None;
+        }
+        let mut widest = 0.0_f64;
+        for child in cx.children() {
+            widest = widest.max(cx.child_intrinsic_nested(child, axis, cross_extent)?);
+        }
+        Some(widest)
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         let max_w = constraints.max_width;
         let child_constraints =
@@ -76,7 +134,7 @@ impl RenderObject for RenderWrap {
         for child in children {
             let sz = cx.layout_child(child, child_constraints);
             let prospective = if cur.is_empty() { sz.width } else { cur_w + self.spacing + sz.width };
-            if !cur.is_empty() && prospective > max_w {
+            if !cur.is_empty() && prospective > max_w + 0.01 {
                 runs.push((std::mem::take(&mut cur), cur_w, cur_h));
                 cur_w = 0.0;
                 cur_h = 0.0;

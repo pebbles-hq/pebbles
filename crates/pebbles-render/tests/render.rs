@@ -153,7 +153,10 @@ fn flex_distributes_remaining_space() {
     let flexible = tree.insert(Box::new(RenderColoredBox::new(pebbles_foundation::palette::BLUE)));
     tree.insert_child(flex, fixed, 0);
     tree.insert_child(flex, flexible, 1);
-    tree.set_parent_data(flexible, Box::new(FlexParentData { flex: 1, fit: FlexFit::Tight }));
+    tree.set_parent_data(
+        flexible,
+        Box::new(FlexParentData { flex: 1.0, fit: FlexFit::Tight, ..Default::default() }),
+    );
     tree.root = Some(flex);
 
     tree.layout(&mut text, tight(200.0, 50.0));
@@ -254,32 +257,34 @@ fn inspect_returns_the_hit_chain_deepest_last() {
     assert_eq!(deepest.bounds.height(), 20.0);
 }
 
-/// E3: a paragraph re-shapes only when its text / style / wrap-width change; an
-/// identical relayout reuses the cached shaped layout.
+/// E3: a paragraph shapes only when its text / style change and lays out only when its
+/// width changes too; an identical relayout reuses both. A new wrap width relayouts the
+/// cached shape without reshaping (03 §3.8).
 #[test]
 fn paragraph_reshapes_only_when_inputs_change() {
-    use pebbles_render::objects::{reset_shape_count, shape_count};
+    use pebbles_render::objects::{layout_count, reset_layout_count, reset_shape_count, shape_count};
 
     reset_shape_count();
+    reset_layout_count();
     let mut tree = RenderTree::new();
     let mut text = TextEnv::new();
     let p = tree.insert(Box::new(RenderParagraph::new("Hello world", ParagraphStyle::default())));
     tree.root = Some(p);
 
     tree.layout(&mut text, tight(200.0, 100.0));
-    assert_eq!(shape_count(), 1, "first layout shapes once");
+    assert_eq!((shape_count(), layout_count()), (1, 1), "first layout shapes and lays out once");
 
-    // Identical constraints → cache hit, no re-shape.
+    // Identical constraints → no reshape, no relayout.
     tree.layout(&mut text, tight(200.0, 100.0));
-    assert_eq!(shape_count(), 1, "an identical relayout reuses the shape");
+    assert_eq!((shape_count(), layout_count()), (1, 1), "an identical relayout reuses both");
 
-    // A narrower wrap width → re-shape.
+    // A narrower wrap width → a new layout of the SAME shape.
     tree.layout(&mut text, tight(120.0, 100.0));
-    assert_eq!(shape_count(), 2, "a wrap-width change re-shapes");
+    assert_eq!((shape_count(), layout_count()), (1, 2), "a wrap-width change relayouts, never reshapes");
 
     // …and that new width is itself cached.
     tree.layout(&mut text, tight(120.0, 100.0));
-    assert_eq!(shape_count(), 2, "the new width is cached too");
+    assert_eq!((shape_count(), layout_count()), (1, 2), "the new width is cached too");
 }
 
 // ---------------------------------------------------------------------------
@@ -728,4 +733,423 @@ fn text_field_lazy_motion_fallbacks_are_char_safe() {
     let (_, up) = pebbles_render::text_edit::line_up(4246, start + 1, start + 1, false).expect("up");
     assert!(full.is_char_boundary(up) && up < start, "vertical hop lands above, on a boundary");
     pebbles_render::text_edit::clear(4246);
+}
+
+/// Flutter `Matrix4.identity()..setEntry(3, 2, 0.002)..rotateY(0.6)` (column-major storage).
+fn perspective_matrix4() -> [f64; 16] {
+    let (s, c) = 0.6f64.sin_cos();
+    let p = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.002, 0.0, 0.0, 0.0, 1.0];
+    let r = [c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let mut out = [0.0; 16];
+    for col in 0..4 {
+        for row in 0..4 {
+            out[col * 4 + row] = (0..4).map(|k| p[k * 4 + row] * r[col * 4 + k]).sum();
+        }
+    }
+    out
+}
+
+/// L66: a perspective `Matrix4` hit-tests through its inverse: a point on the visible
+/// (projected) card hits the child; a point inside the untransformed box but outside the
+/// trapezoid misses it.
+#[test]
+fn projective_transform_hit_tests_through_inverse() {
+    use pebbles_render::RenderTransform;
+    use pebbles_render::paint::Projective;
+    let mut tree = RenderTree::new();
+    let mut text = TextEnv::new();
+    let t = tree.insert(Box::new(RenderTransform::matrix4(perspective_matrix4(), Alignment::CENTER)));
+    let child = tree.insert(Box::new(RenderColoredBox::new(pebbles_foundation::palette::RED)));
+    tree.insert_child(t, child, 0);
+    tree.root = Some(t);
+    tree.layout(&mut text, tight(200.0, 100.0));
+    assert!(tree.hit_test(pebbles_foundation::Offset::new(100.0, 50.0)).contains(&child), "the center hits");
+    // The same homography the tree uses: around the center.
+    let h = Projective::from_affine(kurbo::Affine::translate((-100.0, -50.0)))
+        .then(&Projective::from_matrix4(perspective_matrix4()))
+        .then(&Projective::from_affine(kurbo::Affine::translate((100.0, 50.0))));
+    let inv = h.inverse().unwrap();
+    let outside = (0..20)
+        .flat_map(|i| [(f64::from(i) * 10.0 + 1.0, 1.0), (f64::from(i) * 10.0 + 1.0, 99.0)])
+        .find(|&(x, y)| {
+            inv.map_point(kurbo::Point::new(x, y))
+                .is_none_or(|q| !(0.0..200.0).contains(&q.x) || !(0.0..100.0).contains(&q.y))
+        })
+        .expect("a box point outside the trapezoid");
+    let hits = tree.hit_test(pebbles_foundation::Offset::new(outside.0, outside.1));
+    assert!(!hits.contains(&child), "{outside:?} is outside the projected card");
+}
+
+/// L66: an affine `Matrix4` keeps the affine transform path (no projection).
+#[test]
+fn affine_matrix4_uses_affine_path() {
+    use pebbles_render::RenderTransform;
+    use pebbles_render::object::RenderObject;
+    let mut m = [0.0; 16];
+    m[0] = 2.0;
+    m[5] = 2.0;
+    m[10] = 1.0;
+    m[15] = 1.0;
+    m[12] = 5.0;
+    let t = RenderTransform::matrix4(m, Alignment::TOP_LEFT);
+    assert!(t.projective.is_none());
+    assert_eq!(t.transform(Size::new(10.0, 10.0)), Some(kurbo::Affine::new([2.0, 0.0, 0.0, 2.0, 5.0, 0.0])));
+    assert!(t.projection(Size::new(10.0, 10.0)).is_none());
+}
+
+/// Counts its `layout` calls and lays out its children with the incoming constraints.
+struct LayoutProbe(std::rc::Rc<std::cell::Cell<u32>>);
+
+impl pebbles_render::RenderObject for LayoutProbe {
+    fn layout(&mut self, cx: &mut pebbles_render::LayoutCx<'_>, constraints: BoxConstraints) -> Size {
+        self.0.set(self.0.get() + 1);
+        for child in cx.children() {
+            cx.layout_child(child, constraints);
+        }
+        constraints.constrain(Size::new(10.0, 10.0))
+    }
+
+    fn paint(&self, _cx: &mut pebbles_render::PaintCx<'_>, _offset: pebbles_foundation::Offset) {}
+}
+
+/// A font-set change re-lays out every node: `mark_all_needs_layout` dirties the whole tree,
+/// not just one ancestor path.
+#[test]
+fn mark_all_needs_layout_dirties_every_node() {
+    let runs = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut tree = RenderTree::new();
+    let mut text = TextEnv::new();
+    let root = tree.insert(Box::new(LayoutProbe(runs.clone())));
+    for i in 0..3 {
+        let child = tree.insert(Box::new(LayoutProbe(runs.clone())));
+        tree.insert_child(root, child, i);
+    }
+    tree.root = Some(root);
+    tree.layout(&mut text, tight(100.0, 100.0));
+    assert_eq!(runs.get(), 4);
+    tree.layout(&mut text, tight(100.0, 100.0));
+    let clean = runs.get();
+    tree.mark_all_needs_layout();
+    tree.layout(&mut text, tight(100.0, 100.0));
+    assert_eq!(runs.get() - clean, 4, "every node re-runs layout");
+}
+
+/// The public `text_edit` motions, hit and caret queries run on a cosmic-text `TextLayout`
+/// published with `store_text` (03b E11), with unchanged signatures.
+#[test]
+fn text_edit_routes_text_layout_entries() {
+    use pebbles_render::text_edit;
+    let mut env = TextEnv::new();
+    let style = ParagraphStyle {
+        font_family: Some("JetBrains Mono".into()),
+        font_size: 20.0,
+        ..ParagraphStyle::default()
+    };
+    let layout = pebbles_render::text::layout_for_test(&mut env, "hello world\nab", &style, &[], None);
+    let id = 77_001;
+    text_edit::store(id, layout);
+    assert_eq!(text_edit::right(id, 0, 0, false), Some((1, 1)));
+    assert_eq!(text_edit::left(id, 2, 7, false), Some((2, 2)));
+    assert_eq!(text_edit::right(id, 2, 7, true), Some((2, 8)));
+    assert_eq!(text_edit::word_right(id, 0, 0, false), Some((5, 5)));
+    assert_eq!(text_edit::word_left(id, 11, 11, false), Some((6, 6)));
+    assert_eq!(text_edit::line_end(id, 3, 3, false), Some((11, 11)));
+    assert_eq!(text_edit::line_start(id, 3, 3, false), Some((0, 0)));
+    assert_eq!(text_edit::line_down(id, 1, 1, false), Some((13, 13)));
+    assert_eq!(text_edit::line_up(id, 13, 13, false), Some((1, 1)));
+    assert_eq!(text_edit::hit(id, 37.0, 10.0), Some(3));
+    assert_eq!(text_edit::word_at(id, 78.0, 10.0), Some((6, 11)));
+    assert_eq!(text_edit::extend_to(id, 2, 2, 37.0, 10.0), Some((2, 3)));
+    assert!((text_edit::caret_rect(id, 3).expect("caret").x0 - 36.0).abs() <= 0.01);
+    text_edit::clear(id);
+    assert_eq!(text_edit::hit(id, 0.0, 0.0), None);
+}
+
+/// IME preedit (03b E13): the composition is spliced in at the caret and painted with a 1 px
+/// underline spanning exactly the preedit's display range.
+#[test]
+fn text_field_preedit_is_underlined_at_the_caret() {
+    use pebbles_render::objects::{RenderTextField, TextFieldStyle};
+    use pebbles_render::paint::Scene;
+    use pebbles_render::paint::display_list::Op;
+
+    let mut field = RenderTextField::new("a", TextFieldStyle::default());
+    field.focus = 1;
+    field.anchor = 1;
+    field.preedit = "にほ".to_string();
+    let mut tree = RenderTree::new();
+    let mut text = TextEnv::new();
+    let id = tree.insert(Box::new(field));
+    tree.root = Some(id);
+    tree.layout(&mut text, BoxConstraints::loose(Size::new(300.0, 100.0)));
+    let mut scene = Scene::new();
+    tree.paint(&mut text, &mut scene);
+
+    // The display string is "aにほ": the preedit spans bytes 1..7.
+    let style = ParagraphStyle { font_size: 14.0, line_height: 1.3, ..ParagraphStyle::default() };
+    let layout = pebbles_render::text::layout_for_test(&mut text, "aにほ", &style, &[], None);
+    let x0 = layout.caret_rect(1, pebbles_render::text::Affinity::Downstream, 0.0).x0;
+    let x1 = layout.caret_rect(7, pebbles_render::text::Affinity::Downstream, 0.0).x0;
+    // The field is a repaint boundary: its ops arrive inside one fragment at the origin.
+    fn find_underline(ops: &[Op]) -> Option<kurbo::Rect> {
+        ops.iter().find_map(|op| match op {
+            Op::Fill { shape, .. } => {
+                let r = shape.bounding_box();
+                ((r.height() - 1.0).abs() < 1e-6).then_some(r)
+            }
+            Op::Fragment { ops, .. } => find_underline(ops),
+            _ => None,
+        })
+    }
+    let underline = find_underline(scene.ops());
+    let r = underline.expect("a 1 px preedit underline");
+    assert!((r.x0 - x0).abs() < 0.01 && (r.x1 - x1).abs() < 0.01, "{r:?} vs {x0}..{x1}");
+}
+
+/// 03b E12 AC2: one keystroke in a 10 000-line field lays out at most one changed line —
+/// the untouched lines keep their layouts across the table rebuild.
+#[test]
+#[cfg(debug_assertions)] // shape counter is debug-only
+fn ten_thousand_line_field_keystroke_shapes_one_line() {
+    use pebbles_render::objects::{RenderTextField, TextFieldStyle, reset_shape_count, shape_count};
+    let source: String = (0..10_000).map(|i| format!("line {i}\n")).collect();
+    let mut text = TextEnv::new();
+    let mut tree = RenderTree::new();
+    let mut field = RenderTextField::new(source.clone(), TextFieldStyle::default());
+    field.multiline = true;
+    field.field_id = 4250;
+    field.focused = true;
+    field.focus = source.find("line 5000").expect("line");
+    field.anchor = field.focus;
+    let id = tree.insert(Box::new(field));
+    tree.root = Some(id);
+    tree.layout(&mut text, tight(400.0, 300.0));
+    let before = pebbles_render::text_edit::get_lines(4250).expect("table").materialized_count();
+
+    // Type one character on the caret's line.
+    reset_shape_count();
+    {
+        let f = tree.object_mut(id).downcast_mut::<RenderTextField>().unwrap();
+        let at = f.focus;
+        f.text.insert(at, 'x');
+        f.focus += 1;
+        f.anchor = f.focus;
+    }
+    tree.mark_needs_layout(id);
+    tree.layout(&mut text, tight(400.0, 300.0));
+    let after = pebbles_render::text_edit::get_lines(4250).expect("table").materialized_count();
+    assert!(shape_count() <= 1, "one keystroke shaped {} lines", shape_count());
+    assert!(after <= before + 2, "materialized {before} -> {after}");
+}
+
+/// A 10 000-line, 80-column document in a focused multi-line field (E18), laid out at 600×300.
+#[cfg(debug_assertions)]
+fn perf_field(id: u64) -> (RenderTree, TextEnv, pebbles_render::RenderId, String) {
+    use pebbles_render::objects::{RenderTextField, TextFieldStyle};
+    let line: String =
+        "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor in".into();
+    let source: String = (0..10_000).map(|_| format!("{}\n", &line[..80.min(line.len())])).collect();
+    let mut text = TextEnv::new();
+    let mut tree = RenderTree::new();
+    let mut field = RenderTextField::new(source.clone(), TextFieldStyle::default());
+    field.multiline = true;
+    field.field_id = id;
+    field.focused = true;
+    let id = tree.insert(Box::new(field));
+    tree.root = Some(id);
+    tree.layout(&mut text, tight(600.0, 300.0));
+    (tree, text, id, source)
+}
+
+/// E18 (a): one keystroke shapes ≤ 1 line and lays out ≤ 1 line.
+#[test]
+#[cfg(debug_assertions)] // shape / layout counters are debug-only
+fn perf_keystroke_shapes_and_lays_out_one_line() {
+    use pebbles_render::objects::{
+        RenderTextField, layout_count, reset_layout_count, reset_shape_count, shape_count,
+    };
+    let (mut tree, mut text, id, _) = perf_field(4301);
+    reset_shape_count();
+    reset_layout_count();
+    {
+        let f = tree.object_mut(id).downcast_mut::<RenderTextField>().unwrap();
+        f.text.insert(3, 'x');
+        f.focus = 4;
+        f.anchor = 4;
+    }
+    tree.mark_needs_layout(id);
+    tree.layout(&mut text, tight(600.0, 300.0));
+    assert!(shape_count() <= 1 && layout_count() <= 1, "shapes {} layouts {}", shape_count(), layout_count());
+}
+
+/// E18 (b): 1 000 `line_down` motions shape nothing once warm.
+#[test]
+#[cfg(debug_assertions)]
+fn perf_line_down_never_shapes() {
+    use pebbles_render::objects::{reset_shape_count, shape_count};
+    use pebbles_render::text_edit;
+    let (_tree, _text, _, source) = perf_field(4302);
+    let mut f = 0;
+    f = text_edit::line_down(4302, f, f, false).expect("published").1; // warm-up
+    reset_shape_count();
+    for _ in 0..1_000 {
+        f = text_edit::line_down(4302, f, f, false).expect("published").1;
+    }
+    assert!(f <= source.len());
+    assert_eq!(shape_count(), 0, "vertical motion must not shape");
+}
+
+/// E18 (c): painting a select-all only materializes the visible window, never the document.
+#[test]
+#[cfg(debug_assertions)]
+fn perf_select_all_paints_only_visible_slots() {
+    use pebbles_render::objects::RenderTextField;
+    use pebbles_render::paint::Scene;
+    use pebbles_render::text_edit;
+    let (mut tree, mut text, id, source) = perf_field(4303);
+    {
+        let f = tree.object_mut(id).downcast_mut::<RenderTextField>().unwrap();
+        f.anchor = 0;
+        f.focus = source.len();
+    }
+    tree.mark_needs_layout(id);
+    tree.layout(&mut text, tight(600.0, 300.0));
+    let mut scene = Scene::new();
+    tree.paint(&mut text, &mut scene);
+    let table = text_edit::get_lines(4303).expect("table");
+    assert!(table.materialized_count() < 200, "materialized {} of 10 000 lines", table.materialized_count());
+}
+
+/// E18 AC2 (informative): wall time of 1 000 `right` motions.
+#[test]
+#[cfg(debug_assertions)]
+fn perf_right_motions_timing() {
+    use pebbles_render::text_edit;
+    let (_tree, _text, _, _) = perf_field(4304);
+    let t = web_time::Instant::now();
+    let mut f = 0;
+    for _ in 0..1_000 {
+        f = text_edit::right(4304, f, f, false).expect("published").1;
+    }
+    println!("right_x1000_ms={:.3} (focus {f})", t.elapsed().as_secs_f64() * 1e3);
+}
+
+/// T45: a span background paints before the selection highlight (selection stays visible).
+#[test]
+fn background_under_selection() {
+    use pebbles_render::objects::TextSpanStyle;
+    use pebbles_render::paint::Scene;
+    use pebbles_render::paint::display_list::Op;
+    let mut span = TextSpanStyle::new(0..5);
+    span.background = Some(pebbles_foundation::palette::RED);
+    let mut para = RenderParagraph::with_spans("hello world", ParagraphStyle::default(), vec![span]);
+    para.selection = Some((0, 5));
+    let selection_color = para.selection_color;
+    let mut tree = RenderTree::new();
+    let mut text = TextEnv::new();
+    let id = tree.insert(Box::new(para));
+    tree.root = Some(id);
+    tree.layout(&mut text, BoxConstraints::UNBOUNDED);
+    let mut scene = Scene::new();
+    tree.paint(&mut text, &mut scene);
+    let fills: Vec<peniko::Brush> = scene
+        .ops()
+        .iter()
+        .filter_map(|op| match op {
+            Op::Fill { brush, .. } => Some(brush.clone()),
+            _ => None,
+        })
+        .collect();
+    let bg = fills.iter().position(|b| *b == peniko::Brush::Solid(pebbles_foundation::palette::RED));
+    let sel = fills.iter().position(|b| *b == peniko::Brush::Solid(selection_color));
+    assert!(bg.expect("background") < sel.expect("selection"), "{fills:?}");
+}
+
+/// T49: a paragraph's intrinsic height includes its strut (sized through IntrinsicHeight).
+#[test]
+fn intrinsics_include_strut() {
+    use pebbles_render::objects::{RenderIntrinsicHeight, StrutStyle};
+    let strut = StrutStyle {
+        font_family: None,
+        font_size: 40.0,
+        height: None,
+        leading: None,
+        force_strut_height: false,
+    };
+    let style = ParagraphStyle { strut: Some(strut), ..ParagraphStyle::default() };
+    let mut tree = RenderTree::new();
+    let mut text = TextEnv::new();
+    let root = tree.insert(Box::new(RenderIntrinsicHeight));
+    let p = tree.insert(Box::new(RenderParagraph::new("Hi", style)));
+    tree.insert_child(root, p, 0);
+    tree.root = Some(root);
+    tree.layout(&mut text, BoxConstraints::loose(Size::new(300.0, 1000.0)));
+    let h = tree.size_of(root).height;
+    assert!(h >= (1984.0 + 494.0) / 2048.0 * 40.0 - 0.01, "{h}");
+}
+
+/// T09 AC3 (automated on the host): with `SystemFonts::Background`, a paragraph naming a
+/// system-only family renders in the bundled default first, then — after the background scan
+/// merges (polled like the runner, once per frame) — in that family, within 2 s.
+#[test]
+#[ignore = "scans the host's system fonts"]
+fn background_scan_switches_system_family_within_2s() {
+    use pebbles_render::SystemFonts;
+    let family = "DejaVu Sans";
+    let width = |text: &mut TextEnv| {
+        let style = ParagraphStyle { font_family: Some(family.into()), ..ParagraphStyle::default() };
+        let mut tree = RenderTree::new();
+        let p = tree.insert(Box::new(RenderParagraph::new("Hamburgefonstiv", style)));
+        tree.root = Some(p);
+        tree.layout(text, BoxConstraints::UNBOUNDED);
+        tree.size_of(p).width
+    };
+    let mut text = TextEnv::with_system_fonts(SystemFonts::Background);
+    let start = std::time::Instant::now();
+    let first = width(&mut text);
+    let mut merged = false;
+    while start.elapsed() < std::time::Duration::from_secs(2) {
+        if text.poll_fonts() {
+            merged = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(16)); // one frame
+    }
+    assert!(merged, "the background scan did not merge within 2 s");
+    let after = width(&mut text);
+    let inter = width(&mut TextEnv::new());
+    assert!((first - inter).abs() < 0.01, "before the merge it renders in the bundled default");
+    assert!((after - first).abs() > 0.5, "after the merge it renders in {family}: {first} -> {after}");
+    println!("merged in {:?}", start.elapsed());
+}
+
+/// IntrinsicHeight measures through single-child wrappers: a stretched row whose tall child
+/// sits inside a pointer listener (a GestureDetector) still gives its other child the full
+/// height (the Gravel login panel case).
+#[test]
+fn intrinsic_height_measures_through_pointer_listener() {
+    use pebbles_render::objects::{RenderIntrinsicHeight, RenderPointerListener};
+    let mut tree = RenderTree::new();
+    let mut text = TextEnv::new();
+    let root = tree.insert(Box::new(RenderIntrinsicHeight));
+    let row = tree.insert(Box::new(RenderFlex::new(
+        Axis::Horizontal,
+        MainAxisAlignment::Start,
+        CrossAxisAlignment::Stretch,
+        MainAxisSize::Max,
+        0.0,
+        VerticalDirection::Down,
+        TextBaseline::Alphabetic,
+    )));
+    let panel =
+        tree.insert(Box::new(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(60.0, 30.0)))));
+    let listener = tree.insert(Box::new(RenderPointerListener::new()));
+    let tall = tree.insert(Box::new(RenderConstrainedBox::new(BoxConstraints::tight(Size::new(40.0, 80.0)))));
+    tree.insert_child(root, row, 0);
+    tree.insert_child(row, panel, 0);
+    tree.insert_child(row, listener, 1);
+    tree.insert_child(listener, tall, 0);
+    tree.root = Some(root);
+    tree.layout(&mut text, BoxConstraints::loose(Size::new(300.0, 1000.0)));
+    assert_eq!(tree.size_of(panel).height, 80.0);
 }

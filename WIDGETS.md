@@ -48,7 +48,7 @@ remote-URL images) and their per-platform status live in
 | `EditableText` / `editable` | ✅ | low-level editor under TextField |
 | `Icon` (Tabler set) | ✅ | |
 | `Spinner` | ✅ | indeterminate arc |
-| `GestureDetector` | ✅ | tap/double/secondary/down/up/hover/cursor/pan + long-press lifecycle + vertical/horizontal axis-drag trios |
+| `GestureDetector` | ✅ | tap/double/secondary/down/up/hover/cursor/pan + long-press lifecycle + vertical/horizontal axis-drag trios + `Listener` callbacks (`on_pointer_signal` wheel/trackpad, `on_button_down`/`up` any button, captured `on_pointer_move`, `on_pointer_hover`) |
 | `pressable` / `ink_well` / `ink_response` / `ink` (InkWell/InkResponse/Ink) | ✅ | make any widget a tappable region with hover/press tint + focus ring + keyboard activation + Button semantics; `ink_response` = circular highlight, `ink` = the decorated surface the tint draws over. shadcn state feedback, **no Material ripple** (§10) |
 | `Semantics` (+ `SemanticsRole`) | ✅ 🔶C7 | long-tail roles (Menu/Tab/Dialog/…) open (C7) |
 | `merge_semantics` · `exclude_semantics` · `block_semantics` | ✅ | a11y combinators: collapse a subtree into one announcement · hide a subtree from AT · modal barrier that blocks lower layers from AT |
@@ -99,7 +99,7 @@ remote-URL images) and their per-platform status live in
 
 | Widget | Status | Notes |
 |--------|--------|-------|
-| `Button` / `IconButton` | ✅ | variants, sizes, hover/press/disabled/focus ring |
+| `Button` / `IconButton` | ✅ | variants, `ControlSize` xs/sm/md/lg/custom (uniform height; icon buttons square), hover/press/disabled/focus ring |
 | `fab` (FloatingActionButton) | ✅ | circular elevated action button; `.mini()`, `.label()` (extended pill), `.color()`; canonical placement via `Scaffold::fab()` (bottom-right), or standalone in a Stack |
 | `ButtonGroup` | ✅ | joined strip geometry |
 | `Checkbox` | ✅ | + `.indeterminate` tri-state |
@@ -167,7 +167,7 @@ remote-URL images) and their per-platform status live in
 | `pop_scope` (PopScope) + `dispatch_back` | ✅ | intercept a system Back request; `.blocking()`/`.on_pop()`; the shell calls `dispatch_back()` (consumed when a `pop_scope` is blocking) |
 | `set_system_ui_overlay_style` (SystemChrome) | ✅ | request status/nav-bar styling (`SystemUiOverlayStyle`); the shell applies it where supported, desktop no-op |
 | `set_view_insets` / `set_safe_area_padding` / `set_device_pixel_ratio` / `set_text_scale` | ✅ | the shell reports metrics into the reactive `MediaQuery` (drives `SafeArea` / `resize_to_avoid_bottom_inset`) |
-| `Tabs` | ✅ | design variants, disabled tabs, keyboard, focus ring |
+| `Tabs` | ✅ | design variants, disabled tabs, keyboard, focus ring, `tab_strip` (strip only, count badges), `tab_indicator` |
 | `Breadcrumb` | ✅ | `.max_visible` middle-collapse |
 | `Pagination` | ✅ | Numbers/Simple/Arrows designs; full control — first/last jump (double-chevrons, `.edges(true)` default), prev/next arrows, numbered pills with ellipses; every control is a bordered button, disables at the bounds; unified `on_page` |
 | `Menubar` / `menubar_menu` | ✅ | hover-switch between open menus, submenus |
@@ -188,6 +188,7 @@ remote-URL images) and their per-platform status live in
 | overlay (`show_overlay`/`show_passive`/`OverlayHost`) | ✅ 🔶C6 | anchor+flip+scroll-follow; secondary-window scroll-follow (C6) open |
 | global context menu | ✅ | disabled-by-default fallback, per-widget opt-in/out, styleable |
 | windows (multi-window) | ✅ | `window()` + close/focus/minimize/maximize/position/resizable/title; `monitors()` reactive snapshots (F5 ✅) |
+| client-side decorations (`window_chrome`) | ✅ | app-drawn title bar like VS Code / Zed: `App::decorations(false)` (or `set_window_decorations`), `window_drag_area` (drag moves via `drag_window`, double-click `toggle_window_maximized`, right-click `show_window_menu`), `window_resize_frame` (6 px edges + corners, CSS resize cursors, `drag_resize_window`; hidden when maximised / full screen), reactive `window_state(id)` (maximized / fullscreen / minimized / focused). Example: `window_resize_frame(MAIN_WINDOW, RESIZE_BORDER, column![window_drag_area(MAIN_WINDOW, title_row), body])` with your own minimise / maximise-restore / close buttons; headless tests drain `take_window_commands()` |
 | fonts | ✅ | 4 bundled builtins + host discovery (`families`/`has`); user-supplied bytes `App::font` (F4 ✅) |
 
 ## 6. Styling & theming
@@ -196,8 +197,9 @@ remote-URL images) and their per-platform status live in
 |---------|--------|-------|
 | `Style` builder (`style()`, `styled`, `styles`, `.merge`) | ✅ | box: background/gradient/image/border (+ per-side)/radius/shape/shadow/opacity/blend/padding/margin/size/min-max/aspect_ratio/align/cursor · text: color/family/size/weight/bold/semibold/italic/underline/strikethrough/letter_spacing/line_height/text_align/max_lines/ellipsis · transform: rotate/scale/translate · presets: card/heading/circle |
 | `BoxDecoration` | ✅ | `Gradient::{linear,vertical,horizontal,radial}`, `Border` per-side, `BorderRadius`, `BoxShadow` (offset/blur/spread), `BoxShape`, blend, image fill + `ImageFit` |
-| Theme | ✅ | `Theme::light()/dark()`, `set_theme`/`toggle_theme`, `Colors` tokens, `shade`/`mix`; reactive |
-| `DesignLanguage` (`Compact`/`Tailwind`/`Material`) | ✅ | base design language seeding shape/density/elevation tokens; `Theme::design(..)` + global `design()`/`set_design(..)` (reactive), `Theme::{compact,tailwind,material}()` presets; every component re-skins radius/padding/height. Default = **Compact** |
+| Theme | ✅ | `Theme::light()/dark()`, `set_theme`/`toggle_theme`, `ThemeMode` (System/Light/Dark, follows the OS), `Colors` tokens, `shade`/`mix`; reactive |
+| `DesignLanguage` (`Default`/`Material`/`Tailwind`) | ✅ | base design language seeding shape/density/elevation tokens; `Theme::design(..)` + global `design()`/`set_design(..)` (reactive), `Theme::{compact,tailwind,material}()` presets; every component re-skins radius/padding/height. Default = **Compact** |
+| `ControlSize` / `SizeScale` | ✅ | one size scale for every sized control: `Xs`/`Sm`/`Md`/`Lg` from `theme().sizes` (Default 20/24/28/32 px tall, 13 px md font, 16 px icons — the VS Code / JetBrains standard; Tailwind and Material keep roomier scales) + `Custom(ControlMetrics { height, font, padding_x, icon })` / `ControlSize::custom(h)` down to ~16 px. Same `.size(..)` on Button, IconButton, Toggle(Group), Checkbox, Switch, Radio(Group), TextField, Select, Chip, Pagination; equal heights per size |
 | `palette` | ✅ | foundation color set |
 | Sweep gradient | ✅ | `Gradient::sweep` / `sweep_arc` (conic fills) |
 | Scoped theme override (`theme_override`) | ✅ | per-subtree `Theme` swap; global stays the default |
@@ -209,15 +211,37 @@ remote-URL images) and their per-platform status live in
 |-----------|--------|-------|
 | Reactivity (signals, memo, `Store`, resource, `spawn`) | ✅ | `select_memo` (E4 ✅) — `Store`'s deduped, field-scoped selector → `Signal<R>`, lazy, `PartialEq`-cut; tokio feature (F3) open |
 | Focus (Tab traversal, activate, editor routing, focus ring) | ✅ | scoped `FocusScope`/focus-trap primitive ✅ |
-| Keyboard | ✅ | Alt/Meta modifiers (B1) + app shortcut map (B2, `create_shortcut`) done; native menu bar (B3, `native-menus` feat, macOS/Windows) + global hotkeys (B4, `global-hotkeys` feat) implemented behind default-off features (pending build-verify) |
+| Keyboard | ✅ | Alt/Meta modifiers (B1) + app shortcut map (B2, `create_shortcut`; `Shortcut::physical` key-position bindings) + raw key events for focused widgets (`FocusNode::on_key_event`, Flutter `Focus.onKeyEvent`) done; native menu bar (B3, `native-menus` feat, macOS/Windows) + global hotkeys (B4, `global-hotkeys` feat) implemented behind default-off features (pending build-verify) |
 | Animation (`animated`, `animate_to`, loops, keyed timeouts, timer-wake) | ✅ 🔶H1 | curves/springs/`transition()` presence (H1) open |
 | Clipboard · IME preedit | ✅ | |
 | Router (`pebbles_core::router`) | ✅ | `Location` (path + parsed `?query`) history driven by a reactive signal: `navigate`/`replace`/`back`/`forward`/`can_back`/`can_forward`, `path`/`location`/`query`/`set_query`/`remove_query`/`update_query`, `add_guard`/`remove_guard` (`NavGuard`), `set_title`/`title`, `save_scroll`/`saved_scroll` (scroll restoration). One in-memory model everywhere; on web the shell installs a `UrlSync` bridge (deep links + Back/Forward + `popstate`). Path params matched at the widget layer (`RouteView`) |
 | Offscreen capture (`pebbles_shell::capture`) | ✅ | render any widget tree to pixels with no window/display: `capture_png`/`capture_rgba` (settles animations to their final frame first) — the export primitive for charts/reports, SSR, golden-image tests. Desktop only (needs an offscreen GPU device). `OffscreenCapture` reuses one device for multi-frame or multi-window capture. |
 | Accessibility (AccessKit: read + focus announce) | ✅ 🔶D1/C7 | AT-driven actions (D1), long-tail roles (C7) open |
 | RTL / `TextDirection` threading | ✅ D2 | `set_text_direction`/`text_direction` ship (prelude); `Row`/text/alignment mirror on RTL |
-| Custom drawing (`canvas`) | ✅ H2 | immediate-mode vector surface: `stroke_line`/`stroke_path`, `fill_path`, `fill_path_gradient`, dashed strokes (`stroke_line_dashed`); the substrate Charts build on — `pebbles-charts` is its own repo |
+| Custom drawing (`canvas`) | ✅ H2 | immediate-mode vector surface: `stroke_line`/`stroke_path`, `fill_path`, `fill_path_gradient`, dashed strokes (`stroke_line_dashed`), text (`draw_text`/`draw_paragraph`, `measure_text`, `monospace_cell` — same layout as `Text`); the substrate Charts build on — `pebbles-charts` is its own repo |
 | Lifecycle & memory hygiene | ✅ | teardown verified 2026-09-01 (screens fully unmount; zero frames/timers after navigation — `performance-standards.md` §0-1). E6 ✅ DONE 2026-09-02: `text_edit` leak fixed, `scroll_metrics` audited clean, census accessors + a slim in-repo lifecycle leak-soak (`tests/suite/lifecycle_soak.rs`); the full route-hopping soak moved to the pebbles-docs gallery |
+
+### Golden tests
+
+`pebbles_shell::capture::assert_scene_matches_golden(scene, size, scale, name)` renders a scene
+offscreen and compares it with `tests/goldens/<name>.png` in your crate. Pebbles draws the same
+pixels on every backend, so **one golden serves every OS** (no per-platform copies). A pixel may
+differ by 1 from rounding; anything more fails, writes `<name>.actual.png` and
+`<name>.diff.png` next to the golden and reports the numbers. Record or refresh a golden with
+`PEBBLES_UPDATE_GOLDENS=1`. Without a GPU adapter the check is skipped with a message
+(`PEBBLES_REQUIRE_GPU=1` makes that a failure, as CI lanes do).
+
+Build the scene from a harness on the bundled fonts, never system fonts:
+
+```rust
+#[test]
+#[ignore = "gpu"]
+fn settings_screen_matches_golden() {
+    let mut h = pebbles_testing::Harness::new(); // bundled fonts only
+    h.mount(settings_screen);
+    pebbles_shell::capture::assert_scene_matches_golden(&h.draw(), (800, 600), 1.0, "settings");
+}
+```
 
 ## 8. Open items — add-to-track (🆕 not in the p2 roadmap yet)
 

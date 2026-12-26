@@ -155,7 +155,7 @@ fn render_tile(p: &TileProps) -> AnyWidget {
     if p.selected {
         bg = mix(bg, p.selected_color.unwrap_or(c.accent), 0.14);
     }
-    // Row padding follows the design language's density (Compact tight, Material
+    // Row padding follows the design language's density (Default tight, Material
     // roomy); it drives the row height, since the row sizes to content.
     let th = theme();
     let default_pad = if p.dense { th.pad(12.0, 6.0) } else { th.pad(12.0, 10.0) };
@@ -216,7 +216,7 @@ fn render_tile(p: &TileProps) -> AnyWidget {
 
     let on_tap = p.on_tap.clone();
     let g = GestureDetector::new(out)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || hovered.set(false))
         .on_tap(move || {

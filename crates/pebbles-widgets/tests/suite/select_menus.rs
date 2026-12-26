@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use pebbles_core::{IntoWidget, KeyInput, Motion, Ui, animation, component};
 use pebbles_foundation::{CrossAxisAlignment, Offset, Size, palette};
-use pebbles_render::TextEnv;
+use pebbles_render::{SemanticsRole, TextEnv};
 use pebbles_testing::draw_frame as frame;
 use pebbles_widgets::{
     OverlayHost, View, column, dropdown_menu, menu_item, menu_sub, overlay, select, select_item,
@@ -98,6 +98,50 @@ fn select_escape_dismisses_without_picking() {
     frame(&mut ui, &mut env, win);
     assert!(!overlay::is_open(), "Escape closes the menu");
     assert_eq!(PICKED.with(|p| p.borrow().clone()), None, "Escape picks nothing");
+}
+
+fn current_root() -> impl IntoWidget {
+    OverlayHost::wrap(
+        column(vec![
+            select([
+                select_item("Apple"),
+                select_item("Banana").tag("Preview"),
+                select_item("Cherry").tag("Soon").disabled(true),
+                select_item("Date"),
+            ])
+            .width(220.0)
+            .value(1)
+            .on_changed(|i, l| PICKED.with(|p| *p.borrow_mut() = Some((i, l.to_string()))))
+            .into_widget(),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Stretch),
+    )
+}
+
+#[test]
+fn select_keyboard_row_starts_on_the_current_value() {
+    overlay::init();
+    pebbles_core::focus::init();
+    PICKED.with(|p| *p.borrow_mut() = None);
+
+    let mut ui = Ui::new();
+    pebbles_widgets::Theme::tailwind().make_current();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 400.0);
+    ui.mount_root(View::new(palette::WHITE, component(current_root)).into_widget());
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+
+    tap(&mut ui, Offset::new(20.0, 18.0));
+    frame(&mut ui, &mut env, win);
+    assert!(overlay::is_open());
+    // The keyboard row is Banana (the value); Down skips the disabled, tagged Cherry and lands on Date.
+    ui.dispatch_key(down());
+    frame(&mut ui, &mut env, win);
+    ui.dispatch_key(KeyInput::Enter);
+    frame(&mut ui, &mut env, win);
+    assert_eq!(PICKED.with(|p| p.borrow().clone()), Some((3, "Date".to_string())));
+    assert!(!overlay::is_open());
 }
 
 fn clear_root() -> impl IntoWidget {
@@ -384,4 +428,155 @@ fn submenu_flips_left_when_the_right_edge_is_full() {
     frame(&mut ui);
     assert_eq!(ACTION.with(|a| a.borrow().clone()), Some("Copied link".to_string()));
     assert!(!overlay::is_open(), "picking the flipped child closes the menu");
+}
+
+fn closed_select_root(arrows_open: bool) -> impl IntoWidget {
+    OverlayHost::wrap(column(vec![
+        select(["Apple", "Cherry"]).width(220.0).arrows_open(arrows_open).into_widget(),
+    ]))
+}
+fn root_arrows_open() -> impl IntoWidget {
+    closed_select_root(true)
+}
+fn root_arrows_closed() -> impl IntoWidget {
+    closed_select_root(false)
+}
+
+fn focused_select(arrows_open: bool) -> (Ui, TextEnv, Size) {
+    overlay::init();
+    pebbles_core::focus::init();
+    let mut ui = Ui::new();
+    pebbles_widgets::Theme::tailwind().make_current();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 400.0);
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            if arrows_open { component(root_arrows_open) } else { component(root_arrows_closed) },
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+    ui.focus_move(true); // Tab onto the closed select
+    frame(&mut ui, &mut env, win);
+    (ui, env, win)
+}
+
+#[test]
+fn closed_select_with_arrows_open_false_leaves_up_down_to_the_app() {
+    let (mut ui, mut env, win) = focused_select(false);
+    assert!(!ui.dispatch_key(down()), "a closed select declines Down so it bubbles to the app");
+    assert!(!ui.dispatch_key(KeyInput::Move { motion: Motion::Up, extend: false }));
+    frame(&mut ui, &mut env, win);
+    assert!(!overlay::is_open(), "Up / Down did not open the list");
+    // Enter still opens it, and then Up / Down stay inside the list.
+    assert!(ui.dispatch_key(KeyInput::Enter));
+    frame(&mut ui, &mut env, win);
+    assert!(overlay::is_open());
+    assert!(ui.dispatch_key(down()), "with the list open Down moves in the list");
+    overlay::hide_overlay();
+}
+
+#[test]
+fn closed_select_opens_on_down_by_default() {
+    let (mut ui, mut env, win) = focused_select(true);
+    assert!(ui.dispatch_key(down()));
+    frame(&mut ui, &mut env, win);
+    assert!(overlay::is_open(), "default: Down opens the closed select");
+    overlay::hide_overlay();
+}
+
+// A code-editor-style node (key handler only) is skipped by Tab until it joins the focus
+// order; `set_wants_tab(false)` makes Tab move focus on instead of indenting.
+fn editor_like() -> impl IntoWidget {
+    let node = pebbles_core::focus::create_focus();
+    node.register_code_editor_bubbling(std::rc::Rc::new(|_| true));
+    node.join_focus_order();
+    node.set_wants_tab(false);
+    column(vec![
+        pebbles_widgets::Container::new().width(40.0).height(20.0).into_widget(),
+        select(["A"]).width(100.0).into_widget(),
+    ])
+}
+
+#[test]
+fn editor_joins_focus_order_and_tab_moves_on() {
+    overlay::init();
+    pebbles_core::focus::init();
+    let mut ui = Ui::new();
+    pebbles_widgets::Theme::tailwind().make_current();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 400.0);
+    ui.mount_root(View::new(palette::WHITE, component(editor_like)).into_widget());
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+    assert_eq!(pebbles_core::focus::registered_nodes(ui.window_id()).len(), 2, "editor + select");
+    ui.focus_move(true);
+    assert!(pebbles_core::focus::editor_is_focused(), "Tab lands on the editor");
+    assert!(!pebbles_core::focus::focused_wants_tab(), "and Tab inside it moves focus on");
+    ui.focus_move(true);
+    assert!(!pebbles_core::focus::editor_is_focused(), "next Tab reaches the select");
+}
+
+thread_local! { static FOCUS_LOG: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) }; }
+fn root_focus_cb() -> impl IntoWidget {
+    OverlayHost::wrap(column(vec![
+        select(["A"])
+            .width(100.0)
+            .on_focus_change(|f| FOCUS_LOG.with(|l| l.borrow_mut().push(f)))
+            .into_widget(),
+    ]))
+}
+
+#[test]
+fn select_reports_focus_changes() {
+    overlay::init();
+    pebbles_core::focus::init();
+    FOCUS_LOG.with(|l| l.borrow_mut().clear());
+    let mut ui = Ui::new();
+    pebbles_widgets::Theme::tailwind().make_current();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 400.0);
+    ui.mount_root(View::new(palette::WHITE, component(root_focus_cb)).into_widget());
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+    ui.focus_move(true);
+    frame(&mut ui, &mut env, win);
+    pebbles_core::focus::set_focus(None);
+    frame(&mut ui, &mut env, win);
+    assert_eq!(FOCUS_LOG.with(|l| l.borrow().clone()), vec![true, false]);
+}
+
+/// Screen readers get the open list: its options by name, which one is current, which are disabled, and their tags.
+#[test]
+fn an_open_select_announces_its_options() {
+    overlay::init();
+    pebbles_core::focus::init();
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 400.0);
+    ui.mount_root(View::new(palette::WHITE, component(current_root)).into_widget());
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+    tap(&mut ui, Offset::new(20.0, 18.0));
+    frame(&mut ui, &mut env, win);
+
+    let tree = ui.render_tree().semantics_tree();
+    assert!(tree.iter().any(|n| n.props.role == SemanticsRole::ListBox), "the panel is a list box");
+    let options: Vec<_> = tree
+        .iter()
+        .filter(|n| n.props.role == SemanticsRole::ListBoxOption)
+        .map(|n| (n.props.label.as_str(), n.props.checked, n.props.disabled, n.props.value.as_deref()))
+        .collect();
+    assert_eq!(
+        options,
+        [
+            ("Apple", Some(false), false, None),
+            ("Banana", Some(true), false, Some("Preview")),
+            ("Cherry", Some(false), true, Some("Soon")),
+            ("Date", Some(false), false, None),
+        ]
+    );
+    overlay::hide_overlay();
 }

@@ -14,15 +14,16 @@ use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, Color, MainAxisSize, Offset};
 use pebbles_render::{
-    Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData, IconKind, PointerEvent,
+    Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData, IconKind, PointerEvent, SemanticsRole,
 };
 
 use super::list_nav::list_nav;
-use crate::components::icon;
+use crate::components::{BadgeVariant, badge, icon};
 use crate::overlay::{hide_overlay, is_open as overlay_is_open, show_overlay_guarded, window_size};
 use crate::theme::{mix, theme};
 use crate::widgets::{
-    Container, GestureDetector, Opacity, SingleChildScrollView, column, gap_h, gap_w, row, spacer, text,
+    Container, GestureDetector, SingleChildScrollView, column, expanded, gap_h, gap_w, row, semantics,
+    spacer, text,
 };
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
@@ -44,11 +45,12 @@ pub struct SelectItem {
     icon: Option<IconData>,
     group: Option<String>,
     disabled: bool,
+    tag: Option<String>,
 }
 
 /// Create a [`SelectItem`]. Chain [`icon`](SelectItem::icon) to add a glyph.
 pub fn select_item(label: impl Into<String>) -> SelectItem {
-    SelectItem { label: label.into(), icon: None, group: None, disabled: false }
+    SelectItem { label: label.into(), icon: None, group: None, disabled: false, tag: None }
 }
 
 impl SelectItem {
@@ -62,6 +64,11 @@ impl SelectItem {
     /// next group). [`select_group`] is the bulk form.
     pub fn group(mut self, label: impl Into<String>) -> Self {
         self.group = Some(label.into());
+        self
+    }
+    /// A quiet tag ("Preview", "Soon") at the row's right edge; it keeps its full contrast on a disabled row.
+    pub fn tag(mut self, label: impl Into<String>) -> Self {
+        self.tag = Some(label.into());
         self
     }
     /// Dim the option and make it unpickable (muted row, not-allowed cursor, and
@@ -89,12 +96,12 @@ where
 
 impl From<String> for SelectItem {
     fn from(label: String) -> Self {
-        SelectItem { label, icon: None, group: None, disabled: false }
+        SelectItem { label, icon: None, group: None, disabled: false, tag: None }
     }
 }
 impl From<&str> for SelectItem {
     fn from(label: &str) -> Self {
-        SelectItem { label: label.to_string(), icon: None, group: None, disabled: false }
+        SelectItem { label: label.to_string(), icon: None, group: None, disabled: false, tag: None }
     }
 }
 
@@ -115,6 +122,10 @@ pub struct Select {
     on_changed: Option<ChangedCb>,
     on_cleared: Option<Rc<dyn Fn()>>,
     style: Option<crate::style::Style>,
+    size: crate::theme::ControlSize,
+    autofocus: bool,
+    arrows_open: Option<bool>,
+    on_focus_change: Option<Rc<dyn Fn(bool)>>,
 }
 
 /// Create a [`Select`] over `options` — any mix of `&str`/`String` (icon-less) and
@@ -172,8 +183,31 @@ impl Select {
         self
     }
     /// Merge a [`Style`](crate::Style) onto the trigger box (bg / border / radius …).
+    /// The control size (shared [`ControlSize`](crate::theme::ControlSize) scale): the
+    /// trigger is exactly as tall as a button of the same size.
+    pub fn size(mut self, size: crate::theme::ControlSize) -> Self {
+        self.size = size;
+        self
+    }
     pub fn style(mut self, s: crate::style::Style) -> Self {
         self.style = Some(s);
+        self
+    }
+    /// Grab keyboard focus on mount (like `text_field(..).autofocus()`).
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
+    /// Fired with `true` / `false` when the trigger gains / loses keyboard focus.
+    pub fn on_focus_change(mut self, f: impl Fn(bool) + 'static) -> Self {
+        self.on_focus_change = Some(Rc::new(f));
+        self
+    }
+    /// Whether Up / Down open the list while it is closed (default `true`). With `false`
+    /// only Enter / Space / a click open it, and a closed select leaves Up / Down to the
+    /// app (row navigation in a form). An open list always keeps Up / Down.
+    pub fn arrows_open(mut self, yes: bool) -> Self {
+        self.arrows_open = Some(yes);
         self
     }
 }
@@ -189,6 +223,10 @@ struct Props {
     on_changed: Option<ChangedCb>,
     on_cleared: Option<Rc<dyn Fn()>>,
     style: Option<crate::style::Style>,
+    size: crate::theme::ControlSize,
+    autofocus: bool,
+    arrows_open: bool,
+    on_focus_change: Option<Rc<dyn Fn(bool)>>,
 }
 
 impl IntoWidget for Select {
@@ -206,6 +244,10 @@ impl IntoWidget for Select {
                 on_changed: self.on_changed,
                 on_cleared: self.on_cleared,
                 style: self.style,
+                size: self.size,
+                autofocus: self.autofocus,
+                arrows_open: self.arrows_open.unwrap_or(true),
+                on_focus_change: self.on_focus_change,
             },
         )
         .into_widget()
@@ -226,6 +268,10 @@ struct MenuProps {
 /// The open menu: optional group headers, disabled rows (dimmed, unpickable),
 /// and the active keyboard row highlighted.
 fn render_select_menu(p: &MenuProps) -> AnyWidget {
+    // The owning select was disposed (theme/window rebuild) before the overlay GC ran: draw nothing instead of reading its dead signals.
+    if !p.nav.is_alive() || !p.selected.alive() {
+        return Container::new().into_widget();
+    }
     let c = theme().colors;
     let active = p.nav.active();
     // Row index for each option (None when disabled — not navigable).
@@ -270,6 +316,7 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
             is_sel,
             p.width - 8.0,
             opt.disabled,
+            opt.tag.clone(),
             matches!((active, row_of[i]), (Some(a), Some(r)) if r == a),
             pick,
         ));
@@ -286,23 +333,37 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
         None => list.into_widget(),
     };
 
-    Container::new()
+    // Raised: a lighter surface and a deeper shadow in dark, where a shadow alone barely shows.
+    let dark = theme().dark;
+    let (surface, shadow) = (menu_surface(), if dark { 150 } else { 45 });
+    let panel = Container::new()
         .width(p.width)
         .decoration(
             BoxDecoration::new()
-                .color(c.popover)
-                .border(Border::new(c.border, theme().border_width))
+                .color(surface)
+                .border(Border::new(if dark { c.input } else { c.border }, theme().border_width))
                 .radius(BorderRadius::all(theme().radius))
-                .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 45), Offset::new(0.0, 8.0), 22.0, -4.0)),
+                .shadow(BoxShadow::new(
+                    Color::from_rgba8(0, 0, 0, shadow),
+                    Offset::new(0.0, 8.0),
+                    22.0,
+                    -4.0,
+                )),
         )
         .padding(theme().pad_all(4.0))
-        .child(body)
-        .into_widget()
+        .child(body);
+    semantics(SemanticsRole::ListBox, "", panel).into_widget()
 }
 
 // ---------------------------------------------------------------------------
 // Menu item — a hover-highlighting row (check gutter · optional icon · label).
 // ---------------------------------------------------------------------------
+
+/// The open list's surface: the popover colour, lifted a step in dark where a shadow alone barely raises it.
+fn menu_surface() -> Color {
+    let c = theme().colors;
+    if theme().dark { mix(c.popover, Color::WHITE, 0.05) } else { c.popover }
+}
 
 struct MenuItemProps {
     label: String,
@@ -310,21 +371,27 @@ struct MenuItemProps {
     selected: bool,
     width: f64,
     disabled: bool,
+    tag: Option<String>,
     active: bool,
     pick: Rc<dyn Fn()>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn menu_item(
     label: String,
     icon: Option<IconData>,
     selected: bool,
     width: f64,
     disabled: bool,
+    tag: Option<String>,
     active: bool,
     pick: Rc<dyn Fn()>,
 ) -> AnyWidget {
-    component_props(render_menu_item, MenuItemProps { label, icon, selected, width, disabled, active, pick })
-        .into_widget()
+    component_props(
+        render_menu_item,
+        MenuItemProps { label, icon, selected, width, disabled, tag, active, pick },
+    )
+    .into_widget()
 }
 
 fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
@@ -332,11 +399,16 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
     let hovered = create_signal(false);
     let highlighted = !p.disabled && (hovered.get() || p.active);
     let t = animated(if highlighted { 1.0 } else { 0.0 }, 0.1);
-    let bg = mix(c.popover, c.accent, t as f32);
+    // The current value keeps a soft accent tint; hover and the keyboard row deepen it toward the primary (the
+    // theme's accent is too close to the dark surface to read as a row).
+    let surface = menu_surface();
+    let base = if p.selected { mix(surface, c.primary, 0.14) } else { surface };
+    let bg = mix(base, c.primary, 0.14 * t as f32);
     let fg = if p.disabled {
-        c.muted_foreground
+        // Dimmer than an enabled label but still >= 3:1.
+        mix(surface, c.muted_foreground, 0.75)
     } else {
-        mix(c.popover_foreground, c.accent_foreground, t as f32)
+        c.popover_foreground
     };
 
     // shadcn layout: a fixed left check gutter, an optional item icon, then label.
@@ -352,6 +424,11 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
         kids.push(gap_w(8.0).into_widget());
     }
     kids.push(text(p.label.clone()).size(14.0).color(fg).into_widget());
+    if let Some(t) = &p.tag {
+        kids.push(spacer().into_widget());
+        kids.push(gap_w(12.0).into_widget());
+        kids.push(badge(t.clone()).variant(BadgeVariant::Muted).into_widget());
+    }
 
     let body = Container::new()
         .width(p.width)
@@ -359,28 +436,38 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
         .padding(theme().pad(8.0, 7.0))
         .child(row(kids));
 
-    if p.disabled {
-        return GestureDetector::new(Opacity::new(0.55, body)).cursor(Cursor::NotAllowed).into_widget();
+    let gesture = if p.disabled {
+        GestureDetector::new(body).cursor(Cursor::NotAllowed)
+    } else {
+        let pick = p.pick.clone();
+        GestureDetector::new(body)
+            .cursor(crate::design::theme::action_cursor())
+            .on_hover_enter(move || hovered.set(true))
+            .on_hover_exit(move || hovered.set(false))
+            .on_tap(move || pick())
+    };
+    // An option of the open list, with its tag as the value read after it.
+    let mut option = semantics(SemanticsRole::ListBoxOption, p.label.clone(), gesture)
+        .checked(p.selected)
+        .disabled(p.disabled);
+    if let Some(t) = &p.tag {
+        option = option.value(t.clone());
     }
-
-    let pick = p.pick.clone();
-    GestureDetector::new(body)
-        .cursor(Cursor::Pointer)
-        .on_hover_enter(move || hovered.set(true))
-        .on_hover_exit(move || hovered.set(false))
-        .on_tap(move || pick())
-        .into_widget()
+    option.into_widget()
 }
 
 fn render_select(p: &Props) -> AnyWidget {
     let c = theme().colors;
-    let control_h = theme().control_height;
+    let sm = p.size.metrics();
+    let control_h = sm.height;
     let selected = create_signal(p.initial);
     let width = p.width;
     let options = Rc::new(p.options.clone());
     let on_changed = p.on_changed.clone();
     let node = create_focus();
     let nav = list_nav();
+    // True while this select's menu is up: the trigger wears the accent border.
+    let open = create_signal(false);
 
     // Keyboard model for the open menu: the enabled options in order; Enter picks
     // the active row, Escape dismisses.
@@ -398,14 +485,18 @@ fn render_select(p: &Props) -> AnyWidget {
     let open_menu: Rc<dyn Fn(f64, f64)> = {
         let options = options.clone();
         let on_changed = on_changed.clone();
+        let enabled = enabled.clone();
         Rc::new(move |trigger_left: f64, trigger_top: f64| {
             let trigger_h = control_h;
             let (ww, wh) = window_size();
             let group_count = options.iter().filter(|o| o.group.is_some()).count();
-            let natural = options.len() as f64 * 34.0 + group_count as f64 * 28.0 + 8.0;
-            let menu_h = natural.min(300.0);
-            let scrolls = natural > menu_h + 0.5;
+            // A row is 14 px text + 2 x 7 padding (about 29); a group header about 26; the panel adds 4 + 4 padding and a border.
+            let natural = options.len() as f64 * 29.0 + group_count as f64 * 27.0 + 10.0;
             let below = trigger_top + trigger_h + 6.0;
+            // Up to what fits under the trigger (300..480): a list of a dozen rows shows whole instead of behind a scrollbar.
+            let room = if wh > 0.0 { (wh - below - 12.0).clamp(300.0, 480.0) } else { 300.0 };
+            let menu_h = natural.min(room);
+            let scrolls = natural > menu_h + 0.5;
             let above = trigger_top - menu_h - 6.0;
             let top = if wh > 0.0 && below + menu_h > wh - 8.0 && above >= 8.0 { above } else { below };
             let left = if ww > 0.0 { trigger_left.min(ww - width - 8.0).max(8.0) } else { trigger_left };
@@ -422,6 +513,14 @@ fn render_select(p: &Props) -> AnyWidget {
             );
             // Guarded: tear the menu down if this select unmounts while open.
             show_overlay_guarded(menu.into_widget(), left, top, width, menu_h, move || selected.alive());
+            // The keyboard row starts on the current value.
+            nav.set_active(selected.peek().and_then(|s| enabled.iter().position(|&i| i == s)));
+            open.set(true);
+            crate::overlay::on_overlay_close(move || {
+                if open.alive() {
+                    open.set(false);
+                }
+            });
             node.request_focus();
         })
     };
@@ -446,8 +545,8 @@ fn render_select(p: &Props) -> AnyWidget {
                 }
             })
         },
-        None,
-        false,
+        p.on_focus_change.clone(),
+        p.autofocus,
     );
     {
         let pick_opt = {
@@ -478,11 +577,13 @@ fn render_select(p: &Props) -> AnyWidget {
         // Up/Down/Enter/Escape to the list nav; while closed, Down/Up/Enter open it.
         // Every other key returns false so it falls through to shortcuts / Tab instead
         // of being swallowed (the register_editor bug that ate Ctrl+F/P/D while focused).
+        let arrows_open = p.arrows_open;
         node.register_keys(Rc::new(move |k| {
             if overlay_is_open() {
                 handler(k)
             } else {
                 match k {
+                    KeyInput::Move { motion: Motion::Down | Motion::Up, .. } if !arrows_open => false,
                     KeyInput::Move { motion: Motion::Down | Motion::Up, .. } | KeyInput::Enter => {
                         open_kbd();
                         true
@@ -501,38 +602,51 @@ fn render_select(p: &Props) -> AnyWidget {
         None => (p.placeholder.clone(), None),
     };
     let has_value = selected.get().is_some();
-    let label_color = if has_value { c.foreground } else { c.muted_foreground };
+    let label_color = if has_value { c.foreground } else { c.placeholder() };
     let lead = p.leading.or(sel_icon);
 
     let mut trigger_kids: Vec<AnyWidget> = Vec::new();
     if let Some(li) = lead {
-        trigger_kids.push(icon(li).size(16.0).color(c.muted_foreground).into_widget());
+        trigger_kids.push(icon(li).size(sm.icon).color(c.muted_foreground).into_widget());
         trigger_kids.push(gap_w(8.0).into_widget());
     }
-    trigger_kids.push(text(label.clone()).size(14.0).color(label_color).into_widget());
-    trigger_kids.push(spacer().into_widget());
+    // The label takes the room the icons leave and ellipsizes, so the chevron stays inside.
+    trigger_kids
+        .push(expanded(text(label.clone()).size(sm.font).color(label_color).ellipsis()).into_widget());
+    trigger_kids.push(gap_w(6.0).into_widget());
     if p.clearable && has_value {
         let on_cleared = p.on_cleared.clone();
         trigger_kids.push(
-            GestureDetector::new(icon(IconKind::Close).size(15.0).color(c.muted_foreground))
-                .cursor(Cursor::Pointer)
-                .on_tap(move || {
-                    selected.set(None);
-                    nav.set_active(None);
-                    if let Some(f) = &on_cleared {
-                        f();
-                    }
-                })
-                .into_widget(),
+            GestureDetector::new(
+                icon(IconKind::Close).size((sm.icon - 1.0).max(8.0)).color(c.muted_foreground),
+            )
+            .cursor(crate::design::theme::action_cursor())
+            .on_tap(move || {
+                selected.set(None);
+                nav.set_active(None);
+                if let Some(f) = &on_cleared {
+                    f();
+                }
+            })
+            .into_widget(),
         );
     } else {
         let trail = p.trailing.unwrap_or_else(|| IconKind::ChevronDown.into());
-        trigger_kids.push(icon(trail).size(16.0).color(c.muted_foreground).into_widget());
+        trigger_kids.push(icon(trail).size(sm.icon).color(c.muted_foreground).into_widget());
     }
 
+    // The border nudges toward the text colour while the pointer is over the trigger, as a text field's does.
+    let hovered = create_signal(false);
     let deco = crate::style::style()
-        .background(c.background)
-        .border(Border::new(c.input, theme().border_width))
+        .background(c.input_background)
+        .border(Border::new(
+            if open.get() {
+                c.ring
+            } else {
+                crate::design::theme::hover_border(hovered.get(), c.input, c.foreground)
+            },
+            theme().border_width,
+        ))
         .radius_all(theme().radius)
         .merge(p.style.clone().unwrap_or_default())
         .decoration()
@@ -541,12 +655,15 @@ fn render_select(p: &Props) -> AnyWidget {
         .width(width)
         .height(control_h)
         .decoration(deco)
-        .padding(theme().pad(12.0, 0.0))
+        .padding(pebbles_foundation::EdgeInsets::symmetric(sm.padding_x, 0.0))
         .alignment(Alignment::CENTER_LEFT)
         .child(row(trigger_kids));
 
-    let control =
-        GestureDetector::new(trigger).cursor(Cursor::Pointer).on_tap(action_event(move |e: PointerEvent| {
+    let control = GestureDetector::new(trigger)
+        .cursor(crate::design::theme::action_cursor())
+        .on_hover_enter(move || hovered.set(true))
+        .on_hover_exit(move || hovered.set(false))
+        .on_tap(action_event(move |e: PointerEvent| {
             // Pointer open uses the live click rect (most precise); keyboard open uses
             // the probe-reported rect below.
             let trigger_left = e.global.x - e.position.x;
@@ -556,7 +673,7 @@ fn render_select(p: &Props) -> AnyWidget {
 
     // Accessibility: a combo box announcing its name + current value.
     let name = label.clone();
-    let labelled = crate::widgets::semantics(pebbles_render::SemanticsRole::ComboBox, name.clone(), control)
+    let labelled = semantics(SemanticsRole::ComboBox, name.clone(), control)
         .value(if has_value { name } else { String::new() })
         .into_widget();
     // Report the trigger's window rect every paint so keyboard-open can anchor the menu.

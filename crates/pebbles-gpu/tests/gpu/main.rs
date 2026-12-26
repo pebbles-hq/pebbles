@@ -7,13 +7,46 @@ pub(crate) use peniko::{Brush, Color, Fill};
 
 pub(crate) use pebbles_gpu::{FrameParams, FrameTargets, GpuContext, GpuInit, RenderTarget, Renderer};
 
+mod atlas_gpu;
+mod blend;
+mod blend_ref;
+mod butt_cap;
 mod capture;
 mod clip;
+mod clips;
 mod color;
+mod custom;
+mod damage;
+mod effects;
+mod fragments;
+mod frame_targets_gpu;
+mod gpu_color;
+mod gpu_formats;
+mod gpu_frames;
+mod gpu_geometry;
+mod gpu_smoke;
+mod gradients;
+mod image_brush;
+mod image_cache_gpu;
 mod images;
+mod layers;
+mod memory_budget;
 mod order;
+mod path_mask_budget;
+mod path_masks;
+mod pixel_snap;
+mod platform_policy;
+mod robustness;
+mod segments_gpu;
+mod shader_brush;
+mod shadows;
+mod steady_state;
+mod support;
 mod targets;
+mod targets_gpu;
 mod text;
+mod tier_c;
+mod timing_gpu;
 
 /// Acquire a headless device + renderer, printing a skip note and returning `None` without an adapter.
 pub(crate) fn setup(name: &str) -> Option<(wgpu::Device, wgpu::Queue, Renderer)> {
@@ -30,6 +63,35 @@ pub(crate) fn setup(name: &str) -> Option<(wgpu::Device, wgpu::Queue, Renderer)>
     let queue = gpu.queue().clone();
     let renderer = Renderer::new(gpu, id);
     Some((device, queue, renderer))
+}
+
+/// Whether the headless adapter supports texture view formats (not on GL, DR-05).
+pub(crate) fn view_formats_supported() -> bool {
+    let mut ctx = pollster::block_on(GpuContext::new(&GpuInit::headless()));
+    pollster::block_on(ctx.request_device(None)).ok().and_then(|id| ctx.device(id)).is_some_and(|gpu| {
+        gpu.adapter().get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS)
+    })
+}
+
+/// `setup` with explicit budgets (M01 tests force tiny atlases).
+pub(crate) fn setup_with_budgets(
+    name: &str,
+    tweak: impl FnOnce(&mut pebbles_gpu::GpuBudgets),
+) -> Option<(wgpu::Device, wgpu::Queue, Renderer)> {
+    let mut ctx = pollster::block_on(GpuContext::new(&GpuInit::headless()));
+    let id = match pollster::block_on(ctx.request_device(None)) {
+        Ok(id) => id,
+        Err(e) => {
+            eprintln!("SKIP {name}: {e}");
+            return None;
+        }
+    };
+    let gpu = ctx.device(id).expect("device just requested");
+    let mut budgets =
+        pebbles_gpu::GpuBudgets::defaults(pebbles_gpu::BudgetPlatform::Native, &gpu.device().limits());
+    tweak(&mut budgets);
+    let (device, queue) = (gpu.device().clone(), gpu.queue().clone());
+    Some((device, queue, Renderer::with_budgets(gpu, id, budgets)))
 }
 
 /// Render `scene` into a fresh `size` target and read the pixels back.

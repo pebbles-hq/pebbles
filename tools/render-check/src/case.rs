@@ -15,17 +15,20 @@ pub enum Category {
     Layer,
     Text,
     Mesh,
+    /// Layer effects and backdrop filters (09 §10; 8-bit passes mirrored by the golden model).
+    Effect,
+    /// Perspective layers (09 §10.7; bilinear resampling).
+    Projected,
     Screen,
     Stress,
     SelfConsistency,
     CrossBackend,
-    Smoke,
     Analytic,
 }
 
 impl Category {
     /// Every category.
-    pub const ALL: [Category; 14] = [
+    pub const ALL: [Category; 15] = [
         Self::Exact,
         Self::Geometry,
         Self::Gradient,
@@ -34,11 +37,12 @@ impl Category {
         Self::Layer,
         Self::Text,
         Self::Mesh,
+        Self::Effect,
+        Self::Projected,
         Self::Screen,
         Self::Stress,
         Self::SelfConsistency,
         Self::CrossBackend,
-        Self::Smoke,
         Self::Analytic,
     ];
 }
@@ -67,6 +71,9 @@ pub enum Build {
     Harness(fn(&mut Harness)),
     /// Frame-indexed ops for stability cases (`frame` is 0-based).
     FrameOps(fn(&mut Painter<'_>, u32)),
+    /// Like [`Build::Harness`], with a case argument (one builder shared by many cases, e.g.
+    /// a gallery page index).
+    HarnessArg(fn(&mut Harness, usize), usize),
 }
 
 /// What judges the case.
@@ -81,8 +88,6 @@ pub enum Reference {
     /// Compare the candidate with itself across frames / a fresh renderer (byte-equal).
     SelfConsistency,
 }
-// The transitional Vello smoke comparison is not a Reference: it runs on every case while
-// `--smoke on` (the default until V43) and is reported separately with the Smoke metric (§6.10).
 
 /// The expected verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +119,24 @@ pub struct Case {
     pub frames: u32,
     /// Committed by V12?
     pub in_refs: bool,
+    /// How a stability case (`frames > 1`, or `LastVsFresh`) is judged.
+    pub stability: Stability,
+    /// A documented per-case `max_pct_over` (09 §8.0 allows exactly one: the SDF clip
+    /// conflation of `clip/rrect_overlap_edge`); `None` = the category's.
+    pub pct_over_override: Option<f64>,
+    /// Render with subpixel (LCD) text (`TextAntialiasing::Subpixel`). Judged by probes only
+    /// (the golden model is grayscale); UNJUDGED on adapters without dual-source blending.
+    pub subpixel_text: bool,
+}
+
+/// How a stability case is judged (§7.2 frames/).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stability {
+    /// Every frame byte-equals frame 0.
+    EveryFrame,
+    /// Frames 0..n run on the shared (warm) renderer; the last one byte-equals the same frame
+    /// rendered by a fresh renderer (atlas / image-cache / FrameTargets staleness).
+    LastVsFresh,
 }
 
 fn base(name: &str, category: Category, slice: Slice, w: u32, h: u32, build: Build) -> Case {
@@ -125,11 +148,20 @@ fn base(name: &str, category: Category, slice: Slice, w: u32, h: u32, build: Bui
         scale: 1.0,
         background: palette::WHITE,
         build,
-        reference: Reference::Golden,
+        // §6.1 / V47: op-level cases are judged by the golden model; widget/, screen/ and
+        // stress/ (categories Screen and Stress) by committed self-goldens (V12).
+        reference: if matches!(category, Category::Screen | Category::Stress) {
+            Reference::SelfGolden
+        } else {
+            Reference::Golden
+        },
         probes: Vec::new(),
         expect: Expect::Pass,
         frames: 1,
         in_refs: true,
+        stability: Stability::EveryFrame,
+        pct_over_override: None,
+        subpixel_text: false,
     }
 }
 
@@ -141,6 +173,19 @@ pub fn ops(name: &str, category: Category, slice: Slice, w: u32, h: u32, f: fn(&
 /// A widget case built through `pebbles_testing::Harness`.
 pub fn harness(name: &str, category: Category, slice: Slice, w: u32, h: u32, f: fn(&mut Harness)) -> Case {
     base(name, category, slice, w, h, Build::Harness(f))
+}
+
+/// A widget case built through `pebbles_testing::Harness` by a builder shared across cases.
+pub fn harness_arg(
+    name: &str,
+    category: Category,
+    slice: Slice,
+    w: u32,
+    h: u32,
+    f: fn(&mut Harness, usize),
+    arg: usize,
+) -> Case {
+    base(name, category, slice, w, h, Build::HarnessArg(f, arg))
 }
 
 /// A frame-indexed stability case (SelfConsistency).
@@ -156,6 +201,14 @@ pub fn frame_ops(
 }
 
 impl Case {
+    /// Subpixel (LCD) text, judged by probes only and never committed.
+    pub fn subpixel_text(mut self) -> Self {
+        self.subpixel_text = true;
+        self.reference = Reference::Analytic;
+        self.in_refs = false;
+        self
+    }
+
     /// Set the background.
     pub fn bg(mut self, c: Color) -> Self {
         self.background = c;
@@ -169,6 +222,12 @@ impl Case {
     }
 
     /// Probes only judge; never committed.
+    /// Override the category's `max_pct_over` (documented exceptions only).
+    pub fn pct_over(mut self, max: f64) -> Self {
+        self.pct_over_override = Some(max);
+        self
+    }
+
     pub fn analytic(mut self) -> Self {
         self.reference = Reference::Analytic;
         self.in_refs = false;
@@ -186,6 +245,13 @@ impl Case {
         self.frames = n.max(1);
         self.reference = Reference::SelfConsistency;
         self.in_refs = false;
+        self
+    }
+
+    /// `n` frames on the warm renderer; the last compared with a fresh renderer's render.
+    pub fn last_vs_fresh(mut self, n: u32) -> Self {
+        self = self.frames(n);
+        self.stability = Stability::LastVsFresh;
         self
     }
 

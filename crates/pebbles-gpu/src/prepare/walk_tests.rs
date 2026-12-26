@@ -4,10 +4,18 @@ use super::*;
 use pebbles_render::paint::{Glyph, Painter, Stroke};
 use peniko::{Brush, Color, Fill};
 
+/// The tessellated tier (Tier A off): these tests use rects as fixtures for walk properties.
 fn plan_of(scene: &Scene, size: (u32, u32)) -> FramePlan {
-    let mut scratch = PrepareScratch::default();
-    let input = PrepareInput { target_size: size, root_transform: Affine::IDENTITY, vertex_limit: u32::MAX };
-    prepare(scene, &input, &mut scratch, &mut FrameStats::default());
+    let mut scratch = PrepareScratch { sdf_disabled: true, ..PrepareScratch::default() };
+    let input = PrepareInput {
+        target_size: size,
+        root_transform: Affine::IDENTITY,
+        vertex_limit: u32::MAX,
+        scale_factor: 1.0,
+        glyph_hint: None,
+        lcd: None,
+    };
+    prepare(scene, &input, &crate::test_support::webgl2_limits(), &mut scratch, &mut FrameStats::default());
     scratch.plan
 }
 
@@ -305,4 +313,35 @@ fn dashed_stroke_tessellates_geometry() {
 
     let plan = plan_of(&scene, (200, 200));
     assert!(plan.solid_vertices.len() > 4);
+}
+
+/// A group layer at a fractional width keeps its last pixel column: its bounds round outward, so the
+/// content is clipped by a whole-pixel scissor, not anti-aliased away by an SDF edge.
+#[test]
+fn a_folded_layer_at_a_fractional_width_rounds_its_bounds_out() {
+    let mut scene = Scene::new();
+    let mut p = Painter::new(&mut scene);
+    p.push_layer(
+        Fill::NonZero,
+        peniko::BlendMode::default(),
+        0.5,
+        Affine::IDENTITY,
+        &kurbo::Rect::new(10.3, 10.0, 50.4, 30.0),
+    );
+    p.fill(
+        Fill::NonZero,
+        Affine::IDENTITY,
+        &Brush::Solid(Color::BLACK),
+        None,
+        &kurbo::Rect::new(10.0, 10.0, 51.0, 30.0),
+    );
+    p.pop_layer();
+    let plan = plan_of(&scene, (100, 100));
+    let clip = plan
+        .cmds
+        .iter()
+        .find_map(|c| if let DrawCmd::Solid { clip, .. } = c { Some(*clip) } else { None })
+        .expect("a solid draw");
+    assert_eq!(clip.sdf, SdfClipId::NONE, "no anti-aliased edge");
+    assert_eq!((clip.scissor.x0, clip.scissor.x1), (10, 51), "{:?}", clip.scissor);
 }

@@ -52,11 +52,23 @@ pub struct WindowSpec {
     /// Whether the OS draws the title bar / borders (default `true`).
     pub decorations: bool,
     pub icon: Option<WindowIcon>,
-    pub background: Color,
+    /// The clear colour behind the root. `None` (the default) follows the theme's
+    /// background each frame, so a theme switch in any window repaints this one too.
+    pub background: Option<Color>,
     pub on_close: Option<Rc<dyn Fn()>>,
 }
 
+impl WindowSpec {
+    /// The clear colour this frame: the explicit background, else the current theme's.
+    pub fn resolve_background(background: Option<Color>) -> Color {
+        background.unwrap_or_else(|| theme().colors.background)
+    }
+}
+
 /// A runtime change to an already-open window (drained by the shell each turn).
+/// Tests can drain the queue themselves with [`take_window_commands`] to assert what
+/// a widget asked of the window (no OS window needed).
+#[derive(Clone, Debug, PartialEq)]
 pub enum WindowCommand {
     SetTitle(WindowId, String),
     SetResizable(WindowId, bool),
@@ -65,13 +77,166 @@ pub enum WindowCommand {
     SetPosition(WindowId, i32, i32),
     SetSize(WindowId, u32, u32),
     Focus(WindowId),
+    /// Enter (`true`) or leave borderless full screen on the window's current
+    /// monitor (winit `Fullscreen::Borderless`, like a browser's F11).
+    SetFullscreen(WindowId, bool),
+    /// Show (`true`) or remove (`false`) the OS title bar and frame (winit
+    /// `set_decorations`). With them off the app draws its own title bar.
+    SetDecorations(WindowId, bool),
+    /// Maximize when restored, restore when maximized.
+    ToggleMaximized(WindowId),
+    /// Hand the held primary press to the window manager to move the window (winit
+    /// `drag_window`). Send it from a press/drag on a client-side title bar.
+    DragMove(WindowId),
+    /// Hand the held primary press to the window manager to resize from `edge`
+    /// (winit `drag_resize_window`).
+    DragResize(WindowId, ResizeEdge),
+    /// Open the window manager's window menu (move / resize / always on top / close)
+    /// at `(x, y)` logical px inside the window (winit `show_window_menu`; Windows and
+    /// Wayland/X11 where the compositor supports it, otherwise ignored).
+    ShowWindowMenu(WindowId, f64, f64),
+    /// Start an OS drag-and-drop of these files from the window with the held primary
+    /// press, offered as `text/uri-list` (plus the paths as plain text) with the copy
+    /// action — so they drop into file managers, browsers, terminals and other editors.
+    /// Wayland (`wl_data_device.start_drag`) and X11 (XDND); ignored elsewhere.
+    StartFileDrag(WindowId, Vec<std::path::PathBuf>),
 }
+
+/// The edge or corner a client-side resize starts from (winit `ResizeDirection`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ResizeEdge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+impl ResizeEdge {
+    /// All eight, edges first.
+    pub const ALL: [ResizeEdge; 8] = [
+        ResizeEdge::North,
+        ResizeEdge::South,
+        ResizeEdge::East,
+        ResizeEdge::West,
+        ResizeEdge::NorthWest,
+        ResizeEdge::NorthEast,
+        ResizeEdge::SouthWest,
+        ResizeEdge::SouthEast,
+    ];
+
+    /// The CSS resize cursor for this edge (what browsers and desktop toolkits show).
+    pub fn cursor(self) -> pebbles_render::Cursor {
+        use pebbles_render::Cursor;
+        match self {
+            ResizeEdge::North | ResizeEdge::South => Cursor::NsResize,
+            ResizeEdge::East | ResizeEdge::West => Cursor::EwResize,
+            ResizeEdge::NorthWest | ResizeEdge::SouthEast => Cursor::NwseResize,
+            ResizeEdge::NorthEast | ResizeEdge::SouthWest => Cursor::NeswResize,
+        }
+    }
+}
+
+/// The window-manager state an app-drawn title bar reflects (maximise vs restore icon,
+/// whether resize borders apply). Published by the shell; see [`window_state`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowState {
+    pub maximized: bool,
+    pub fullscreen: bool,
+    pub minimized: bool,
+    /// Whether the window is focused (title bars dim when inactive).
+    pub focused: bool,
+}
+
+/// The id that addresses the app's MAIN window in the runtime helpers
+/// (`set_window_fullscreen(MAIN_WINDOW, true)`, …). Secondary window ids start
+/// at 1, so 0 never collides.
+pub const MAIN_WINDOW: WindowId = 0;
 
 thread_local! {
     static NEXT_ID: Cell<WindowId> = const { Cell::new(1) };
     static OPEN_QUEUE: RefCell<Vec<WindowSpec>> = const { RefCell::new(Vec::new()) };
     static CLOSE_QUEUE: RefCell<Vec<WindowId>> = const { RefCell::new(Vec::new()) };
     static CMD_QUEUE: RefCell<Vec<WindowCommand>> = const { RefCell::new(Vec::new()) };
+    static OPEN_IDS: RefCell<std::collections::BTreeSet<WindowId>> =
+        const { RefCell::new(std::collections::BTreeSet::new()) };
+    static BOUNDS: RefCell<std::collections::HashMap<WindowId, WindowBounds>> =
+        RefCell::new(std::collections::HashMap::new());
+    static CLOSE_HANDLERS: RefCell<std::collections::HashMap<WindowId, CloseHandler>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+// ---------------------------------------------------------------------------
+// Close / exit requests (Flutter `AppLifecycleListener.onExitRequested`)
+// ---------------------------------------------------------------------------
+
+/// What a close-request handler decides when the user asks to close a window
+/// (title-bar close button, Alt+F4, the window manager's close).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitResponse {
+    /// Close the window (for the main window: exit the app).
+    Exit,
+    /// Keep the window open.
+    Cancel,
+    /// Keep the window open for now; the app answers later (e.g. after a Save /
+    /// Don't Save / Cancel dialog) by calling [`confirm_exit`] (main window) or
+    /// [`close_window`] (secondary window). Behaves like [`Cancel`](Self::Cancel)
+    /// if the app never answers.
+    Defer,
+}
+
+/// A close-request handler.
+pub type CloseHandler = Rc<dyn Fn() -> ExitResponse>;
+
+/// Register the handler consulted when the user asks to close the MAIN window
+/// (and so exit the app) — Flutter's `onExitRequested` / `didRequestAppExit`.
+/// Replaces any previous handler. Without one, a close request exits at once.
+/// Programmatic exits ([`confirm_exit`]) bypass it.
+pub fn on_exit_requested(f: impl Fn() -> ExitResponse + 'static) {
+    set_close_handler(MAIN_WINDOW, Some(Rc::new(f)));
+}
+
+/// Remove the main window's exit handler (close requests exit at once again).
+pub fn clear_exit_handler() {
+    set_close_handler(MAIN_WINDOW, None);
+}
+
+/// Exit the app now, without consulting the exit handler — the answer to a
+/// [`ExitResponse::Defer`]red request (also usable as a plain "quit").
+pub fn confirm_exit() {
+    CLOSE_QUEUE.with(|q| q.borrow_mut().push(MAIN_WINDOW));
+}
+
+fn set_close_handler(id: WindowId, f: Option<CloseHandler>) {
+    CLOSE_HANDLERS.with(|h| {
+        let mut h = h.borrow_mut();
+        match f {
+            Some(f) => h.insert(id, f),
+            None => h.remove(&id),
+        };
+    });
+}
+
+/// Shell-only: the user asked to close window `id` (pass [`MAIN_WINDOW`] for the
+/// main window). Runs its close-request handler, if any; `true` means close now.
+/// The handler is called outside the registry borrow, so it may freely register
+/// handlers, open dialogs, or call [`confirm_exit`].
+pub fn close_requested(id: WindowId) -> bool {
+    let handler = CLOSE_HANDLERS.with(|h| h.borrow().get(&id).cloned());
+    match handler {
+        None => true,
+        Some(f) => f() == ExitResponse::Exit,
+    }
+}
+
+/// Shell-only: forget a closed secondary window's close-request handler.
+pub fn forget_close_handler(id: WindowId) {
+    if id != MAIN_WINDOW {
+        set_close_handler(id, None);
+    }
 }
 
 /// A window to open. Build it, then [`open`](Window::open).
@@ -89,6 +254,7 @@ pub struct Window {
     icon: Option<WindowIcon>,
     background: Option<Color>,
     on_close: Option<Rc<dyn Fn()>>,
+    on_close_requested: Option<CloseHandler>,
 }
 
 /// Create a [`Window`] hosting `content` (opens ~640×480 by default).
@@ -112,6 +278,7 @@ pub fn window(content: impl IntoWidget) -> Window {
         icon: None,
         background: None,
         on_close: None,
+        on_close_requested: None,
     }
 }
 
@@ -173,6 +340,14 @@ impl Window {
         self.on_close = Some(Rc::new(f));
         self
     }
+    /// Consulted when the user asks to close this window (its close control,
+    /// Alt+F4, the window manager): return [`ExitResponse::Exit`] to close,
+    /// `Cancel` to keep it, or `Defer` and later call [`close_window`].
+    /// [`close_window`] itself never consults it.
+    pub fn on_close_requested(mut self, f: impl Fn() -> ExitResponse + 'static) -> Self {
+        self.on_close_requested = Some(Rc::new(f));
+        self
+    }
     /// Queue the window to open; the shell spawns it on the next turn of the event
     /// loop. Returns an id for [`close_window`] and the runtime `set_*` helpers.
     pub fn open(self) -> WindowId {
@@ -181,6 +356,9 @@ impl Window {
             n.set(v + 1);
             v
         });
+        if let Some(f) = self.on_close_requested {
+            set_close_handler(id, Some(f));
+        }
         OPEN_QUEUE.with(|q| {
             q.borrow_mut().push(WindowSpec {
                 id,
@@ -195,12 +373,29 @@ impl Window {
                 maximized: self.maximized,
                 decorations: self.decorations,
                 icon: self.icon,
-                background: self.background.unwrap_or_else(|| theme().colors.background),
+                background: self.background,
                 on_close: self.on_close,
             })
         });
+        OPEN_IDS.with(|o| o.borrow_mut().insert(id));
         id
     }
+}
+
+/// The tree a secondary window mounts (the shell and test harnesses both use it): an
+/// [`OverlayHost`](crate::OverlayHost) so the window has its own popover / menu / dialog
+/// layer, inside a [`View`](crate::View) whose background follows the theme (re-read on
+/// every theme change) unless the window set an explicit one.
+pub fn window_root(background: Option<Color>, content: AnyWidget) -> AnyWidget {
+    let hosted = crate::OverlayHost::wrap(content).into_widget();
+    // The root must be a render widget (`View`); the theme-following fill is a component
+    // under it, so a theme change repaints the window's background.
+    let fill = pebbles_core::component::component_props(render_window_fill, (background, hosted));
+    crate::View::new(WindowSpec::resolve_background(background), fill).into_widget()
+}
+
+fn render_window_fill(p: &(Option<Color>, AnyWidget)) -> AnyWidget {
+    crate::container().color(WindowSpec::resolve_background(p.0)).child(p.1.clone()).into_widget()
 }
 
 /// Release everything the framework holds for a closed window in the shared
@@ -214,6 +409,61 @@ pub fn drop_window_state(window: u32) {
     crate::sheet::drop_window(window);
     crate::toast::drop_window(window);
     crate::widgets::drop_window_metrics(window);
+}
+
+/// Whether the secondary window `id` is open: `true` from [`Window::open`] until it is
+/// closed (by the user, [`close_window`], the app quitting, or a failed bring-up). Use it
+/// for one-instance windows: re-opening focuses the existing one ([`focus_window`]).
+pub fn is_window_open(id: WindowId) -> bool {
+    OPEN_IDS.with(|o| o.borrow().contains(&id))
+}
+
+/// The open secondary windows, oldest first.
+pub fn open_windows() -> Vec<WindowId> {
+    OPEN_IDS.with(|o| o.borrow().iter().copied().collect())
+}
+
+/// Request that every open secondary window close (each runs its `on_close`) — e.g.
+/// before the app quits. The shell also closes them all when the main window exits.
+pub fn close_all_windows() {
+    for id in open_windows() {
+        close_window(id);
+    }
+}
+
+/// A window's outer top-left position and inner size, in logical px — what an app saves
+/// to reopen a window where the user left it (VS Code's `window.restoreWindows` state).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The last bounds the shell reported for window `id` (also [`MAIN_WINDOW`]); `None`
+/// before the first report. Still readable inside the window's `on_close`.
+pub fn window_bounds(id: WindowId) -> Option<WindowBounds> {
+    BOUNDS.with(|b| b.borrow().get(&id).copied())
+}
+
+/// Shell (and tests): record a window's bounds after it moved or resized.
+pub fn set_window_bounds(id: WindowId, bounds: WindowBounds) {
+    BOUNDS.with(|b| b.borrow_mut().insert(id, bounds));
+}
+
+/// Shell (and tests): the secondary window `id` is gone — forget its open flag, bounds,
+/// published state and close handler. Call after its `on_close` ran.
+pub fn window_closed(id: WindowId) {
+    if id == MAIN_WINDOW {
+        return;
+    }
+    OPEN_IDS.with(|o| o.borrow_mut().remove(&id));
+    BOUNDS.with(|b| b.borrow_mut().remove(&id));
+    if let Some(sig) = STATES.with(|m| m.borrow_mut().remove(&id)) {
+        pebbles_core::reactive::dispose_root_signal(sig);
+    }
+    forget_close_handler(id);
 }
 
 /// Request that the window with `id` be closed.
@@ -233,6 +483,11 @@ pub fn set_window_resizable(id: WindowId, resizable: bool) {
 pub fn set_window_maximized(id: WindowId, maximized: bool) {
     push_cmd(WindowCommand::SetMaximized(id, maximized));
 }
+/// Enter or leave borderless full screen on the window's current monitor.
+/// Pass [`MAIN_WINDOW`] for the app's main window. Ignored on web/mobile.
+pub fn set_window_fullscreen(id: WindowId, fullscreen: bool) {
+    push_cmd(WindowCommand::SetFullscreen(id, fullscreen));
+}
 /// Minimize an open window to the taskbar/dock.
 pub fn minimize_window(id: WindowId) {
     push_cmd(WindowCommand::Minimize(id));
@@ -248,6 +503,61 @@ pub fn set_window_size(id: WindowId, width: u32, height: u32) {
 /// Bring an open window to the front and focus it.
 pub fn focus_window(id: WindowId) {
     push_cmd(WindowCommand::Focus(id));
+}
+
+/// Remove (`false`) or restore (`true`) the OS title bar and frame of an open window
+/// at runtime. For the main window prefer `App::decorations(false)` at start-up.
+pub fn set_window_decorations(id: WindowId, decorations: bool) {
+    push_cmd(WindowCommand::SetDecorations(id, decorations));
+}
+/// Maximize a restored window, restore a maximized one (title-bar double-click).
+pub fn toggle_window_maximized(id: WindowId) {
+    push_cmd(WindowCommand::ToggleMaximized(id));
+}
+/// Drag `paths` out of the window to other apps with the held primary press (an OS
+/// drag-and-drop; see [`WindowCommand::StartFileDrag`]). Send it once a drag leaves the
+/// window: the system then owns the pointer until the drop.
+pub fn start_file_drag(id: WindowId, paths: Vec<std::path::PathBuf>) {
+    push_cmd(WindowCommand::StartFileDrag(id, paths));
+}
+/// Start a window-manager move with the held primary press (client-side title bar).
+pub fn drag_window(id: WindowId) {
+    push_cmd(WindowCommand::DragMove(id));
+}
+/// Start a window-manager resize from `edge` with the held primary press.
+pub fn drag_resize_window(id: WindowId, edge: ResizeEdge) {
+    push_cmd(WindowCommand::DragResize(id, edge));
+}
+/// Show the window manager's window menu at `(x, y)` (logical px in the window).
+pub fn show_window_menu(id: WindowId, x: f64, y: f64) {
+    push_cmd(WindowCommand::ShowWindowMenu(id, x, y));
+}
+
+thread_local! {
+    static STATES: RefCell<std::collections::HashMap<WindowId, pebbles_core::Signal<WindowState>>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+fn state_signal(id: WindowId) -> pebbles_core::Signal<WindowState> {
+    STATES.with(|m| {
+        *m.borrow_mut().entry(id).or_insert_with(|| {
+            pebbles_core::create_root_signal(WindowState { focused: true, ..Default::default() })
+        })
+    })
+}
+
+/// The window's maximised / full-screen / minimised / focused state (reactive: reading
+/// it subscribes the caller). Defaults to restored + focused until the shell reports.
+pub fn window_state(id: WindowId) -> WindowState {
+    state_signal(id).get()
+}
+
+/// Shell (and tests): publish a window's state. A no-op when unchanged.
+pub fn set_window_state(id: WindowId, state: WindowState) {
+    let sig = state_signal(id);
+    if sig.peek() != state {
+        sig.set(state);
+    }
 }
 
 fn push_cmd(cmd: WindowCommand) {
@@ -307,5 +617,83 @@ pub fn set_monitors(list: Vec<MonitorInfo>) {
     let sig = monitors_signal();
     if sig.peek() != list {
         sig.set(list);
+    }
+}
+
+#[cfg(test)]
+mod close_request_tests {
+    use super::*;
+
+    #[test]
+    fn no_handler_closes_immediately() {
+        clear_exit_handler();
+        assert!(close_requested(MAIN_WINDOW));
+        assert!(close_requested(4242));
+    }
+
+    #[test]
+    fn exit_handler_can_cancel_exit_or_defer() {
+        let answer = Rc::new(Cell::new(ExitResponse::Cancel));
+        let calls = Rc::new(Cell::new(0));
+        let (a, c) = (answer.clone(), calls.clone());
+        on_exit_requested(move || {
+            c.set(c.get() + 1);
+            a.get()
+        });
+        assert!(!close_requested(MAIN_WINDOW));
+        answer.set(ExitResponse::Defer);
+        assert!(!close_requested(MAIN_WINDOW));
+        answer.set(ExitResponse::Exit);
+        assert!(close_requested(MAIN_WINDOW));
+        assert_eq!(calls.get(), 3);
+        clear_exit_handler();
+        assert!(close_requested(MAIN_WINDOW));
+    }
+
+    #[test]
+    fn deferred_exit_is_confirmed_through_the_close_queue() {
+        on_exit_requested(|| {
+            // A handler may answer synchronously from inside itself, too.
+            confirm_exit();
+            ExitResponse::Defer
+        });
+        let _ = take_close_requests();
+        assert!(!close_requested(MAIN_WINDOW));
+        assert_eq!(take_close_requests(), vec![MAIN_WINDOW]);
+        clear_exit_handler();
+    }
+
+    #[test]
+    fn secondary_window_handler_is_per_window_and_forgotten() {
+        let id = window(crate::spacer()).on_close_requested(|| ExitResponse::Cancel).open();
+        let other = window(crate::spacer()).open();
+        let _ = take_open_requests();
+        assert!(!close_requested(id));
+        assert!(close_requested(other));
+        forget_close_handler(id);
+        assert!(close_requested(id));
+    }
+
+    #[test]
+    fn open_flag_bounds_and_close_all() {
+        let a = window(crate::spacer()).open();
+        let b = window(crate::spacer()).open();
+        let specs = take_open_requests();
+        assert_eq!(specs.len(), 2);
+        assert!(specs.iter().all(|s| s.background.is_none()), "theme-following by default");
+        assert!(is_window_open(a) && is_window_open(b));
+        assert!(!is_window_open(MAIN_WINDOW));
+        let bounds = WindowBounds { x: 10, y: 20, width: 800, height: 600 };
+        set_window_bounds(a, bounds);
+        assert_eq!(window_bounds(a), Some(bounds));
+        let _ = take_close_requests();
+        close_all_windows();
+        let closing = take_close_requests();
+        assert!(closing.contains(&a) && closing.contains(&b));
+        window_closed(a);
+        assert!(!is_window_open(a) && is_window_open(b));
+        assert_eq!(window_bounds(a), None);
+        window_closed(b);
+        assert!(open_windows().iter().all(|w| *w != a && *w != b));
     }
 }

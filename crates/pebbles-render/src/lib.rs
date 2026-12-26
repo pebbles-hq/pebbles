@@ -14,6 +14,8 @@
 //! All render objects live in a single [`RenderTree`] arena keyed by generational
 //! [`RenderId`]s, traversed through [`LayoutCx`] / [`PaintCx`]. See [`tree`] for why.
 
+#[doc(hidden)]
+pub mod __fuzz;
 pub mod constraints;
 pub mod decoration;
 pub mod direction;
@@ -28,6 +30,14 @@ pub mod text;
 pub mod text_edit;
 pub mod tree;
 
+/// Whether `PEBBLES_SCROLL_DEBUG=1` is set: logs every wheel / touchpad scroll (delta
+/// kind, phase, offset before/after, max extent), every programmatic scroll jump and every
+/// scroll-view mount to stderr — capture it when a scroll misbehaves.
+pub fn scroll_debug() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PEBBLES_SCROLL_DEBUG").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
 pub use constraints::BoxConstraints;
 pub use decoration::{
     BlendMode, Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, BoxShape, Gradient, Image,
@@ -37,30 +47,34 @@ pub use direction::{set_text_direction, text_direction};
 pub use inspect::{InspectNode, format_chain, inspect_at};
 // (Image = peniko ImageBrush)
 pub use fonts::{
-    BUILTIN_FAMILIES, available_families, builtin_families, builtin_fonts, has_family, is_builtin,
-    register_user_font,
+    BUILTIN_FAMILIES, available_families, builtin_families, builtin_fonts, font_family_names, has_family,
+    is_builtin, register_runtime_font, register_user_font,
 };
 pub use object::{HitBehavior, RenderObject, SemanticsFlag};
 pub use objects::{
-    Canvas, Cursor, FlexParentData, IconData, IconKind, IconPrim, ParagraphStyle, PointerButton,
-    PointerEvent, RefreshState, RenderAlign, RenderAspectRatio, RenderBaseline, RenderBoundary, RenderCanvas,
-    RenderClipOval, RenderClipPath, RenderClipRRect, RenderColorFilter, RenderColoredBox,
-    RenderConstrainedBox, RenderCustomMultiChild, RenderCustomSingleChild, RenderDecoratedBox,
-    RenderFittedBox, RenderFlex, RenderFlow, RenderFractionalTranslation, RenderFractionallySizedBox,
-    RenderIcon, RenderIntrinsicHeight, RenderIntrinsicWidth, RenderLimitedBox, RenderList,
-    RenderMeasureProbe, RenderOffstage, RenderOpacity, RenderOverflowBox, RenderPadding, RenderParagraph,
-    RenderPointerBarrier, RenderPointerListener, RenderPositionProbe, RenderRotatedBox, RenderScroll,
-    RenderSemanticsBoundary, RenderShaderMask, RenderSizedOverflowBox, RenderSpinner, RenderStack,
-    RenderTable, RenderTextField, RenderTransform, RenderView, RenderWrap, ScrollEvent, ScrollHandle,
-    ScrollMetrics, ScrollNotification, ScrollPhysics, ScrollbarPolicy, ScrollbarStyle, SemanticsNode,
-    SemanticsProps, SemanticsRole, SizeFn, StackFit, StackParentData, TableColumnWidth, TapCallback,
-    TextFieldStyle, TextSpanStyle, tabler,
+    Canvas, Cursor, FlexParentData, FontFeature, FontVariation, IconData, IconKind, IconPrim, ParagraphStyle,
+    Placeholder, PlaceholderAlignment, PointerButton, PointerEvent, PointerScrollEvent,
+    PointerSignalCallback, RefreshState, RenderAlign, RenderAspectRatio, RenderBackdropFilter,
+    RenderBaseline, RenderBoundary, RenderCanvas, RenderClipOval, RenderClipPath, RenderClipRRect,
+    RenderColorFilter, RenderColoredBox, RenderConstrainedBox, RenderCustomMultiChild,
+    RenderCustomSingleChild, RenderDecoratedBox, RenderFittedBox, RenderFlex, RenderFlow,
+    RenderFractionalTranslation, RenderFractionallySizedBox, RenderIcon, RenderImageFilter,
+    RenderIntrinsicHeight, RenderIntrinsicWidth, RenderLimitedBox, RenderList, RenderMeasureProbe,
+    RenderOffstage, RenderOpacity, RenderOverflowBox, RenderPadding, RenderParagraph, RenderPointerBarrier,
+    RenderPointerListener, RenderPositionProbe, RenderRotatedBox, RenderScroll, RenderSemanticsBoundary,
+    RenderShaderMask, RenderSizedOverflowBox, RenderSpinner, RenderStack, RenderTable, RenderTextField,
+    RenderTransform, RenderView, RenderWrap, ScrollEvent, ScrollHandle, ScrollMetrics, ScrollNotification,
+    ScrollPhysics, ScrollUnit, ScrollbarPolicy, ScrollbarStyle, SemanticsNode, SemanticsProps, SemanticsRole,
+    SizeFn, StackFit, StackParentData, StrutStyle, TableColumnWidth, TapCallback, TextDecorationStyle,
+    TextFieldStyle, TextShadow, TextSpanStyle, set_icon_override, tabler,
 };
-pub use text::TextEnv;
+pub use text::{SystemFonts, TextCensus, TextEnv, TextLayout, measure_text, monospace_cell};
 pub use tree::{IntrinsicCx, LayoutCx, PaintCx, RenderId, RenderNode, RenderTree};
 
 /// Re-export the active backend's retained scene type the paint layer targets.
 pub use crate::paint::Scene;
+/// Re-export the image filters of `ImageFiltered` / `BackdropFilter` (09 §10).
+pub use crate::paint::display_list::{BlurEdge, LayerEffect};
 /// Re-export the 2D affine transform used by [`RenderTransform`].
 pub use kurbo::Affine;
 /// Re-export the Bézier path type used by `ClipPath` clip delegates.

@@ -22,45 +22,6 @@ struct Opts {
     app_args: Vec<String>,
     platform: Platform,
     port: u16,
-    renderer: Option<Renderer>,
-}
-
-/// The render backend to build with. `None` uses the crate's own default
-/// (`vello-hybrid` — the low-power path). `Some(_)` pins it explicitly, passing
-/// `--no-default-features --features <feature>` to cargo so exactly one backend is on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Renderer {
-    /// `vello_hybrid` — hybrid CPU+GPU raster, low power. Pebbles' default.
-    Hybrid,
-    /// `wgpu` — the first-party 2D renderer (migration backend).
-    Wgpu,
-}
-
-impl Renderer {
-    pub(crate) fn parse(s: &str) -> Option<Renderer> {
-        match s.to_ascii_lowercase().as_str() {
-            "hybrid" | "vello-hybrid" | "vello_hybrid" | "default" => Some(Renderer::Hybrid),
-            "wgpu" => Some(Renderer::Wgpu),
-            _ => None,
-        }
-    }
-
-    /// The cargo feature that selects this backend.
-    pub(crate) fn feature(self) -> &'static str {
-        match self {
-            Renderer::Hybrid => "vello-hybrid",
-            Renderer::Wgpu => "wgpu",
-        }
-    }
-}
-
-/// Human label for the banner. `None` = the crate default (hybrid).
-pub(crate) fn renderer_label(r: Option<Renderer>) -> &'static str {
-    match r {
-        None => "hybrid (default)",
-        Some(Renderer::Hybrid) => "hybrid",
-        Some(Renderer::Wgpu) => "wgpu",
-    }
 }
 
 /// The target Pebbles runs on — Flutter's `-d`. Default is the host desktop.
@@ -101,37 +62,15 @@ pub fn run(args: &[String]) -> ExitCode {
         app_args: vec![],
         platform: Platform::Desktop,
         port: 8080,
-        renderer: None,
     };
     // Did the user pin the log level on the command line? If not, `pebbles.toml`'s
     // `[dev] log` (resolved once we know the project dir) supplies the default.
     let mut log_from_cli = false;
-    let mut it = args.iter();
+    let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--release" => o.release = true,
             "--no-reload" => o.reload = false,
-            // Pin the render backend: --renderer hybrid | wgpu (default: hybrid).
-            "-r" | "--renderer" | "--backend" => {
-                let Some(v) = it.next() else {
-                    term::error("`--renderer` needs a value: hybrid | wgpu");
-                    return ExitCode::FAILURE;
-                };
-                match Renderer::parse(v) {
-                    Some(r) => o.renderer = Some(r),
-                    None => {
-                        term::error(&format!("unknown renderer `{v}` — use: hybrid | wgpu"));
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            s if s.starts_with("--renderer=") => match Renderer::parse(&s["--renderer=".len()..]) {
-                Some(r) => o.renderer = Some(r),
-                None => {
-                    term::error("unknown renderer — use: hybrid | wgpu");
-                    return ExitCode::FAILURE;
-                }
-            },
             // Flutter-style target selection: `pebbles run -d web` (default: desktop).
             "-d" | "--device" | "--platform" => {
                 let Some(v) = it.next() else {
@@ -251,9 +190,8 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 
     term::banner(&format!(
-        "pebbles run — {bin} ({}, {}, {})",
+        "pebbles run — {bin} ({}, {})",
         if o.release { "release" } else { "dev" },
-        renderer_label(o.renderer),
         if o.reload { "hot-restart on" } else { "hot-restart off" }
     ));
     if let Some(p) = &o.log_file {
@@ -274,7 +212,7 @@ pub fn run(args: &[String]) -> ExitCode {
         // 1. Build.
         let t = Instant::now();
         term::step("building…");
-        if !cargo_build(&target_root, &bin, o.release, o.renderer) {
+        if !cargo_build(&target_root, &bin, o.release) {
             term::error("build failed — fix the errors above; waiting for a change…");
             if !o.reload || !wait_for_change(&member_dir, &watch_dirs, &running) {
                 return ExitCode::FAILURE;
@@ -335,14 +273,14 @@ enum Outcome {
 
 // --- web (`-d web`) ----------------------------------------------------------
 
-/// Build the app to WebAssembly and serve it in a WebGPU browser, with live
+/// Build the app to WebAssembly and serve it in a WebGPU or WebGL2 browser, with live
 /// rebuild-on-save. Delegates the wasm toolchain to **Trunk** (the standard
 /// bundler for winit/wgpu web apps): it runs `cargo build --target
 /// wasm32-unknown-unknown`, wasm-bindgen, serves over HTTP, and reloads the tab
 /// on a source change — so Pebbles doesn't reimplement any of that.
 ///
-/// Pebbles targets **WebGPU** browsers (Chrome/Edge, Safari, Firefox) — there is
-/// no WebGL2 fallback, by design (Vello is a compute-shader renderer).
+/// Pebbles prefers **WebGPU** (Chrome/Edge, Safari, Firefox) and falls back to WebGL2
+/// automatically, so any current browser runs it.
 fn run_web(member_dir: &Path, bin: &str, o: &Opts) -> ExitCode {
     term::banner(&format!("pebbles run — {bin} (web, {})", if o.release { "release" } else { "dev" }));
 
@@ -383,16 +321,10 @@ fn run_web(member_dir: &Path, bin: &str, o: &Opts) -> ExitCode {
     if o.release {
         cmd.arg("--release");
     }
-    // Trunk passes these through to cargo, so `--renderer` selects the backend on web too.
-    if let Some(r) = o.renderer {
-        cmd.arg("--no-default-features").arg("--features").arg(r.feature());
-    }
     cmd.current_dir(member_dir);
     term::hot(&format!("serving on http://localhost:{} — Ctrl+C to stop", o.port));
-    // A blank page almost always means WebGPU is off in the browser (Pebbles is
-    // WebGPU-only — no WebGL2 fallback). Spell out the fix, since a silent white
-    // canvas is the most common first-run surprise, especially on Linux.
-    term::step("needs a WebGPU browser. If the page is BLANK, WebGPU is disabled — enable it:");
+    term::step("needs a WebGPU or WebGL2 browser (WebGPU preferred; WebGL2 is the automatic fallback).");
+    term::step("For WebGPU speed:");
     println!(
         "    • Chrome/Edge:  chrome://flags → \"Unsafe WebGPU Support\" = Enabled (Linux: also \"Vulkan\"), relaunch"
     );
@@ -443,8 +375,16 @@ pub(crate) fn ensure_index_html(member_dir: &Path, bin: &str) -> std::io::Result
     }
     let web_dir = member_dir.join(".pebbles").join("web");
     std::fs::create_dir_all(&web_dir)?;
+    let index = web_dir.join("index.html");
+    std::fs::write(&index, index_html(bin))?;
+    Ok(index)
+}
+
+/// The managed entry page for `<bin>`: a full-viewport canvas, a friendly message when the
+/// browser has neither WebGPU nor WebGL2, and the Trunk link that builds the crate.
+pub(crate) fn index_html(bin: &str) -> String {
     // href is relative to this index.html → back up to the crate's Cargo.toml.
-    let html = format!(
+    format!(
         r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -465,15 +405,14 @@ pub(crate) fn ensure_index_html(member_dir: &Path, bin: &str) -> std::io::Result
       margin: 12vh auto; padding: 0 1.5rem; text-align: center;
     }}
   </style>
-  <!-- Friendly message instead of a wasm panic when the browser lacks WebGPU
-       (Pebbles is WebGPU-only — no WebGL2 fallback). -->
+  <!-- Friendly message when the browser has neither WebGPU nor WebGL2 (the wgpu renderer
+       falls back to WebGL2). -->
   <script>
-    if (!navigator.gpu) {{
+    if (!navigator.gpu && !document.createElement('canvas').getContext('webgl2')) {{
       addEventListener('DOMContentLoaded', function () {{
         document.body.innerHTML =
-          '<div id="pebbles-no-webgpu"><h2>This app needs WebGPU</h2>' +
-          '<p>Open it in Chrome/Edge, Safari&nbsp;26+, or Firefox with WebGPU enabled. ' +
-          'On Linux Chrome you may need <code>chrome://flags</code> → Unsafe WebGPU + Vulkan.</p></div>';
+          '<div id="pebbles-no-webgpu"><h2>This app needs WebGPU or WebGL2</h2>' +
+          '<p>Open it in a current Chrome/Edge, Safari, or Firefox.</p></div>';
       }});
     }}
   </script>
@@ -484,10 +423,7 @@ pub(crate) fn ensure_index_html(member_dir: &Path, bin: &str) -> std::io::Result
 <body></body>
 </html>
 "#
-    );
-    let index = web_dir.join("index.html");
-    std::fs::write(&index, html)?;
-    Ok(index)
+    )
 }
 
 // --- mobile (`-d android` / `-d ios`) ----------------------------------------
@@ -534,15 +470,8 @@ fn run_android(member_dir: &Path, bin: &str, o: &Opts) -> ExitCode {
     //    Android base class; use NativeActivity (NDK-only, no Gradle/AAR).
     let mut cmd = Command::new("cargo");
     cmd.arg(sub).arg("run").arg("-p").arg(bin);
-    // The Android base class is always needed; `--renderer` adds the backend feature and
-    // turns off the app's default so exactly one backend is on.
-    if let Some(r) = o.renderer {
-        cmd.arg("--no-default-features")
-            .arg("--features")
-            .arg(format!("pebbles/android-native-activity,{}", r.feature()));
-    } else {
-        cmd.arg("--features").arg("pebbles/android-native-activity");
-    }
+    // The Android base class is always needed.
+    cmd.arg("--features").arg("pebbles/android-native-activity");
     cmd.current_dir(member_dir);
     if o.release {
         cmd.arg("--release");
@@ -626,17 +555,13 @@ fn cargo_apk_subcommand() -> Option<&'static str> {
     None
 }
 
-pub(crate) fn cargo_build(run_dir: &Path, package: &str, release: bool, renderer: Option<Renderer>) -> bool {
+pub(crate) fn cargo_build(run_dir: &Path, package: &str, release: bool) -> bool {
     // `-p <package>` works whether `run_dir` is a workspace root or a standalone
     // package, so a sample builds the same way as a scaffolded app.
     let mut cmd = Command::new("cargo");
     cmd.arg("build").arg("-p").arg(package).current_dir(run_dir);
     if release {
         cmd.arg("--release");
-    }
-    // Pin the backend when asked; otherwise the crate's own default (hybrid) stands.
-    if let Some(r) = renderer {
-        cmd.arg("--no-default-features").arg("--features").arg(r.feature());
     }
     cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit());
     matches!(cmd.status(), Ok(s) if s.success())
@@ -847,8 +772,23 @@ fn dev_log_from(text: &str) -> Option<String> {
 }
 
 pub(crate) fn target_bin(target_root: &Path, bin: &str, release: bool) -> PathBuf {
+    target_bin_in(target_root, std::env::var_os("CARGO_TARGET_DIR"), bin, release)
+}
+
+/// [`target_bin`] with the `CARGO_TARGET_DIR` value passed in (pure, for tests): an
+/// override is honoured like cargo does, relative paths resolving against the build root.
+fn target_bin_in(
+    target_root: &Path,
+    target_dir: Option<std::ffi::OsString>,
+    bin: &str,
+    release: bool,
+) -> PathBuf {
     let profile = if release { "release" } else { "debug" };
-    target_root.join("target").join(profile).join(bin)
+    let target = target_dir
+        .filter(|d| !d.is_empty())
+        .map(|d| target_root.join(d))
+        .unwrap_or_else(|| target_root.join("target"));
+    target.join(profile).join(bin)
 }
 
 /// The nearest ancestor whose Cargo.toml declares `[workspace]` — a member's
@@ -983,6 +923,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn index_html_webgl_fallback_gate() {
+        let html = index_html("counter");
+        assert!(html.contains("getContext('webgl2')"));
+        assert!(html.contains("WebGPU or WebGL2"));
+        assert!(!html.contains("if (!navigator.gpu) {"));
+    }
+
+    #[test]
+    fn index_html_keeps_trunk_link() {
+        let html = index_html("counter");
+        assert!(html.contains(r#"data-trunk rel="rust""#));
+        assert!(html.contains(r#"data-bin="counter""#));
+    }
+
+    #[test]
     fn package_name_parsing() {
         assert_eq!(package_name_from("[package]\nname = \"foo\"\n").as_deref(), Some("foo"));
         assert_eq!(package_name_from("[package]\nname=\"bar-baz\"").as_deref(), Some("bar-baz"));
@@ -1004,20 +959,11 @@ mod tests {
     #[test]
     fn target_bin_path() {
         let root = Path::new("/w");
-        assert_eq!(target_bin(root, "app", false), Path::new("/w/target/debug/app"));
-        assert_eq!(target_bin(root, "app", true), Path::new("/w/target/release/app"));
-    }
-
-    #[test]
-    fn renderer_parsing() {
-        assert_eq!(Renderer::parse("vello"), None);
-        assert_eq!(Renderer::parse("classic"), None);
-        assert_eq!(Renderer::parse("HYBRID"), Some(Renderer::Hybrid));
-        assert_eq!(Renderer::parse("vello_hybrid"), Some(Renderer::Hybrid));
-        assert_eq!(Renderer::parse("wgpu"), Some(Renderer::Wgpu));
-        assert_eq!(Renderer::parse("nonsense"), None);
-        assert_eq!(Renderer::Hybrid.feature(), "vello-hybrid");
-        assert_eq!(Renderer::Wgpu.feature(), "wgpu");
+        assert_eq!(target_bin_in(root, None, "app", false), Path::new("/w/target/debug/app"));
+        assert_eq!(target_bin_in(root, None, "app", true), Path::new("/w/target/release/app"));
+        // CARGO_TARGET_DIR: absolute replaces, relative resolves against the root.
+        assert_eq!(target_bin_in(root, Some("/t".into()), "app", true), Path::new("/t/release/app"));
+        assert_eq!(target_bin_in(root, Some("out".into()), "app", true), Path::new("/w/out/release/app"));
     }
 
     #[test]

@@ -18,7 +18,7 @@ use pebbles_foundation::{Alignment, Axis, Color, CrossAxisAlignment, EdgeInsets,
 use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconKind};
 
 use crate::components::icon;
-use crate::theme::{mix, theme};
+use crate::theme::{ControlSize, mix, theme};
 use crate::widgets::{
     ClipRRect, Container, GestureDetector, Opacity, Positioned, center, column, gap_h, gap_w, row, stack,
     text,
@@ -32,56 +32,39 @@ use pebbles_core::{animated, children, component_props};
 /// Default transition time for the controls.
 const DUR: f64 = 0.16;
 
-/// The size of a selection control — scales the control, its label font and the gap
-/// between them, mirroring [`ButtonSize`](super::ButtonSize).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ToggleSize {
-    Sm,
-    #[default]
-    Md,
-    Lg,
-}
+/// The size of a selection control — the shared [`ControlSize`] scale. Scales the
+/// control, its label font and the gap between them; a [`Toggle`] button takes the
+/// same height as a [`Button`](super::Button) of that size.
+pub type ToggleSize = ControlSize;
 
-impl ToggleSize {
+impl ControlSize {
     /// Edge length of the checkbox box / radio ring.
     fn box_dim(self) -> f64 {
         match self {
-            Self::Sm => 16.0,
-            Self::Md => 18.0,
-            Self::Lg => 22.0,
+            Self::Xs => 14.0,
+            Self::Sm | Self::Md => 16.0,
+            Self::Lg => 18.0,
+            Self::Custom(m) => (m.height * 0.57).round().max(8.0),
         }
     }
     /// Label font size.
     fn font(self) -> f32 {
-        match self {
-            Self::Sm => 13.0,
-            Self::Md => 14.0,
-            Self::Lg => 15.0,
-        }
+        self.metrics().font
     }
     /// Gap between the control and its label.
     fn gap(self) -> f64 {
-        match self {
-            Self::Sm => 8.0,
-            _ => 10.0,
-        }
+        (self.metrics().height * 0.29).round().max(4.0)
     }
     /// Switch geometry: `(track_w, track_h, thumb, inset)`.
     fn switch(self) -> (f64, f64, f64, f64) {
-        match self {
-            Self::Sm => (36.0, 20.0, 16.0, 2.0),
-            Self::Md => (44.0, 24.0, 18.0, 3.0),
-            Self::Lg => (52.0, 28.0, 22.0, 3.0),
-        }
-    }
-    /// Padding for a [`Toggle`] button.
-    fn toggle_pad(self) -> EdgeInsets {
-        let th = theme();
-        match self {
-            Self::Sm => th.pad(8.0, 5.0),
-            Self::Md => th.pad(10.0, 7.0),
-            Self::Lg => th.pad(13.0, 9.0),
-        }
+        let track_h = match self {
+            Self::Xs => 16.0,
+            Self::Sm => 18.0,
+            Self::Md => 20.0,
+            Self::Lg => 24.0,
+            Self::Custom(m) => (m.height * 0.7).round().max(10.0),
+        };
+        (track_h * 1.8, track_h, track_h - 4.0, 2.0)
     }
 }
 
@@ -146,7 +129,7 @@ fn wire(
     };
     node.register(activation, None, autofocus);
     let mut g = GestureDetector::new(body)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || hovered.set(false))
         .on_pointer_down(move || node.request_focus());
@@ -162,7 +145,8 @@ fn wire(
 // Checkbox
 // ---------------------------------------------------------------------------
 
-/// A checkbox. `value` is the current state; `on_changed` fires on tap.
+/// A checkbox. `value` is the current state; `on_changed` fires on tap with the new
+/// value (Flutter `Checkbox.onChanged`).
 #[derive(Clone, Default)]
 pub struct Checkbox {
     value: bool,
@@ -173,7 +157,8 @@ pub struct Checkbox {
     autofocus: bool,
     label: Option<String>,
     description: Option<String>,
-    on_changed: Option<Callback>,
+    on_changed: Option<Rc<dyn Fn(bool)>>,
+    on_tap: Option<Callback>,
 }
 
 /// Create a [`Checkbox`].
@@ -215,9 +200,30 @@ impl Checkbox {
         self.description = Some(s.into());
         self
     }
-    pub fn on_changed(mut self, cb: impl IntoCallback) -> Self {
-        self.on_changed = Some(cb.into_callback());
+    /// Called on tap / Space / Enter with the **new** value: `!value`, or `true` from the
+    /// indeterminate state (Flutter `Checkbox.onChanged(bool?)`, non-tristate).
+    pub fn on_changed(mut self, cb: impl Fn(bool) + 'static) -> Self {
+        self.on_changed = Some(Rc::new(cb));
         self
+    }
+    /// Argument-less tap callback (the pre-0.x `on_changed` shape) — for callers that
+    /// flip their own state. Prefer [`on_changed`](Self::on_changed).
+    pub fn on_tap(mut self, cb: impl IntoCallback) -> Self {
+        self.on_tap = Some(cb.into_callback());
+        self
+    }
+    /// The combined tap callback handed to the gesture/focus wiring.
+    fn tap_callback(&self) -> Option<Callback> {
+        let next = self.indeterminate || !self.value;
+        match (self.on_changed.clone(), self.on_tap.clone()) {
+            (None, tap) => tap,
+            (Some(f), tap) => Some(pebbles_core::action(move || {
+                f(next);
+                if let Some(Callback::Plain(t)) = &tap {
+                    t();
+                }
+            })),
+        }
     }
 }
 
@@ -236,7 +242,7 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     let filled = p.value || p.indeterminate;
     let t = animated(if filled { 1.0 } else { 0.0 }, DUR);
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let dim = p.size.box_dim();
     let glyph = if p.indeterminate { IconKind::Minus } else { IconKind::Check };
 
@@ -247,17 +253,24 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     border = mix(border, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
 
     let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius_sm()));
-    deco =
-        if focused { deco.border(Border::new(c.ring, 2.0)) } else { deco.border(Border::new(border, 1.5)) };
-    let box_ = Container::new()
+    deco = deco.border(Border::new(border, 1.5));
+    let mut box_ = Container::new()
         .decoration(deco)
         .width(dim)
         .height(dim)
         .alignment(Alignment::CENTER)
         .child(center(Opacity::new(t as f32, icon(glyph).size(dim * 0.72).color(c.primary_foreground))));
+    if focused {
+        // A foreground ring never moves the content (PB2).
+        box_ = box_.foreground_decoration(
+            BoxDecoration::new()
+                .radius(BorderRadius::all(theme().radius_sm()))
+                .border(Border::new(c.ring, 2.0)),
+        );
+    }
 
     let body = labeled(box_.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
-    let out = wire(body, p.disabled, &p.on_changed, hovered, node, p.autofocus);
+    let out = wire(body, p.disabled, &p.tap_callback(), hovered, node, p.autofocus);
     crate::widgets::semantics(
         crate::widgets::SemanticsRole::Checkbox,
         p.label.clone().unwrap_or_default(),
@@ -334,14 +347,16 @@ fn render_switch(p: &Switch) -> AnyWidget {
     let node = create_focus();
     let accent = p.color.unwrap_or(c.primary);
     let t = animated(if p.value { 1.0 } else { 0.0 }, 0.18);
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let (tw, th, thumb, inset) = p.size.switch();
 
     let track_color = mix(c.input, accent, t as f32);
+    // Off thumb is the muted foreground (Material: the off handle contrasts the track); `c.background` vanished on a dark panel.
+    let thumb_color = mix(c.muted_foreground, c.background, t as f32);
     let left = inset + (tw - thumb - inset * 2.0) * t;
     let thumb_w = ClipRRect::new(
         BorderRadius::all(thumb / 2.0),
-        Container::new().color(c.background).width(thumb).height(thumb),
+        Container::new().color(thumb_color).width(thumb).height(thumb),
     );
     let mut deco = BoxDecoration::new().color(track_color).radius(BorderRadius::all(999.0));
     if focused {
@@ -428,7 +443,7 @@ fn render_radio(p: &Radio) -> AnyWidget {
     let accent = p.color.unwrap_or(c.primary);
     let t = animated(if p.selected { 1.0 } else { 0.0 }, DUR);
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let dim = p.size.box_dim();
 
     let mut border = mix(c.border, accent, t as f32);
@@ -441,14 +456,18 @@ fn render_radio(p: &Radio) -> AnyWidget {
             .height(dim * 0.5),
     );
     let mut deco = BoxDecoration::new().color(c.background).radius(BorderRadius::all(999.0));
-    deco =
-        if focused { deco.border(Border::new(c.ring, 2.0)) } else { deco.border(Border::new(border, 1.5)) };
-    let ring = Container::new()
+    deco = deco.border(Border::new(border, 1.5));
+    let mut ring = Container::new()
         .decoration(deco)
         .width(dim)
         .height(dim)
         .alignment(Alignment::CENTER)
         .child(center(dot));
+    if focused {
+        ring = ring.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(999.0)).border(Border::new(c.ring, 2.0)),
+        );
+    }
 
     let body = labeled(ring.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
     let out = wire(body, p.disabled, &p.on_selected, hovered, node, p.autofocus);
@@ -578,7 +597,7 @@ fn render_toggle(p: &ToggleProps) -> AnyWidget {
     let node = create_focus();
     let t = animated(if p.pressed { 1.0 } else { 0.0 }, DUR);
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
 
     // Active = accent fill; inactive fades the accent in on hover.
     let active = p.color.unwrap_or(c.accent);
@@ -592,9 +611,18 @@ fn render_toggle(p: &ToggleProps) -> AnyWidget {
     } else if p.variant == ToggleVariant::Outline {
         deco = deco.border(Border::new(c.border, theme().border_width));
     }
+    // Same height as a Button of this size; at least square (icon cells).
+    let m = p.size.metrics();
     let container = Container::new()
         .decoration(deco)
-        .padding(p.size.toggle_pad())
+        .padding(EdgeInsets::symmetric(m.padding_x, 0.0))
+        .height(m.height)
+        .constraints(pebbles_render::BoxConstraints {
+            min_width: m.height,
+            max_width: f64::INFINITY,
+            min_height: 0.0,
+            max_height: f64::INFINITY,
+        })
         .alignment(Alignment::CENTER)
         .child(center(p.child.clone()));
 

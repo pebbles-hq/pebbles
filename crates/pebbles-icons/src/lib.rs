@@ -130,8 +130,17 @@ pub enum IconKind {
 }
 
 impl IconKind {
-    /// The Tabler glyph this named icon resolves to.
-    pub const fn data(self) -> IconData {
+    /// The glyph this named icon resolves to: the app's override (see [`set_icon_override`]) when it
+    /// supplies one, otherwise the bundled Tabler glyph.
+    pub fn data(self) -> IconData {
+        match ICON_OVERRIDE.get().and_then(|f| f(self)) {
+            Some(d) => d,
+            None => self.default_data(),
+        }
+    }
+
+    /// The bundled Tabler glyph this named icon resolves to (ignores the override).
+    pub const fn default_data(self) -> IconData {
         match self {
             IconKind::Check => tabler::CHECK,
             IconKind::Close => tabler::X,
@@ -163,8 +172,36 @@ impl IconKind {
     }
 }
 
+static ICON_OVERRIDE: std::sync::OnceLock<fn(IconKind) -> Option<IconData>> = std::sync::OnceLock::new();
+
+/// Replace the built-in icons Pebbles widgets draw (chevrons, checks, close...) with the app's own set.
+/// Call once at start-up, before the first frame; returns `false` (and changes nothing) if already set.
+/// Returning `None` for a kind keeps the bundled Tabler glyph.
+pub fn set_icon_override(f: fn(IconKind) -> Option<IconData>) -> bool {
+    ICON_OVERRIDE.set(f).is_ok()
+}
+
 impl From<IconKind> for IconData {
     fn from(k: IconKind) -> IconData {
         k.data()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINE: IconData = IconData::stroked(24.0, &[IconPrim::Line(4.0, 12.0, 20.0, 12.0)]);
+
+    // One test: the override is process-wide and set once.
+    #[test]
+    fn override_replaces_a_chevron_and_only_that() {
+        assert_eq!(IconKind::ChevronDown.data(), tabler::CHEVRON_DOWN);
+        assert!(set_icon_override(|k| (k == IconKind::ChevronDown).then_some(MINE)));
+        assert_eq!(IconKind::ChevronDown.data(), MINE);
+        assert_eq!(IconData::from(IconKind::ChevronDown), MINE);
+        assert_eq!(IconKind::Check.data(), tabler::CHECK, "None keeps Tabler");
+        assert_eq!(IconKind::ChevronDown.default_data(), tabler::CHEVRON_DOWN);
+        assert!(!set_icon_override(|_| None), "second set is refused");
     }
 }

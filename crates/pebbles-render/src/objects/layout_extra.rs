@@ -108,7 +108,7 @@ impl RenderObject for RenderBaseline {
             return constraints.constrain(Size::ZERO);
         };
         let child_size = cx.layout_child(child, constraints.loosen());
-        let child_baseline = cx.child_baseline(child).unwrap_or(child_size.height);
+        let child_baseline = cx.child_own_baseline(child).unwrap_or(child_size.height);
         let top = self.baseline - child_baseline;
         cx.set_child_offset(child, Offset::new(0.0, top));
         constraints.constrain(Size::new(child_size.width, top + child_size.height))
@@ -261,6 +261,17 @@ impl RenderFractionalTranslation {
 }
 
 impl RenderObject for RenderFractionalTranslation {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         match first_child(cx) {
             Some(child) => {
@@ -593,11 +604,18 @@ impl RenderObject for RenderFlow {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
-        // Each child's transform is carried on its node, so a plain paint_child at the
-        // child's (zero) offset applies it.
+        // Each child's transform is carried on its node, so painting at the child's (zero)
+        // offset applies it. Clipped to the box like Flutter's `Flow` (`Clip.hardEdge`).
+        let bounds = Rect::from_origin_size(offset.to_point(), cx.size());
+        cx.scene.push_layer(Fill::NonZero, peniko::Mix::Normal, 1.0, Affine::IDENTITY, &bounds);
         for child in cx.children() {
-            cx.paint_child(child, offset + cx.child_offset(child));
+            cx.paint_child_clipped(child, offset + cx.child_offset(child), bounds);
         }
+        cx.scene.pop_layer();
+    }
+
+    fn clips_children(&self) -> bool {
+        true
     }
 
     fn debug_name(&self) -> &'static str {

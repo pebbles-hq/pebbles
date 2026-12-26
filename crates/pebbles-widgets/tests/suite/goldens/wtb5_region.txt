@@ -1,0 +1,4 @@
+RenderView @0,0 300x100
+  RenderDecoratedBox @0,0 300x100
+    RenderPadding @0,0 300x100
+      RenderParagraph @16,10 268x79

@@ -17,7 +17,7 @@ serde_json = "1"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Local, offline persistence: a real embedded SQLite database (bundled — no system
 # SQLite needed). See `src/db/`.
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # Optional "Sync from cloud" pull of fresh products from a public test API, off the
 # UI thread — same stack the mobile sample uses. See `src/net.rs`.
 ureq = "2"
@@ -27,22 +27,6 @@ ureq = "2"
 pebbles-testing.workspace = true
 pebbles-render.workspace = true
 pebbles-widgets.workspace = true
-
-[features]
-# Render backend, forwarded to the pebbles umbrella (and test-harness crates). vello-hybrid is the default; try the first-party renderer with --no-default-features --features wgpu.
-default = ["vello-hybrid"]
-vello-hybrid = [
-    "pebbles/vello-hybrid",
-    "pebbles-testing/vello-hybrid",
-    "pebbles-render/vello-hybrid",
-    "pebbles-widgets/vello-hybrid",
-]
-wgpu = [
-    "pebbles/wgpu",
-    "pebbles-testing/wgpu",
-    "pebbles-render/wgpu",
-    "pebbles-widgets/wgpu",
-]
 
 [lints]
 workspace = true

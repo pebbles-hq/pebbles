@@ -301,10 +301,12 @@ mod tests {
     use super::*;
     use pebbles_testing::Harness;
 
+    #[cfg(debug_assertions)] // only the count-asserting tests use it
     fn blank() -> impl IntoWidget {
         container()
     }
 
+    #[cfg(debug_assertions)] // element counts are debug-only (pebbles-testing)
     /// The hamburger's tablet/mobile behavior: the side nav opens as a floating left
     /// sheet with its items rendered.
     #[test]
@@ -326,6 +328,7 @@ mod tests {
         );
     }
 
+    #[cfg(debug_assertions)] // element counts are debug-only (pebbles-testing)
     /// Responsive shell: desktop carries the persistent side nav (and the full search),
     /// so it has materially more chrome than the narrow layout (drawer + icon search).
     #[test]

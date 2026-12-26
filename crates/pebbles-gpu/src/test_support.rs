@@ -7,6 +7,28 @@ pub(crate) fn bundled_font() -> peniko::FontData {
     peniko::FontData::new(peniko::Blob::from(bytes.to_vec()), 0)
 }
 
+/// An 8×8 `Rgba8Unorm` render target and its view (GPU tests; keeps views out of renderer.rs,
+/// 10 M12 AC2).
+pub(crate) fn target_8x8(device: &wgpu::Device) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("pebbles.gpu.test.target"),
+        size: wgpu::Extent3d { width: 8, height: 8, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+/// `RendererLimits` of a WebGL2-default device (11 §2.5; tests never need a device).
+pub(crate) fn webgl2_limits() -> crate::RendererLimits {
+    crate::RendererLimits::from_device_limits(&wgpu::Limits::downlevel_webgl2_defaults())
+}
+
 /// xorshift64 (13, 7, 17). Deterministic, dependency-free.
 pub(crate) struct XorShift64(u64);
 
@@ -51,6 +73,17 @@ pub(crate) fn for_seeds(n: u64, mut body: impl FnMut(u64, &mut XorShift64)) {
             panic!("property failed for seed {seed}: {msg}");
         }
     }
+}
+
+/// A `w`×`h` straight-alpha RGBA image filled with `px` (CPU tests).
+pub(crate) fn rgba_image(w: u32, h: u32, px: [u8; 4]) -> peniko::ImageBrush {
+    peniko::ImageBrush::new(peniko::ImageData {
+        data: peniko::Blob::from(px.repeat((w * h) as usize)),
+        format: peniko::ImageFormat::Rgba8,
+        alpha_type: peniko::ImageAlphaType::Alpha,
+        width: w,
+        height: h,
+    })
 }
 
 #[cfg(test)]

@@ -92,10 +92,16 @@ pub struct App {
     /// keyboard). Off by default; no effect off wasm (read only in the wasm runner).
     #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     web_ime: bool,
+    perf_overlay: bool,
     /// Main-window icon (RGBA8 + dimensions), applied at window creation. `None` = OS default.
     /// Mirrors the secondary-window `WindowSpec::icon`. Windows taskbar/titlebar + Linux;
     /// macOS takes its icon from the `.app` bundle, not this call.
     icon: Option<pebbles_widgets::window::WindowIcon>,
+    /// Desktop app id (reverse-DNS, e.g. `org.example.Counter`): the Wayland `app_id` and
+    /// X11 `WM_CLASS`, which docks match against the installed `.desktop` file. `None`
+    /// falls back to `$PEBBLES_APP_ID` (set by `pebbles bundle` launchers), then winit's
+    /// default (the executable name).
+    app_id: Option<String>,
 }
 
 impl App {
@@ -117,8 +123,20 @@ impl App {
             menu: None,
             text_direction: TextDirection::Ltr,
             web_ime: false,
+            perf_overlay: false,
             icon: None,
+            app_id: None,
         }
+    }
+
+    /// The desktop app id (reverse-DNS, e.g. `org.example.Counter`) — on Linux the
+    /// Wayland `app_id` and X11 `WM_CLASS`, so the dock/taskbar matches the window to the
+    /// `<app_id>.desktop` file (GTK's `application_id` / Flutter Linux's `APPLICATION_ID`).
+    /// No effect on other platforms. Defaults to `$PEBBLES_APP_ID`, which the
+    /// `pebbles bundle` launcher sets from `pebbles.toml`.
+    pub fn app_id(mut self, id: impl Into<String>) -> Self {
+        self.app_id = Some(id.into());
+        self
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -215,6 +233,17 @@ impl App {
         self
     }
 
+    /// Draw the on-screen **performance overlay** in every window (Flutter's
+    /// `PerformanceOverlay`): a 240×96 panel at the top-right with the last 120 frame times as
+    /// bars (renderer CPU time, plus GPU time with `PEBBLES_GPU_TIMING=1`), a 16.7 ms line, and a
+    /// line of counters (draw calls, masks rasterized, Tier A/B/C draws, damage %, retained
+    /// ops). Off by default; `PEBBLES_PERF_OVERLAY=1` turns it on without a code change. It is
+    /// never part of a capture or golden.
+    pub fn perf_overlay(mut self, on: bool) -> Self {
+        self.perf_overlay = on;
+        self
+    }
+
     /// Set the main window's icon from raw RGBA8 pixels (`width * height * 4` bytes, row-major).
     /// Applied at window creation, mirroring the secondary-window icon in
     /// [`pebbles_widgets::window`](mod@pebbles_widgets::window). Shown in the Windows taskbar/titlebar and
@@ -244,6 +273,8 @@ impl App {
     /// frames. App code (`App::new(root).run()`) is identical on both.
     pub fn run(self) -> Result<(), Box<dyn std::error::Error>> {
         use pebbles_core::log;
+        // 10 §12.1 (M23): the startup clock for "first frame presented".
+        let started_at = web_time::Instant::now();
 
         // Web: send Rust panics to the browser console with a readable message +
         // stack (otherwise a panic is an opaque wasm "unreachable").
@@ -251,6 +282,8 @@ impl App {
         console_error_panic_hook::set_once();
 
         log::init();
+        // S56: wgpu/naga `log` records (validation layers, hal errors) into the same log.
+        pebbles_gpu::install_log_bridge();
 
         // Reduced-motion: query the platform once at startup so widgets can default their
         // entry/transition animations off (`prefers_reduced_motion()`), honoring the user's
@@ -284,6 +317,7 @@ impl App {
         {
             let event_loop = EventLoop::<PebblesUserEvent>::with_user_event().build()?;
             let mut runner = Runner::new(self);
+            runner.set_started_at(started_at);
             runner.set_proxy(event_loop.create_proxy());
             use winit::platform::web::EventLoopExtWebSys;
             event_loop.spawn_app(runner);
@@ -300,6 +334,7 @@ impl App {
                 .with_android_app(crate::android_entry::android_app())
                 .build()?;
             let mut runner = Runner::new(self);
+            runner.set_started_at(started_at);
             event_loop.run_app(&mut runner)?;
             log::info(log::Cat::General, "pebbles app exited cleanly");
             Ok(())
@@ -310,6 +345,9 @@ impl App {
         {
             let event_loop = EventLoop::<PebblesUserEvent>::with_user_event().build()?;
             let mut runner = Runner::new(self);
+            runner.set_started_at(started_at);
+            // P11: the device-lost waker sends through this proxy.
+            runner.set_proxy(event_loop.create_proxy());
             event_loop.run_app(&mut runner)?;
             log::info(log::Cat::General, "pebbles app exited cleanly");
             Ok(())

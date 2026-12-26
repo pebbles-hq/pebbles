@@ -5,10 +5,18 @@ use std::collections::{HashMap, HashSet};
 use super::resources::bind_groups::BindGroupLayouts;
 use crate::stats::FrameStats;
 
-mod glyph;
-mod image;
-mod shadow;
-mod solid;
+pub(crate) mod descs;
+
+/// DL-3 (08 §11): the only `draw_indexed` call — `base_vertex` is always 0 (indices are
+/// pre-offset in prepare; `BASE_VERTEX` is absent on WebGL2).
+pub(crate) fn draw_indexed_portable(
+    pass: &mut wgpu::RenderPass<'_>,
+    indices: std::ops::Range<u32>,
+    instances: std::ops::Range<u32>,
+) {
+    pass.draw_indexed(indices, 0, instances);
+}
+pub(crate) mod shader_brush;
 
 /// One render pipeline family. Each maps to exactly one `.wgsl` file (§9.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,6 +28,7 @@ pub(crate) enum PipelineKind {
     Glyph,
     Image,
     Gradient,
+    ImageBrush,
     CompositeOver,
     CompositeCompose,
     CompositeBackdrop,
@@ -34,6 +43,85 @@ pub(crate) enum PipelineKind {
     MaskMultiply,
 }
 
+impl PipelineKind {
+    /// Every kind, in declaration order.
+    pub(crate) const ALL: [PipelineKind; 19] = [
+        Self::Solid,
+        Self::Sdf,
+        Self::Shadow,
+        Self::Glyph,
+        Self::Image,
+        Self::Gradient,
+        Self::ImageBrush,
+        Self::CompositeOver,
+        Self::CompositeCompose,
+        Self::CompositeBackdrop,
+        Self::Blit,
+        Self::Vertices,
+        Self::Sprite,
+        Self::Blur,
+        Self::ColorMatrix,
+        Self::Morphology,
+        Self::Projected,
+        Self::ShaderBrush,
+        Self::MaskMultiply,
+    ];
+
+    /// K3: created on the first render to a `(format, sample_count)` (the Phase 1–3 kinds);
+    /// Phase-4 kinds are created lazily.
+    pub(crate) const fn prewarm(self) -> bool {
+        matches!(self, Self::Solid | Self::Glyph | Self::Image | Self::Shadow | Self::Sdf)
+    }
+
+    /// `pebbles.gpu.pipeline.<kind>` descriptor label (S51); static.
+    pub(crate) const fn pipeline_label(self) -> &'static str {
+        match self {
+            Self::Solid => "pebbles.gpu.pipeline.solid",
+            Self::Sdf => "pebbles.gpu.pipeline.sdf",
+            Self::Shadow => "pebbles.gpu.pipeline.shadow",
+            Self::Glyph => "pebbles.gpu.pipeline.glyph",
+            Self::Image => "pebbles.gpu.pipeline.image",
+            Self::CompositeOver => "pebbles.gpu.pipeline.composite_over",
+            Self::CompositeCompose => "pebbles.gpu.pipeline.composite_compose",
+            Self::CompositeBackdrop => "pebbles.gpu.pipeline.composite_backdrop",
+            Self::Blit => "pebbles.gpu.pipeline.blit",
+            Self::Gradient => "pebbles.gpu.pipeline.gradient",
+            Self::ImageBrush => "pebbles.gpu.pipeline.image_brush",
+            Self::Blur => "pebbles.gpu.pipeline.blur",
+            Self::ColorMatrix => "pebbles.gpu.pipeline.color_matrix",
+            Self::Morphology => "pebbles.gpu.pipeline.morphology",
+            Self::Projected => "pebbles.gpu.pipeline.projected",
+            Self::Vertices => "pebbles.gpu.pipeline.vertices",
+            _ => "pebbles.gpu.pipeline.other",
+        }
+    }
+
+    /// `pebbles.gpu.draw.<kind>` debug-group label (11 §4.4); static, never allocated per frame.
+    pub(crate) const fn debug_label(self) -> &'static str {
+        match self {
+            Self::Solid => "pebbles.gpu.draw.solid",
+            Self::Sdf => "pebbles.gpu.draw.sdf",
+            Self::Shadow => "pebbles.gpu.draw.shadow",
+            Self::Glyph => "pebbles.gpu.draw.glyph",
+            Self::Image => "pebbles.gpu.draw.image",
+            Self::Gradient => "pebbles.gpu.draw.gradient",
+            Self::ImageBrush => "pebbles.gpu.draw.image_brush",
+            Self::CompositeOver => "pebbles.gpu.draw.composite_over",
+            Self::CompositeCompose => "pebbles.gpu.draw.composite_compose",
+            Self::CompositeBackdrop => "pebbles.gpu.draw.composite_backdrop",
+            Self::Blit => "pebbles.gpu.draw.blit",
+            Self::Vertices => "pebbles.gpu.draw.vertices",
+            Self::Sprite => "pebbles.gpu.draw.sprite",
+            Self::Blur => "pebbles.gpu.draw.blur",
+            Self::ColorMatrix => "pebbles.gpu.draw.color_matrix",
+            Self::Morphology => "pebbles.gpu.draw.morphology",
+            Self::Projected => "pebbles.gpu.draw.projected",
+            Self::ShaderBrush => "pebbles.gpu.draw.shader_brush",
+            Self::MaskMultiply => "pebbles.gpu.draw.mask_multiply",
+        }
+    }
+}
+
 /// Identity of one render pipeline (10 §3.2). No depth-stencil state (DR-20).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct PipelineKey {
@@ -44,39 +132,74 @@ pub(crate) struct PipelineKey {
     pub variant: u8,
 }
 
-/// The once-per-Renderer shader modules (prelude prepended to each).
+/// The per-Renderer shader modules (prelude prepended to each), each created on the first
+/// pipeline that needs it: a module keeps its parsed WGSL IR for later pipeline builds
+/// (~0.2 MB each), so kinds a window never draws cost nothing.
 pub(crate) struct ShaderModules {
-    pub solid: wgpu::ShaderModule,
-    pub glyph: wgpu::ShaderModule,
-    pub image: wgpu::ShaderModule,
-    pub shadow: wgpu::ShaderModule,
+    cells: [std::sync::OnceLock<wgpu::ShaderModule>; SOURCES.len()],
+    /// `glyph_lcd.wgsl` is usable: the device has `DUAL_SOURCE_BLENDING` (`crate::text_aa`).
+    lcd: bool,
 }
+
+const SOURCES: [(&str, &str); 13] = [
+    ("pebbles.gpu.shader.solid", crate::shaders::SOLID),
+    ("pebbles.gpu.shader.glyph", crate::shaders::GLYPH),
+    ("pebbles.gpu.shader.glyph_lcd", crate::shaders::GLYPH_LCD),
+    ("pebbles.gpu.shader.image", crate::shaders::IMAGE),
+    ("pebbles.gpu.shader.shadow", crate::shaders::SHADOW),
+    ("pebbles.gpu.shader.sdf", crate::shaders::SDF),
+    ("pebbles.gpu.shader.composite", crate::shaders::COMPOSITE),
+    ("pebbles.gpu.shader.blit", crate::shaders::BLIT),
+    ("pebbles.gpu.shader.gradient", crate::shaders::GRADIENT),
+    ("pebbles.gpu.shader.image_brush", crate::shaders::IMAGE_BRUSH),
+    ("pebbles.gpu.shader.effects", crate::shaders::EFFECTS),
+    ("pebbles.gpu.shader.projected", crate::shaders::PROJECTED),
+    ("pebbles.gpu.shader.vertices", crate::shaders::VERTICES),
+];
 
 impl ShaderModules {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let module = |label: &str, body: &'static str| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(
-                    format!("{}\n{}", include_str!("../../shaders/prelude.wgsl"), body).into(),
-                ),
-            })
-        };
         Self {
-            solid: module("pebbles.gpu.shader.solid", include_str!("../../shaders/solid.wgsl")),
-            glyph: module("pebbles.gpu.shader.glyph", include_str!("../../shaders/glyph.wgsl")),
-            image: module("pebbles.gpu.shader.image", include_str!("../../shaders/image.wgsl")),
-            shadow: module("pebbles.gpu.shader.shadow", include_str!("../../shaders/shadow.wgsl")),
+            cells: Default::default(),
+            lcd: device.features().contains(wgpu::Features::DUAL_SOURCE_BLENDING),
         }
     }
 
-    pub(crate) fn for_kind(&self, kind: PipelineKind) -> &wgpu::ShaderModule {
+    /// The module `key` builds from (`None`: the LCD glyph variant without device support).
+    pub(crate) fn for_key(&self, device: &wgpu::Device, key: PipelineKey) -> Option<&wgpu::ShaderModule> {
+        let i = if key.kind == PipelineKind::Glyph && key.variant == descs::GLYPH_LCD_VARIANT {
+            if !self.lcd {
+                return None;
+            }
+            2
+        } else {
+            Self::index(key.kind)
+        };
+        let (label, source) = SOURCES[i];
+        Some(self.cells[i].get_or_init(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        }))
+    }
+
+    fn index(kind: PipelineKind) -> usize {
         match kind {
-            PipelineKind::Solid => &self.solid,
-            PipelineKind::Glyph => &self.glyph,
-            PipelineKind::Image => &self.image,
-            PipelineKind::Shadow => &self.shadow,
-            _ => &self.solid,
+            PipelineKind::Glyph => 1,
+            PipelineKind::Image => 3,
+            PipelineKind::Shadow => 4,
+            PipelineKind::Sdf => 5,
+            PipelineKind::CompositeOver
+            | PipelineKind::CompositeCompose
+            | PipelineKind::CompositeBackdrop => 6,
+            PipelineKind::Blit => 7,
+            PipelineKind::Gradient => 8,
+            PipelineKind::ImageBrush => 9,
+            PipelineKind::Blur | PipelineKind::ColorMatrix | PipelineKind::Morphology => 10,
+            PipelineKind::Projected => 11,
+            PipelineKind::Vertices => 12,
+            _ => 0,
         }
     }
 }
@@ -89,6 +212,12 @@ pub(crate) struct PipelineCache {
 }
 
 impl PipelineCache {
+    /// Created pipeline count (census).
+    #[cfg(debug_assertions)]
+    pub(crate) fn len(&self) -> usize {
+        self.pipelines.len()
+    }
+
     pub(crate) fn new() -> Self {
         Self { layouts: HashMap::new(), pipelines: HashMap::new(), prewarmed: HashSet::new() }
     }
@@ -96,17 +225,33 @@ impl PipelineCache {
     fn layout_for(
         &mut self,
         device: &wgpu::Device,
-        kind: PipelineKind,
+        desc: &descs::PipelineDesc,
         layouts: &BindGroupLayouts,
     ) -> wgpu::PipelineLayout {
+        let kind = desc.kind;
         if let Some(l) = self.layouts.get(&kind) {
             return l.clone();
         }
-        let bgl = match kind {
-            PipelineKind::Glyph => vec![Some(&layouts.globals), Some(&layouts.glyph)],
-            PipelineKind::Image => vec![Some(&layouts.globals), Some(&layouts.texture)],
-            _ => vec![Some(&layouts.globals)],
+        let group1 = match kind {
+            PipelineKind::Glyph => Some(&layouts.glyph),
+            PipelineKind::Image => Some(&layouts.texture),
+            PipelineKind::CompositeOver | PipelineKind::CompositeCompose => Some(&layouts.composite),
+            PipelineKind::CompositeBackdrop => Some(&layouts.composite_backdrop),
+            PipelineKind::Blit => Some(&layouts.blit),
+            // M33: the blur profile (one `textureLoad` texture, the blit layout).
+            PipelineKind::Shadow => Some(&layouts.blit),
+            PipelineKind::Gradient => Some(&layouts.gradient),
+            PipelineKind::ImageBrush => Some(&layouts.image_brush),
+            PipelineKind::Blur | PipelineKind::ColorMatrix | PipelineKind::Morphology => {
+                Some(&layouts.effect)
+            }
+            PipelineKind::Projected => Some(&layouts.projected),
+            PipelineKind::Vertices => Some(&layouts.texture),
+            _ => None,
         };
+        debug_assert_eq!(group1.is_some(), desc.group1, "{kind:?}: group 1 disagrees with 02 §9");
+        let bgl: Vec<_> =
+            std::iter::once(Some(&layouts.globals)).chain(group1.filter(|_| desc.group1).map(Some)).collect();
         let l = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pebbles.gpu.layout.pipeline"),
             bind_group_layouts: &bgl,
@@ -128,22 +273,14 @@ impl PipelineCache {
         if self.pipelines.contains_key(&key) {
             return;
         }
-        let pipeline_layout = self.layout_for(device, key.kind, layouts);
-        let shader = modules.for_kind(key.kind);
-        let pipeline = match key.kind {
-            PipelineKind::Solid => solid::build(device, shader, &pipeline_layout, key),
-            PipelineKind::Shadow => shadow::build(device, shader, &pipeline_layout, key),
-            PipelineKind::Glyph => glyph::build(device, shader, &pipeline_layout, key),
-            PipelineKind::Image => image::build(device, shader, &pipeline_layout, key),
-            // Later cards add their builders; never reached before then.
-            _ => return,
-        };
+        let Some(shader) = modules.for_key(device, key) else { return };
+        // Kinds without a §9 row in code yet are never reached (later cards add them).
+        let Some(desc) = descs::desc_for(key) else { return };
+        debug_assert!(crate::shaders::ALL.iter().any(|(n, _)| desc.wgsl.trim_end_matches(".wgsl") == *n));
+        let pipeline_layout = self.layout_for(device, &desc, layouts);
+        let pipeline = descs::build(device, shader, &pipeline_layout, key, &desc);
         self.pipelines.insert(key, pipeline);
         stats.pipelines_created += 1;
-    }
-
-    pub(crate) fn get(&self, key: PipelineKey) -> Option<&wgpu::RenderPipeline> {
-        self.pipelines.get(&key)
     }
 
     /// Prewarm every Phase 1–3 kind for `(format, sample_count)` on first use (K3).
@@ -159,14 +296,24 @@ impl PipelineCache {
         if !self.prewarmed.insert((format, sample_count)) {
             return;
         }
-        let key = |kind, variant| PipelineKey { kind, color_format: format, sample_count, blend: 0, variant };
-        for k in [
-            key(PipelineKind::Solid, 0),
-            key(PipelineKind::Shadow, 0),
-            key(PipelineKind::Glyph, 0),
-            key(PipelineKind::Image, 0),
-        ] {
-            self.ensure(device, modules, layouts, k, stats);
+        for kind in PipelineKind::ALL.into_iter().filter(|k| k.prewarm()) {
+            let key = PipelineKey { kind, color_format: format, sample_count, blend: 0, variant: 0 };
+            self.ensure(device, modules, layouts, key, stats);
         }
+    }
+
+    /// K2: the pipeline for `key`, which `ensure` must have created before the pass opened. A
+    /// miss is an internal invariant violation: asserted in debug, logged, and the draw skipped.
+    pub(crate) fn get_ensured(&self, key: PipelineKey) -> Option<&wgpu::RenderPipeline> {
+        let p = self.pipelines.get(&key);
+        if p.is_none() {
+            debug_assert!(false, "pipeline {key:?} was not ensured before encoding (K2)");
+            pebbles_foundation::log::logf(
+                pebbles_foundation::log::Level::Error,
+                pebbles_foundation::log::Cat::Gpu,
+                format_args!("pipeline {key:?} missing at encode; draw skipped (K2)"),
+            );
+        }
+        p
     }
 }
