@@ -527,11 +527,22 @@ impl RenderObject for RenderParagraph {
                 let params = self.params(cx.text, None, 0.0);
                 let (layout, _) = self.layout_with(cx.text, params);
                 let (min, max) = cx.text.intrinsic_widths(&layout);
+                if cx.max_content {
+                    // A hair more than the sum of the advances: at exactly that width, rounding wraps the last word.
+                    return Some(f64::from(max) + 0.01);
+                }
                 // One-line ellipsis text inside a container contributes its whole line (a multi-line one wraps).
                 let one_line = !self.style.soft_wrap || self.style.max_lines == Some(1);
                 Some(f64::from(if cx.min_content && self.style.ellipsis && one_line { max } else { min }))
             }
-            // The height when wrapped at `cross_extent` (max_lines ignored: quirk Q-3).
+            // The height when wrapped at `cross_extent` (max_lines ignored: quirk Q-3, but not for max-content: the height it
+            // really takes at that width).
+            Axis::Vertical if cx.max_content => {
+                let width = cross_extent.is_finite().then_some(cross_extent.max(0.0) as f32);
+                let params = self.params(cx.text, width, 0.0);
+                let (layout, _) = self.layout_with(cx.text, params);
+                Some(f64::from(layout.height()))
+            }
             Axis::Vertical => {
                 let rtl = crate::direction::text_direction() == TextDirection::Rtl;
                 let width = cross_extent.is_finite().then_some(cross_extent.max(0.0) as f32);

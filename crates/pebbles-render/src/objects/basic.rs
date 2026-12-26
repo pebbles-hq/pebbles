@@ -332,6 +332,16 @@ impl RenderObject for RenderConstrainedBox {
     fn intrinsic(&self, cx: &mut IntrinsicCx<'_>, axis: Axis, cross_extent: f64) -> Option<f64> {
         // A constrained box clamps the child's intrinsic extent to the additional
         // constraints (a tight SizedBox's intrinsic is exactly its size).
+        // For its max-content the child is asked at the size it will really have across: a text in a box with a maximum width
+        // wraps there, and a box larger than its room gets the room (as `enforce` does in `layout`).
+        let cross_extent = if cx.max_content && cross_extent.is_finite() {
+            match axis {
+                Axis::Horizontal => cross_extent.min(self.additional.max_height),
+                Axis::Vertical => cross_extent.min(self.additional.max_width),
+            }
+        } else {
+            cross_extent
+        };
         let from_child =
             only_child_intrinsic(cx).and_then(|child| cx.child_intrinsic(child, axis, cross_extent));
         if cx.min_content {
@@ -350,6 +360,8 @@ impl RenderObject for RenderConstrainedBox {
                 (None, None) => None,
             };
         }
+        // An empty box is laid out as small as its limits let it.
+        let from_child = from_child.or_else(|| (cx.max_content && cx.children().is_empty()).then_some(0.0));
         match from_child {
             Some(v) => Some(match axis {
                 Axis::Horizontal => self.additional.constrain_width(v),

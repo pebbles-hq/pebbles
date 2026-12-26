@@ -95,14 +95,21 @@ impl LayoutCx<'_> {
     /// axis. The intrinsic-objects ([`crate::objects::RenderIntrinsicWidth`]) drive layout from
     /// this; ordinary parents rarely need it.
     pub fn child_intrinsic(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
-        self.measure_child(child, axis, cross_extent, false)
+        self.measure_child(child, axis, cross_extent, false, false)
+    }
+
+    /// Like [`child_intrinsic`](Self::child_intrinsic) but CSS max-content (Flutter's `getMaxIntrinsicWidth`): the size the
+    /// child takes when nothing makes it smaller. A text's width is its longest line unwrapped, and its height at
+    /// `cross_extent` counts `max_lines`; a wrap puts everything on one line.
+    pub fn child_max_content(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure_child(child, axis, cross_extent, false, true)
     }
 
     /// Like [`child_intrinsic`](Self::child_intrinsic) but CSS min-content: the smallest size the
     /// child can take without its content overflowing (a flex item's `min-width: auto` floor).
     /// A fixed-size box with no content is 0, and clipping text (ellipsis) is 0.
     pub fn child_min_content(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
-        self.measure_child(child, axis, cross_extent, true)
+        self.measure_child(child, axis, cross_extent, true, false)
     }
 
     fn measure_child(
@@ -111,6 +118,7 @@ impl LayoutCx<'_> {
         axis: Axis,
         cross_extent: f64,
         min_content: bool,
+        max_content: bool,
     ) -> Option<f64> {
         let object =
             self.tree.nodes[child].object.take().expect("child object present during intrinsic measurement");
@@ -120,6 +128,7 @@ impl LayoutCx<'_> {
                 current: child,
                 text: &mut *self.text,
                 min_content,
+                max_content,
                 clips: min_content,
             };
             object.intrinsic(&mut cx, axis, cross_extent)
@@ -184,6 +193,8 @@ pub struct IntrinsicCx<'a> {
     pub text: &'a mut TextEnv,
     /// Set while a flex measures a CSS min-content floor (see [`LayoutCx::child_min_content`]).
     pub min_content: bool,
+    /// Set while a parent measures CSS max-content (see [`LayoutCx::child_max_content`]).
+    pub max_content: bool,
     /// With `min_content`: whether this object may itself clip (CSS `overflow: hidden`, so ellipsis text
     /// floors at 0). A flex/wrap clears it for its children: clipping text inside a container still
     /// contributes its nowrap width to the container's min-content.
@@ -222,6 +233,7 @@ impl IntrinsicCx<'_> {
                 current: child,
                 text: &mut *self.text,
                 min_content: self.min_content,
+                max_content: self.max_content,
                 clips: self.clips && !nested,
             };
             object.intrinsic(&mut cx, axis, cross_extent)
