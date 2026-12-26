@@ -823,6 +823,23 @@ impl RenderTree {
         absorbed.unwrap_or(hits)
     }
 
+    /// [`hit_test`](Self::hit_test) for hover and the cursor: without what is painted behind the topmost
+    /// [`HitBehavior::BlockHover`] node under `point` (its ancestors stay).
+    pub fn hover_test(&self, point: Offset) -> Vec<RenderId> {
+        let hits = self.hit_test(point);
+        let blocks = |id: &RenderId| {
+            self.nodes[*id].object.as_deref().is_some_and(|o| o.hit_behavior() == HitBehavior::BlockHover)
+        };
+        let Some(at) = hits.iter().rposition(blocks) else { return hits };
+        let mut above = Vec::new();
+        let mut up = self.nodes[hits[at]].parent;
+        while let Some(id) = up {
+            above.push(id);
+            up = self.nodes[id].parent;
+        }
+        hits.iter().enumerate().filter(|(i, id)| *i >= at || above.contains(id)).map(|(_, id)| *id).collect()
+    }
+
     /// `to_window` maps this node's parent's local space to window space. We carry a
     /// full affine (not just an offset) so a transformed ancestor inverts correctly:
     /// the window `point` is mapped into each node's own local space before the

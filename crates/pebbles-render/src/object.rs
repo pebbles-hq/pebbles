@@ -28,6 +28,10 @@ pub enum HitBehavior {
     /// stops here (nothing painted behind it at this point receives the event).
     /// Its own ancestors still do — the event bubbles up as usual.
     Absorb,
+    /// Ordinary for presses and the wheel, but what is painted behind the object is not
+    /// under the pointer for hover and the cursor
+    /// ([`RenderTree::hover_test`](crate::RenderTree::hover_test)): an open popover.
+    BlockHover,
 }
 
 /// How an object shapes the accessibility (semantics) walk — the render-level backing

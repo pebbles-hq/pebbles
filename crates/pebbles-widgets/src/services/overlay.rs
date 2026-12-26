@@ -601,12 +601,15 @@ fn render_host(p: &Props) -> crate::widgets::Stack {
         // at that exact moment and inflates nothing instead of reading disposed
         // signals. (The filter above + the shell's frame gc_dead handle the other
         // two orderings.)
-        let panel = fit_in_window(guarded(entry.content, entry.alive.clone()), entry.left, entry.top, None);
+        // A row under the panel is not hovered through it (its tooltip showed over the panel).
+        let solid = |w| crate::widgets::block_hover(w).into_widget();
+        let panel =
+            fit_in_window(solid(guarded(entry.content, entry.alive.clone())), entry.left, entry.top, None);
         kids.push(scrim);
         kids.push(panel);
         if let Some(child) = &entry.child {
             kids.push(fit_in_window(
-                guarded(child.content.clone(), entry.alive.clone()),
+                solid(guarded(child.content.clone(), entry.alive.clone())),
                 child.left,
                 child.top,
                 None,

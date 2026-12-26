@@ -245,3 +245,43 @@ fn a_tooltip_does_not_rebuild_the_open_popover() {
     assert_eq!(BUILT.with(Cell::get), 1, "the popover lost its state to a tooltip");
     overlay::hide_overlay();
 }
+
+/// What lies under an open popover is not hovered through it (its tooltip and its hand cursor showed over the panel); beside the panel
+/// hovering goes on, as a menu bar needs to switch menus.
+#[test]
+fn what_lies_under_a_popover_is_not_hovered_through_it() {
+    use pebbles_widgets::GestureDetector;
+    use std::cell::Cell;
+    thread_local!(static IN: Cell<i32> = const { Cell::new(0) });
+    overlay::init();
+    pebbles_core::focus::init();
+    let (mut ui, mut env, window) = (Ui::new(), TextEnv::new(), Size::new(500.0, 400.0));
+    let page = GestureDetector::new(container().width(500.0).height(400.0).color(palette::WHITE))
+        .cursor(pebbles_render::Cursor::Pointer)
+        .on_hover_enter(|| IN.with(|i| i.set(i.get() + 1)))
+        .on_hover_exit(|| IN.with(|i| i.set(i.get() - 1)));
+    ui.mount_root(View::new(palette::WHITE, OverlayHost::wrap(page)).into_widget());
+    ui.layout(&mut env, window);
+    let mut frame = |ui: &mut Ui| {
+        ui.rebuild_if_dirty();
+        ui.layout(&mut env, window);
+    };
+    overlay::set_window_size(500.0, 400.0);
+    ui.dispatch_hover(Offset::new(60.0, 100.0));
+    assert_eq!(IN.with(Cell::get), 1);
+    overlay::show_overlay(
+        container().width(200.0).height(120.0).child(text("panel")).into_widget(),
+        20.0,
+        60.0,
+        200.0,
+        120.0,
+    );
+    frame(&mut ui);
+
+    ui.dispatch_hover(Offset::new(61.0, 100.0));
+    assert_eq!(IN.with(Cell::get), 0, "hovered through the panel");
+    assert!(ui.cursor_at(Offset::new(61.0, 100.0)).is_none(), "the cursor of what lies under it");
+    ui.dispatch_hover(Offset::new(400.0, 300.0));
+    assert_eq!(IN.with(Cell::get), 1, "beside the panel it is hovered as before");
+    overlay::hide_overlay();
+}

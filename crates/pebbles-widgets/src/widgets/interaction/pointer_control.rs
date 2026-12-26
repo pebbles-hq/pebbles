@@ -36,6 +36,11 @@ pub fn absorb_pointer(child: impl pebbles_core::IntoWidget) -> PointerControl {
     PointerControl { behavior: HitBehavior::Absorb, enabled: true, child: Some(child.into_widget()) }
 }
 
+/// `child` as ever, but nothing painted behind it is hovered through it (an open popover over a list of rows).
+pub(crate) fn block_hover(child: impl pebbles_core::IntoWidget) -> PointerControl {
+    PointerControl { behavior: HitBehavior::BlockHover, enabled: true, child: Some(child.into_widget()) }
+}
+
 impl PointerControl {
     /// When `false`, the barrier is inert and the subtree hit-tests normally
     /// (default `true`). Lets you toggle ignore/absorb reactively.
