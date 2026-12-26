@@ -300,15 +300,26 @@ impl FileTree {
     }
 }
 
+/// A directory-load filter: `(entry path, is_dir) -> keep`.
+pub(super) type KeepEntry = dyn Fn(&Path, bool) -> bool;
+
 /// Read a real directory into nodes: folders first, then files, both sorted
-/// by name (folders start unloaded — their children load on expand).
-pub(super) fn read_dir(path: &Path) -> std::io::Result<Vec<FsNode>> {
+/// by name (folders start unloaded — their children load on expand). Entries
+/// `keep` rejects are skipped.
+pub(super) fn read_dir(path: &Path, keep: Option<&KeepEntry>) -> std::io::Result<Vec<FsNode>> {
     let mut folders: Vec<FsNode> = Vec::new();
     let mut files: Vec<FsNode> = Vec::new();
     for entry in std::fs::read_dir(path)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().to_string();
         let ft = entry.file_type()?;
+        // The app's load filter (ignore rules: .git, target/, node_modules, ...).
+        if let Some(keep) = keep
+            && (ft.is_dir() || ft.is_file())
+            && !keep(&entry.path(), ft.is_dir())
+        {
+            continue;
+        }
         if ft.is_dir() {
             folders.push(FsNode {
                 id: 0,
@@ -331,8 +342,8 @@ pub(super) fn read_dir(path: &Path) -> std::io::Result<Vec<FsNode>> {
             });
         }
     }
-    folders.sort_by_key(|a| a.name.to_lowercase());
-    files.sort_by_key(|a| a.name.to_lowercase());
+    folders.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    files.sort_by(|a, b| natural_cmp(&a.name, &b.name));
     folders.extend(files);
     Ok(folders)
 }
@@ -396,4 +407,123 @@ pub(super) fn unique_name(base: &str, taken: &[&str]) -> String {
         }
         n += 1;
     }
+}
+
+/// Natural, case-insensitive name order (VS Code's default explorer sort):
+/// digit runs compare by value, so `file2` < `file10`; ties fall back to the
+/// raw name so the order is total.
+pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let mut na = String::new();
+                while let Some(&c) = x.peek().filter(|c| c.is_ascii_digit()) {
+                    na.push(c);
+                    x.next();
+                }
+                let mut nb = String::new();
+                while let Some(&d) = y.peek().filter(|d| d.is_ascii_digit()) {
+                    nb.push(d);
+                    y.next();
+                }
+                let (ta, tb) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
+                let ord = ta.len().cmp(&tb.len()).then_with(|| ta.cmp(tb));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(c), Some(d)) => {
+                let ord = c.to_lowercase().cmp(d.to_lowercase());
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+
+/// VS Code's paste name: `a.txt` → `a copy.txt` → `a copy 2.txt` …, unique
+/// against `taken` (unchanged when free).
+pub(super) fn copy_name(base: &str, taken: &[&str]) -> String {
+    if !taken.contains(&base) {
+        return base.to_string();
+    }
+    let (stem, ext) = match base.rfind('.') {
+        Some(i) if i > 0 => (&base[..i], &base[i..]),
+        _ => (base, ""),
+    };
+    let first = format!("{stem} copy{ext}");
+    if !taken.contains(&first.as_str()) {
+        return first;
+    }
+    let mut n = 2;
+    loop {
+        let c = format!("{stem} copy {n}{ext}");
+        if !taken.contains(&c.as_str()) {
+            return c;
+        }
+        n += 1;
+    }
+}
+
+/// Percent-encode a path for a `.trashinfo` `Path=` line (RFC 2396 path chars kept).
+pub(super) fn percent_encode_path(p: &Path) -> String {
+    let mut out = String::new();
+    for b in p.to_string_lossy().bytes() {
+        if b.is_ascii_alphanumeric() || b"/-_.~!$&'()*+,;=:@".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Now as `YYYY-MM-DDThh:mm:ss` (UTC — no timezone database here; the spec
+/// asks for local time, which only affects the trash's "deleted" column).
+pub(super) fn local_iso_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// VS Code's name rules for every `/`-separated segment: non-empty, not
+/// `.`/`..`, no NUL or backslash, no leading/trailing whitespace.
+pub(super) fn validate_segments(name: &str) -> Result<(), String> {
+    let name = name.trim_matches('/');
+    if name.is_empty() {
+        return Err("A file or folder name must be provided".into());
+    }
+    for seg in name.split('/').filter(|s| !s.is_empty()) {
+        if seg == "." || seg == ".." {
+            return Err(format!("'{seg}' is not a valid name"));
+        }
+        if seg.contains('\0') || seg.contains('\\') {
+            return Err(format!("'{seg}' contains an invalid character"));
+        }
+        if seg.trim() != seg {
+            return Err("Leading or trailing whitespace is not allowed".into());
+        }
+    }
+    Ok(())
 }

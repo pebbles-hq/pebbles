@@ -1,0 +1,13 @@
+RenderView @0,0 300x160
+  RenderDecoratedBox @0,0 300x160
+    RenderPadding @0,0 300x160
+      RenderFlex @20,16 260x128
+        RenderParagraph @20,16 53x16
+        RenderConstrainedBox @20,32 0x4
+        RenderParagraph @20,36 112x34
+        RenderConstrainedBox @20,69 0x8
+        RenderFlex @20,77 154x16
+          RenderIcon @20,78 14x14
+          RenderParagraph @34,77 38x16
+          RenderConstrainedBox @72,85 6x0
+          RenderParagraph @78,77 96x16

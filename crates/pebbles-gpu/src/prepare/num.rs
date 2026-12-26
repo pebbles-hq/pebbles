@@ -10,6 +10,12 @@ pub(crate) fn to_f32(v: f64) -> Option<f32> {
     f.is_finite().then_some(f)
 }
 
+/// f64 → f32 narrowing with NO repair (NaN stays NaN, overflow becomes ±inf): for values that
+/// must reach a validator such as lyon unchanged.
+pub(crate) fn narrow_f32(v: f64) -> f32 {
+    v as f32
+}
+
 /// Floor into `0..=max`; `None` for NaN.
 pub(crate) fn floor_px(v: f64, max: u32) -> Option<u32> {
     if v.is_nan() {
@@ -35,4 +41,20 @@ pub(crate) fn index_u32(len: usize) -> u32 {
 pub(crate) fn to_u32_round(v: f32) -> Option<u32> {
     let r = v.round();
     (r.is_finite() && r >= 0.0 && r <= u32::MAX as f32).then_some(r as u32)
+}
+
+/// Non-negative f64 → u64, saturating (NaN and negatives → 0, +inf → `u64::MAX`).
+pub(crate) fn to_u64_sat(v: f64) -> u64 {
+    if v.is_nan() || v <= 0.0 {
+        0
+    } else if v >= 18_446_744_073_709_551_615.0 {
+        u64::MAX
+    } else {
+        v as u64
+    }
+}
+
+/// f64 → i32, rounded toward zero and saturated (NaN → 0); for already-integral pixel values.
+pub(crate) fn to_i32_sat(v: f64) -> i32 {
+    if v.is_nan() { 0 } else { v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32 }
 }

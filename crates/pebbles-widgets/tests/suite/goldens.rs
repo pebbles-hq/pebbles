@@ -3,7 +3,7 @@
 //! indented by depth — diffed against a committed golden. Catches "wrong widget
 //! painted / missing nodes / design language silently changed the geometry" without
 //! a GPU (structural + geometric, not pixels). The three `DesignLanguage` fixtures
-//! are the point: Compact (radius 0, dense padding) vs Tailwind vs Material produce
+//! are the point: Default (radius 0, dense padding) vs Tailwind vs Material produce
 //! visibly different geometry, so a token regression flips a golden.
 //!
 //! Regenerate after an intended layout change: `PEBBLES_UPDATE_GOLDENS=1 cargo test
@@ -14,7 +14,11 @@ use pebbles_foundation::{Size, palette};
 use pebbles_render::{RenderId, RenderTree, TextEnv};
 use pebbles_testing::draw_frame;
 use pebbles_widgets::theme::{DesignLanguage, Theme, set_design, set_theme};
-use pebbles_widgets::{OverlayHost, View, button, tabs, text};
+use pebbles_widgets::{
+    OverlayHost, RegionArea, TimelineTone, Trend, View, button, field, form, hyperlink, number_stepper,
+    rating, region, search_bar, segmented, stat, tabs, text, text_field, theme_switcher, timeline,
+    timeline_item,
+};
 
 /// A canonical string fingerprint of the laid-out render tree.
 fn fingerprint(tree: &RenderTree) -> String {
@@ -58,14 +62,10 @@ fn render_fingerprint<W: IntoWidget + 'static>(win: Size, root: fn() -> W) -> St
 /// Compare `actual` to `tests/suite/goldens/<name>.txt`, or write it when
 /// `PEBBLES_UPDATE_GOLDENS` is set.
 ///
-/// Baselined on Linux (the runner that also runs the full suite + coverage). Text
-/// shaping produces sub-pixel-different advances across OS font stacks, so the exact
-/// geometry only round-trips on the baseline platform; on Windows/macOS the assert is
-/// skipped (the structural/design-language signal is fully exercised on Linux).
+/// Deterministic on every OS: tests lay text out with the bundled fonts only
+/// (`TextEnv::new()` never scans system fonts, 03 §3.3.2), so the geometry round-trips
+/// on Linux, Windows and macOS alike. Regenerate on Linux.
 fn check_golden(name: &str, actual: &str) {
-    if !cfg!(target_os = "linux") && std::env::var("PEBBLES_UPDATE_GOLDENS").is_err() {
-        return;
-    }
     let dir = format!("{}/tests/suite/goldens", env!("CARGO_MANIFEST_DIR"));
     let path = format!("{dir}/{name}.txt");
     if std::env::var("PEBBLES_UPDATE_GOLDENS").is_ok() {
@@ -75,6 +75,8 @@ fn check_golden(name: &str, actual: &str) {
     }
     let expected = std::fs::read_to_string(&path)
         .unwrap_or_else(|_| panic!("missing golden {path} — regen with PEBBLES_UPDATE_GOLDENS=1"));
+    // A Windows checkout may turn the golden's line endings into CRLF.
+    let expected = expected.replace("\r\n", "\n");
     assert_eq!(
         actual.trim_end(),
         expected.trim_end(),
@@ -124,14 +126,14 @@ fn golden_dialog_over_overlay() {
 }
 
 // The design-language fixtures: the SAME button under each language must produce a
-// DIFFERENT golden (Compact is square + dense, Material is rounded + roomier), which
+// DIFFERENT golden (Default is square + dense, Material is rounded + roomier), which
 // is what makes a token regression cheap to catch.
 
 #[test]
-fn golden_design_compact() {
+fn golden_design_default() {
     set_theme(Theme::light());
-    set_design(DesignLanguage::Compact);
-    check_golden("design_compact", &render_fingerprint(Size::new(200.0, 80.0), a_button));
+    set_design(DesignLanguage::Default);
+    check_golden("design_default", &render_fingerprint(Size::new(200.0, 80.0), a_button));
 }
 
 #[test]
@@ -146,4 +148,86 @@ fn golden_design_material() {
     set_theme(Theme::light());
     set_design(DesignLanguage::Material);
     check_golden("design_material", &render_fingerprint(Size::new(200.0, 80.0), a_button));
+}
+
+// WTB5 components (Rating, NumberStepper, Stat, ThemeSwitcher, Segmented, Form, Region).
+fn wtb5(name: &str, win: Size, root: fn() -> pebbles_core::AnyWidget) {
+    set_theme(Theme::light());
+    check_golden(name, &render_fingerprint(win, root));
+}
+
+#[test]
+fn golden_wtb5_rating() {
+    wtb5("wtb5_rating", Size::new(200.0, 60.0), || rating(3.5).allow_half(true).into_widget());
+}
+
+#[test]
+fn golden_wtb5_number_stepper() {
+    wtb5("wtb5_number_stepper", Size::new(300.0, 120.0), || {
+        number_stepper(4.0).label("Quantity").helper("Max 10").into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_stat() {
+    wtb5("wtb5_stat", Size::new(300.0, 160.0), || {
+        stat("Revenue", "$12,400").delta("12.5%").trend(Trend::Up).helper("from last month").into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_theme_switcher() {
+    wtb5("wtb5_theme_switcher", Size::new(300.0, 80.0), || theme_switcher().into_widget());
+}
+
+#[test]
+fn golden_wtb5_segmented() {
+    wtb5("wtb5_segmented", Size::new(300.0, 80.0), || {
+        segmented(["Day", "Week", "Month"]).value("Week").into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_form() {
+    wtb5("wtb5_form", Size::new(400.0, 260.0), || {
+        form()
+            .field("email", field(text_field()).label("Email").description("We never share it."))
+            .cancel_label("Cancel")
+            .into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb5_region() {
+    wtb5("wtb5_region", Size::new(300.0, 100.0), || {
+        region(RegionArea::Header).child(text("Orders")).into_widget()
+    });
+}
+
+// WTB1 to WTB4 components (Link, SearchBar, Timeline).
+#[test]
+fn golden_wtb14_link() {
+    wtb5("wtb14_link", Size::new(200.0, 40.0), || hyperlink("Terms of service").into_widget());
+}
+
+#[test]
+fn golden_wtb14_search_bar() {
+    wtb5("wtb14_search_bar", Size::new(320.0, 60.0), || {
+        search_bar().placeholder("Search orders").width(300.0).into_widget()
+    });
+}
+
+#[test]
+fn golden_wtb14_timeline() {
+    wtb5("wtb14_timeline", Size::new(360.0, 220.0), || {
+        timeline()
+            .item(
+                timeline_item("Order placed")
+                    .time("Mar 4")
+                    .description("Card payment accepted.")
+                    .tone(TimelineTone::Success),
+            )
+            .item(timeline_item("Shipped").time("Mar 6"))
+            .into_widget()
+    });
 }

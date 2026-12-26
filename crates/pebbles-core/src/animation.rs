@@ -131,7 +131,7 @@ fn ease_out_cubic(t: f64) -> f64 {
 
 /// An easing curve mapping linear progress `0..=1` onto eased progress.
 /// Flutter's `Curves` vocabulary, the subset every UI actually needs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Curve {
     /// Slow at both ends, fast in the middle (the default when unspecified).
     #[default]
@@ -144,6 +144,42 @@ pub enum Curve {
     EaseOut,
     /// Ease-out with a cubic shape (the house default for tweens).
     EaseOutCubic,
+    /// CSS `cubic-bezier(x1, y1, x2, y2)`; x values are clamped to `0..=1`.
+    CubicBezier(f64, f64, f64, f64),
+    /// CSS `steps(n, pos)`: `n` equal jumps (`n` >= 1).
+    Steps(u32, StepPos),
+}
+
+/// Where the jump happens in a [`Curve::Steps`] interval (CSS `jump-*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepPos {
+    /// Jump at the start of each interval (`jump-start`).
+    Start,
+    /// Jump at the end of each interval (`jump-end`, the CSS default).
+    End,
+}
+
+/// Solve the CSS cubic-bezier easing at progress `x` (Newton, bisection fallback).
+fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    let (x1, x2) = (x1.clamp(0.0, 1.0), x2.clamp(0.0, 1.0));
+    let at = |a: f64, b: f64, t: f64| {
+        3.0 * a * (1.0 - t) * (1.0 - t) * t + 3.0 * b * (1.0 - t) * t * t + t * t * t
+    };
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    let mut t = x;
+    for _ in 0..40 {
+        let cx = at(x1, x2, t);
+        if (cx - x).abs() < 1e-7 {
+            break;
+        }
+        if cx < x {
+            lo = t
+        } else {
+            hi = t
+        }
+        t = (lo + hi) / 2.0;
+    }
+    at(y1, y2, t)
 }
 
 impl Curve {
@@ -162,6 +198,14 @@ impl Curve {
                 }
             }
             Curve::EaseOutCubic => ease_out_cubic(t),
+            Curve::CubicBezier(x1, y1, x2, y2) => cubic_bezier(x1, y1, x2, y2, t),
+            Curve::Steps(n, pos) => {
+                let n = n.max(1) as f64;
+                match pos {
+                    StepPos::End => (t * n).floor() / n,
+                    StepPos::Start => ((t * n).ceil() / n).min(1.0),
+                }
+            }
         }
     }
 }
@@ -226,22 +270,28 @@ pub fn animate_spring(value: Signal<f64>, to: f64, spring: Spring) {
     });
 }
 
-/// Whether any animation (tween, loop, or pending timeout) is currently running (the
-/// shell polls this to decide whether to schedule another frame).
+/// Whether any animation (tween, spring or loop) is currently running (the shell polls
+/// this to decide whether to schedule another frame).
+///
+/// Pending timeouts do **not** count: a timer is not an animation, and counting it made an
+/// idle app redraw every frame for the timer's whole delay. The shell instead sleeps until
+/// [`next_deadline`] and draws one frame when the timer is due (Flutter's `Timer` likewise
+/// doesn't schedule frames).
 pub fn active() -> bool {
-    TRACKS.with(|t| !t.borrow().is_empty())
-        || LOOPS.with(|l| !l.borrow().is_empty())
-        || TIMEOUTS.with(|t| !t.borrow().is_empty())
+    TRACKS.with(|t| !t.borrow().is_empty()) || LOOPS.with(|l| !l.borrow().is_empty())
 }
 
-/// Number of live loops (debug-only).
-#[cfg(debug_assertions)]
+/// Whether any timeout is pending (fired or not yet anchored).
+pub fn has_pending_timeouts() -> bool {
+    TIMEOUTS.with(|t| !t.borrow().is_empty())
+}
+
+/// Number of live loops.
 pub fn census_loops() -> usize {
     LOOPS.with(|l| l.borrow().len())
 }
 
-/// Number of pending timeouts (debug-only).
-#[cfg(debug_assertions)]
+/// Number of pending timeouts.
 pub fn census_timeouts() -> usize {
     TIMEOUTS.with(|t| t.borrow().len())
 }
@@ -293,8 +343,17 @@ pub fn clear_timeout(id: u64) {
 /// timeouts, if any. The shell uses this to wake a waiting event loop exactly
 /// when the next timer is due — otherwise hover timers (tooltips, hover cards)
 /// would sleep until the next unrelated event.
+///
+/// Not-yet-anchored timeouts are anchored at `now` here, so the deadline doesn't recede on
+/// every call while no frame runs (timers no longer keep frames coming; see [`active`]).
 pub fn next_deadline(now: f64) -> Option<f64> {
-    TIMEOUTS.with(|t| t.borrow().values().map(|to| to.at.unwrap_or(now + to.delay)).min_by(f64::total_cmp))
+    TIMEOUTS.with(|t| {
+        t.borrow_mut()
+            .values_mut()
+            .filter(|to| to.guard.is_none_or(|g| g.alive()))
+            .map(|to| *to.at.get_or_insert(now + to.delay))
+            .min_by(f64::total_cmp)
+    })
 }
 
 /// A component hook: returns a value that cycles `0.0..1.0` every `period` seconds,
@@ -337,6 +396,73 @@ pub fn create_loop_while(active: bool, period: f64) -> Signal<f64> {
         });
     });
     value
+}
+
+/// A timer-driven on/off blinker (a text caret): see [`create_blink`]. `Copy`, so event
+/// handlers and effects can hold it.
+#[derive(Clone, Copy)]
+pub struct Blink {
+    on: Signal<bool>,
+    half: f64,
+}
+
+impl Blink {
+    /// Whether the blinker is in its visible half now. Subscribes the reader, which then
+    /// re-renders once per half-period — not every frame.
+    pub fn visible(&self) -> bool {
+        self.on.get()
+    }
+
+    /// Show solid again and restart the countdown (an edit or a caret move: the caret
+    /// stays visible while you work, as in Flutter and VS Code).
+    pub fn restart(&self) {
+        self.on.set_if_changed(true);
+        if has_timeout(self.key()) {
+            schedule_blink(*self);
+        }
+    }
+
+    fn key(&self) -> u64 {
+        BLINK_KEY_BASE ^ self.on.raw_id()
+    }
+}
+
+/// Timer keys for blinkers (disjoint from caller `set_timeout` ids in practice).
+const BLINK_KEY_BASE: u64 = 0xB11C_0000_0000_0000;
+
+fn schedule_blink(b: Blink) {
+    set_timeout(b.key(), b.half, move || {
+        if b.on.alive() {
+            b.on.set(!b.on.peek());
+            schedule_blink(b);
+        }
+    });
+}
+
+/// Whether a [`set_timeout`] with this `id` is pending.
+pub fn has_timeout(id: u64) -> bool {
+    TIMEOUTS.with(|t| t.borrow().contains_key(&id))
+}
+
+/// A component hook: a discrete blinker that toggles every `half_period` seconds while
+/// `active` (a focused text field's caret). Driven by a timer, NOT an animation loop: the
+/// shell sleeps between toggles and draws one frame per toggle (Flutter's caret uses a
+/// `Timer` with a 500 ms half-period the same way), where a [`create_loop_while`] phase
+/// pins the frame loop at the display rate for as long as the field is focused.
+pub fn create_blink(active: bool, half_period: f64) -> Blink {
+    let on = create_signal(true);
+    let b = Blink { on, half: half_period.max(0.05) };
+    let key = b.key();
+    if active {
+        if !has_timeout(key) {
+            schedule_blink(b);
+        }
+    } else if has_timeout(key) {
+        clear_timeout(key);
+        on.set_untracked(true);
+    }
+    crate::reactive::create_cleanup(move || clear_timeout(key));
+    b
 }
 
 /// Advance all animations to `now` (monotonic seconds). Returns whether any remain
@@ -424,8 +550,17 @@ pub fn tick(now: f64) -> bool {
     for f in &due {
         f();
     }
-    let timing_out = TIMEOUTS.with(|t| !t.borrow().is_empty());
-    tweening || looping || timing_out
+    // A timer an action just (re)armed started NOW, not at the next frame — a repeating
+    // timer (a caret blink) must not drift by the idle gap until something else draws.
+    if !due.is_empty() {
+        TIMEOUTS.with(|t| {
+            for to in t.borrow_mut().values_mut() {
+                to.at.get_or_insert(now + to.delay);
+            }
+        });
+    }
+    // Pending timeouts don't keep the driver hot (see `active`).
+    tweening || looping
 }
 
 /// Reset the driver (used when tearing down between apps/tests).
@@ -512,6 +647,19 @@ mod tests {
     }
 
     #[test]
+    fn bezier_and_steps_curves() {
+        let ease = Curve::CubicBezier(0.25, 0.1, 0.25, 1.0);
+        assert!(ease.apply(0.0).abs() < 1e-6 && (ease.apply(1.0) - 1.0).abs() < 1e-6);
+        // CSS `ease` at x=0.5 is ~0.8024.
+        assert!((ease.apply(0.5) - 0.8024).abs() < 1e-3);
+        assert!((Curve::CubicBezier(0.0, 0.0, 1.0, 1.0).apply(0.3) - 0.3).abs() < 1e-5);
+        assert_eq!(Curve::Steps(4, StepPos::End).apply(0.3), 0.25);
+        assert_eq!(Curve::Steps(4, StepPos::End).apply(1.0), 1.0);
+        assert_eq!(Curve::Steps(4, StepPos::Start).apply(0.3), 0.5);
+        assert_eq!(Curve::Steps(4, StepPos::Start).apply(0.0), 0.0);
+    }
+
+    #[test]
     fn spring_settles_at_its_target() {
         reset();
         let s = create_signal(0.0);
@@ -542,5 +690,36 @@ mod tests {
         now += 1.0 / 60.0;
         tick(now);
         assert!(s.peek() >= mid, "retarget keeps forward motion");
+    }
+
+    #[test]
+    fn pending_timeout_is_not_animation_and_draws_no_frames_until_due() {
+        // Regression: a pending 2 s timeout kept `active()` true, so an idle shell
+        // redrew every frame. Model the shell loop: draw a frame only while `active()`
+        // or when `next_deadline` is due; otherwise sleep until the deadline.
+        reset();
+        let fired = Rc::new(Cell::new(0));
+        let f = fired.clone();
+        set_timeout(42, 2.0, move || f.set(f.get() + 1));
+        assert!(!active(), "a timer is not an animation");
+        assert!(has_pending_timeouts());
+        // The shell's `about_to_wait` right after the registering event anchors it.
+        assert_eq!(next_deadline(0.0), Some(2.0));
+        let mut frames = 0;
+        let mut now = 0.0;
+        while now < 1.99 {
+            now += 1.0 / 60.0;
+            let due = next_deadline(now).is_some_and(|at| at <= now);
+            if active() || due {
+                frames += 1;
+                tick(now);
+            }
+        }
+        assert_eq!(frames, 0, "idle app draws no frames while a timer is pending");
+        assert_eq!(next_deadline(now), Some(2.0), "deadline anchored at registration, not receding");
+        assert_eq!(fired.get(), 0);
+        assert!(!tick(2.0), "firing the timer leaves the driver idle");
+        assert_eq!(fired.get(), 1);
+        assert!(!has_pending_timeouts());
     }
 }

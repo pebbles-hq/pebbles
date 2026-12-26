@@ -59,15 +59,19 @@ fn layout_intrinsic(cx: &mut LayoutCx<'_>, constraints: BoxConstraints, axis: Ax
         Axis::Vertical => constraints.has_tight_height(),
     };
     let extent = if tight {
-        match axis {
-            Axis::Horizontal => constraints.max_width,
-            Axis::Vertical => constraints.max_height,
-        }
-    } else {
-        cx.child_intrinsic(child, axis, cross_extent).unwrap_or(match axis {
+        Some(match axis {
             Axis::Horizontal => constraints.max_width,
             Axis::Vertical => constraints.max_height,
         })
+    } else {
+        cx.child_intrinsic(child, axis, cross_extent)
+    };
+    // A child that cannot report an intrinsic extent (a wrap, a canvas...) is sized by the box protocol, as a bare child would be:
+    // tightening an unbounded axis to its limit instead collapsed it to nothing while the child still painted its full size.
+    let Some(extent) = extent.filter(|e| e.is_finite()) else {
+        let size = cx.layout_child(child, constraints);
+        cx.set_child_offset(child, Offset::ZERO);
+        return size;
     };
     let child_constraints = match axis {
         Axis::Horizontal => BoxConstraints {
@@ -89,6 +93,12 @@ fn layout_intrinsic(cx: &mut LayoutCx<'_>, constraints: BoxConstraints, axis: Ax
 }
 
 impl RenderObject for RenderIntrinsicWidth {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(&self, cx: &mut crate::tree::IntrinsicCx<'_>, axis: Axis, cross_extent: f64) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         layout_intrinsic(cx, constraints, Axis::Horizontal)
     }
@@ -105,6 +115,12 @@ impl RenderObject for RenderIntrinsicWidth {
 }
 
 impl RenderObject for RenderIntrinsicHeight {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(&self, cx: &mut crate::tree::IntrinsicCx<'_>, axis: Axis, cross_extent: f64) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         layout_intrinsic(cx, constraints, Axis::Vertical)
     }

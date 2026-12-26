@@ -12,7 +12,7 @@ Platform runtime status (see [README](README.md#platform-support) for detail):
 **Linux** is the primary target — built, tested and **run daily**. **macOS · Windows**
 build and pass the **headless** suites in CI on `macos-latest`/`windows-latest`, but
 they are **not run in a window** there, so interactive polish is unverified (visual/input
-reports welcome). **Web** runs (`pebbles run -d web`, WebGPU browsers). The marks below
+reports welcome). **Web** runs (`pebbles run -d web`, WebGPU browsers with a WebGL2 fallback). The marks below
 describe the *coded* support, runtime-verified on desktop + web.
 
 ---
@@ -25,7 +25,7 @@ there is no per-platform widget set. That includes:
 - All layout & primitives, every input/display/feedback/navigation component, the
   full theme + styling system.
 - The reactive runtime (signals, effects, memos, resources), animations, timers.
-- GPU rendering (Vello), scrolling & fling physics.
+- GPU rendering (`pebbles-gpu` on wgpu), scrolling & fling physics.
 - **Pointer input** — mouse and trackpad, including trackpad gestures.
 - Text shaping, rich text, bidi/RTL, and in-field IME/composition.
 
@@ -83,7 +83,12 @@ that touch the OS in a platform-specific way have restrictions:
    Space Grotesk, Lora, plus any you register with `App::font`) **and** the bundled
    **Tabler** icon set (~5100 outline `tabler::*` + ~1050 filled `tabler::filled::*`,
    which replaced the previous Lucide set) are compiled in and render on every platform.
-   Only *system-font discovery* is desktop-only for now. **Icon binary-size footgun:**
+   Only *system-font discovery* is desktop-only. **Web text:** the web renders the bundled
+   families (plus `App::font`) only; the CSS generics `"monospace"`, `"serif"` and
+   `"sans-serif"` (and `system-ui`, `ui-monospace`, …) resolve to JetBrains Mono, Lora and
+   Inter on every platform, and scripts the bundled fonts don't cover (Hebrew, Arabic, CJK,
+   emoji) need a covering font registered with `App::font`. The text locale comes from
+   `navigator.language`. **Icon binary-size footgun:**
    naming a glyph by its `const` (`tabler::CAMERA`) lets the linker drop every icon you
    don't reference; calling `tabler::by_name` or iterating `tabler::ALL` links the whole
    ~6,184-glyph table into the binary (the lookup can reach any of them), so use `by_name`
@@ -191,9 +196,27 @@ rustdoc, so the restriction is visible at the call site too:
 `window()`, `App::menu`, `register_global_hotkey`, `pick_folder`,
 `ImageView::network`. Run `cargo doc --open` to browse them.
 
+## GPU requirements
+
+Pebbles renders through [wgpu](https://wgpu.rs). Each OS has a hardware path and, where one
+exists, a software fallback.
+
+| OS | Runtime requirements | Software fallback | Overrides |
+|---|---|---|---|
+| Windows 10/11 | a DX12-capable driver (WARP is always present) | `PEBBLES_CPU_RENDER=1` → WARP | `WGPU_BACKEND`, `PEBBLES_CPU_RENDER`, `WGPU_POWER_PREF` |
+| macOS | a Metal-capable Mac | none | `WGPU_POWER_PREF` |
+| Linux | `libvulkan.so.1` + a Vulkan driver (Mesa radv/anv, NVIDIA), **or** `libEGL.so.1` + GLES 3.0 (Mesa) | `PEBBLES_CPU_RENDER=1` → lavapipe (`mesa-vulkan-drivers`) or llvmpipe (`libgl1-mesa-dri` + `libegl-mesa0`) | `WGPU_BACKEND`, `PEBBLES_CPU_RENDER`, `WGPU_POWER_PREF` |
+| Web | a WebGPU or WebGL2 browser | n/a | — |
+
+Debian/Ubuntu packages: `libvulkan1 mesa-vulkan-drivers` (Vulkan) · `libegl1 libegl-mesa0
+libgl1-mesa-dri` (GL fallback) · `vulkan-tools` (`vulkaninfo`) · `mesa-utils-bin` or
+`mesa-utils` (`eglinfo`, used by `pebbles doctor`).
+
 ## Troubleshooting the web build
 
-**Blank white page.** Pebbles' default renderer (Vello Hybrid) is **WebGPU-only** — no WebGL2 fallback is compiled into it — so the browser must provide a WebGPU adapter. A blank canvas almost always means it could not, so enable it:
+**Blank white page.** Pebbles renders with WebGPU when the browser offers it and falls back to
+WebGL2 otherwise, so any current browser should draw. The console's `GPU:` line names the
+backend in use. For WebGPU speed (or if WebGL2 is also unavailable), enable WebGPU:
 
 - **Chrome/Edge:** `chrome://flags` → **Unsafe WebGPU Support** = Enabled; on
   **Linux** also enable **Vulkan** — then relaunch. Verify at `chrome://gpu`
@@ -202,7 +225,7 @@ rustdoc, so the restriction is visible at the call site too:
 - **Firefox:** `about:config` → `dom.webgpu.enabled = true` (Nightly / recent).
 - **Safari:** 26+ ships WebGPU on by default.
 
-If WebGPU is on and it is still blank, open DevTools → Console: Pebbles installs a
+If it is still blank, open DevTools → Console: Pebbles installs a
 panic hook, so a Rust panic prints there with a readable message.
 
 **Slow first load.** The dev (debug) wasm is large; `pebbles run -d web --release`

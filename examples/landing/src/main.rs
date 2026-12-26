@@ -1,7 +1,7 @@
 //! **Pebbles Atelier** — a demo storefront landing page, built to show Pebbles can
 //! carry a real, image-heavy marketing site: a sliding hero over photography, glass
 //! chrome, shop-by-category tiles, a product grid, a lifestyle split and a newsletter
-//! card on a gradient — all GPU-rendered with Vello.
+//! card on a gradient — all GPU-rendered with wgpu.
 
 mod data;
 mod sections;
@@ -37,6 +37,7 @@ mod tests {
     use super::*;
     use pebbles_testing::Harness;
 
+    #[cfg(debug_assertions)] // element counts are debug-only (pebbles-testing)
     /// The whole page mounts and produces substantial content (all the image-heavy
     /// sections render, not just a blank frame).
     #[test]

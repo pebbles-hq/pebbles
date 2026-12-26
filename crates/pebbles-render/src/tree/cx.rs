@@ -17,6 +17,12 @@ pub struct LayoutCx<'a> {
 }
 
 impl LayoutCx<'_> {
+    /// A waker for the object being laid out: pushing its id marks it for layout at the
+    /// tree's next `layout()` (a scroll view's controller uses it for `scroll_to`).
+    pub(crate) fn layout_waker(&self) -> (std::rc::Rc<std::cell::RefCell<Vec<RenderId>>>, RenderId) {
+        (self.tree.scroll_wake.clone(), self.current)
+    }
+
     /// The children of the object currently being laid out, in paint order.
     pub fn children(&self) -> SmallVec<[RenderId; 4]> {
         self.tree.nodes[self.current].children.clone()
@@ -42,6 +48,9 @@ impl LayoutCx<'_> {
             }
         }
         crate::stats::bump_layout();
+        // Layout runs top-down, so every boundary enclosing this node ran too: dropping
+        // this node's retained layer covers any size/offset change below it.
+        self.tree.nodes[child].layer_valid.set(false);
         // Clear any parent-applied transform; a parent that wants one re-sets it with
         // `set_child_transform` after this call (so stale transforms never linger).
         self.tree.nodes[child].layout_transform = None;
@@ -52,8 +61,8 @@ impl LayoutCx<'_> {
         };
         // A non-finite (∞/NaN) size is always a bug — a widget filled an unbounded
         // constraint (e.g. a fill/stretch inside a scroll view) or divided by zero.
-        // It would become a NaN path coordinate that corrupts the GPU glyph atlas
-        // and hard-panics vello's CPU renderer, so clamp it here at the one
+        // It would become a NaN path coordinate the renderer has to drop, so clamp it
+        // here at the one
         // chokepoint every child size passes through. The clamp target is the
         // finite max constraint, else 0.
         let clean = sanitize_size(size, constraints);
@@ -86,10 +95,42 @@ impl LayoutCx<'_> {
     /// axis. The intrinsic-objects ([`crate::objects::RenderIntrinsicWidth`]) drive layout from
     /// this; ordinary parents rarely need it.
     pub fn child_intrinsic(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure_child(child, axis, cross_extent, false, false)
+    }
+
+    /// Like [`child_intrinsic`](Self::child_intrinsic) but CSS max-content (Flutter's `getMaxIntrinsicWidth`): the size the
+    /// child takes when nothing makes it smaller. A text's width is its longest line unwrapped, and its height at
+    /// `cross_extent` counts `max_lines`; a wrap puts everything on one line.
+    pub fn child_max_content(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure_child(child, axis, cross_extent, false, true)
+    }
+
+    /// Like [`child_intrinsic`](Self::child_intrinsic) but CSS min-content: the smallest size the
+    /// child can take without its content overflowing (a flex item's `min-width: auto` floor).
+    /// A fixed-size box with no content is 0, and clipping text (ellipsis) is 0.
+    pub fn child_min_content(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure_child(child, axis, cross_extent, true, false)
+    }
+
+    fn measure_child(
+        &mut self,
+        child: RenderId,
+        axis: Axis,
+        cross_extent: f64,
+        min_content: bool,
+        max_content: bool,
+    ) -> Option<f64> {
         let object =
             self.tree.nodes[child].object.take().expect("child object present during intrinsic measurement");
         let result = {
-            let mut cx = IntrinsicCx { tree: &mut *self.tree, current: child, text: &mut *self.text };
+            let mut cx = IntrinsicCx {
+                tree: &mut *self.tree,
+                current: child,
+                text: &mut *self.text,
+                min_content,
+                max_content,
+                clips: min_content,
+            };
             object.intrinsic(&mut cx, axis, cross_extent)
         };
         let node = &mut self.tree.nodes[child];
@@ -125,14 +166,20 @@ impl LayoutCx<'_> {
     /// [`RenderObject::baseline`].
     pub fn child_baseline(&mut self, child: RenderId) -> Option<f64> {
         let offset = self.tree.nodes[child].offset;
+        self.child_own_baseline(child).map(|b| b + offset.y)
+    }
+
+    /// `child`'s baseline in its own space (no parent offset). A parent that has not
+    /// placed the child yet this pass (flex, `Baseline`) must use this: the stored
+    /// offset is still the previous pass's.
+    pub fn child_own_baseline(&mut self, child: RenderId) -> Option<f64> {
         let object = self.tree.nodes[child].object.take().expect("child object present");
         let result = {
             let mut cx = LayoutCx { tree: &mut *self.tree, current: child, text: &mut *self.text };
             object.baseline(&mut cx)
         };
-        let node = &mut self.tree.nodes[child];
-        node.object = Some(object);
-        result.map(|b| b + offset.y)
+        self.tree.nodes[child].object = Some(object);
+        result
     }
 }
 
@@ -144,6 +191,14 @@ pub struct IntrinsicCx<'a> {
     pub(super) current: RenderId,
     /// Font/layout contexts for text render objects.
     pub text: &'a mut TextEnv,
+    /// Set while a flex measures a CSS min-content floor (see [`LayoutCx::child_min_content`]).
+    pub min_content: bool,
+    /// Set while a parent measures CSS max-content (see [`LayoutCx::child_max_content`]).
+    pub max_content: bool,
+    /// With `min_content`: whether this object may itself clip (CSS `overflow: hidden`, so ellipsis text
+    /// floors at 0). A flex/wrap clears it for its children: clipping text inside a container still
+    /// contributes its nowrap width to the container's min-content.
+    pub clips: bool,
 }
 
 impl IntrinsicCx<'_> {
@@ -152,13 +207,35 @@ impl IntrinsicCx<'_> {
         self.tree.nodes[self.current].children.clone()
     }
 
+    /// The parent data a flex gave `child`, so a flex can tell its shrinkable items apart while measuring.
+    pub fn child_parent_data<T: 'static>(&self, child: RenderId) -> Option<&T> {
+        self.tree.nodes[child].parent_data.as_ref().and_then(|d| d.downcast_ref::<T>())
+    }
+
     /// Ask `child` for its intrinsic extent on `axis`, given `cross_extent` fixed
     /// on the perpendicular axis (infinite when unconstrained). `None` when the
     /// child has no intrinsic notion.
     pub fn child_intrinsic(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure(child, axis, cross_extent, false)
+    }
+
+    /// [`child_intrinsic`](Self::child_intrinsic) for a container that sums or maxes its children: they
+    /// no longer count as the clipping item themselves (see [`clips`](Self::clips)).
+    pub fn child_intrinsic_nested(&mut self, child: RenderId, axis: Axis, cross_extent: f64) -> Option<f64> {
+        self.measure(child, axis, cross_extent, true)
+    }
+
+    fn measure(&mut self, child: RenderId, axis: Axis, cross_extent: f64, nested: bool) -> Option<f64> {
         let object = self.tree.nodes[child].object.take().expect("child object present during intrinsics");
         let result = {
-            let mut cx = IntrinsicCx { tree: &mut *self.tree, current: child, text: &mut *self.text };
+            let mut cx = IntrinsicCx {
+                tree: &mut *self.tree,
+                current: child,
+                text: &mut *self.text,
+                min_content: self.min_content,
+                max_content: self.max_content,
+                clips: self.clips && !nested,
+            };
             object.intrinsic(&mut cx, axis, cross_extent)
         };
         let node = &mut self.tree.nodes[child];
@@ -187,6 +264,13 @@ pub struct PaintCx<'a> {
     pub(super) visible: Rect,
     /// Corrective-relayout requests (see [`RenderTree::paint`]).
     pub(super) relayout: &'a std::cell::RefCell<SmallVec<[RenderId; 2]>>,
+    /// Set when something painted into the current recording is volatile
+    /// ([`RenderObject::paint_is_volatile`]): the enclosing repaint boundaries must not
+    /// keep their layer.
+    pub(super) volatile: &'a std::cell::Cell<bool>,
+    /// Window-space position of the current recording's origin: a retained layer records
+    /// at its LOCAL origin, so paint offsets inside it are relative to this.
+    pub(super) origin: Offset,
 }
 impl PaintCx<'_> {
     /// The size of the object currently painting (computed during layout).
@@ -224,9 +308,70 @@ impl PaintCx<'_> {
     /// parent); a pure-translation transform folds into the offset with no
     /// sub-scene cost.
     pub fn paint_child(&mut self, child: RenderId, absolute_offset: Offset) {
+        self.paint_child_impl(child, absolute_offset, false);
+    }
+
+    /// Like [`paint_child`](Self::paint_child), but treats `child` as a repaint boundary
+    /// whatever its object says (scroll viewports retain their content this way).
+    pub fn paint_child_as_boundary(&mut self, child: RenderId, absolute_offset: Offset) {
+        self.paint_child_impl(child, absolute_offset, true);
+    }
+
+    /// [`paint_child_clipped`](Self::paint_child_clipped) with `child` as a repaint
+    /// boundary (see [`paint_child_as_boundary`](Self::paint_child_as_boundary)).
+    pub fn paint_child_clipped_as_boundary(&mut self, child: RenderId, absolute_offset: Offset, clip: Rect) {
+        let saved = self.visible;
+        self.visible = Rect::new(
+            saved.x0.max(clip.x0),
+            saved.y0.max(clip.y0),
+            saved.x1.min(clip.x1),
+            saved.y1.min(clip.y1),
+        );
+        self.paint_child_impl(child, absolute_offset, true);
+        self.visible = saved;
+    }
+
+    /// The window-space position of `offset` (a paint offset handed to this object): paint
+    /// inside a retained layer is recorded relative to the layer's origin. Only for side
+    /// channels that need window coordinates (the IME caret); never for drawing.
+    pub fn window_offset(&self, offset: Offset) -> Offset {
+        self.origin + offset
+    }
+
+    fn paint_child_impl(&mut self, child: RenderId, absolute_offset: Offset, force_boundary: bool) {
         let node = &self.tree.nodes[child];
         let Some(object) = node.object.as_deref() else { return };
+        let boundary = force_boundary
+            || object.is_repaint_boundary()
+            || (object.is_container_repaint_boundary() && !node.children.is_empty());
+        if object.paint_is_volatile() {
+            self.volatile.set(true);
+        }
         let local = node.paint_rect;
+        if let Some(h) = object.projection(node.size) {
+            // 09 §10.7 (L66): the subtree paints in local space into a projected layer.
+            crate::stats::bump_painted();
+            let placed = h.then(&crate::paint::Projective::from_affine(Affine::translate((
+                absolute_offset.x,
+                absolute_offset.y,
+            ))));
+            let mut sub_scene = crate::paint::scene();
+            let mut sub = PaintCx {
+                scene: crate::paint::Painter::new(&mut sub_scene),
+                text: &mut *self.text,
+                tree: self.tree,
+                current: child,
+                visible: Rect::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY),
+                relayout: self.relayout,
+                volatile: self.volatile,
+                origin: self.origin,
+            };
+            object.paint(&mut sub, Offset::ZERO);
+            self.scene.push_projected_layer(placed, local, None::<&Rect>);
+            self.scene.append(&sub_scene, None);
+            self.scene.pop_layer();
+            return;
+        }
         match node_transform(node) {
             // Pure translation: no sub-scene, no bbox math — fold into the offset.
             Some(t) if is_translation(t) => {
@@ -238,6 +383,10 @@ impl PaintCx<'_> {
                     return;
                 }
                 crate::stats::bump_painted();
+                if boundary {
+                    self.paint_layer(child, object, at);
+                    return;
+                }
                 let mut sub = PaintCx {
                     scene: self.scene.reborrow(),
                     text: &mut *self.text,
@@ -245,6 +394,8 @@ impl PaintCx<'_> {
                     current: child,
                     visible: self.visible,
                     relayout: self.relayout,
+                    volatile: self.volatile,
+                    origin: self.origin,
                 };
                 object.paint(&mut sub, at);
             }
@@ -271,6 +422,8 @@ impl PaintCx<'_> {
                     current: child,
                     visible: local_visible,
                     relayout: self.relayout,
+                    volatile: self.volatile,
+                    origin: self.origin,
                 };
                 object.paint(&mut sub, Offset::ZERO);
                 self.scene.append(&sub_scene, Some(placement));
@@ -287,6 +440,10 @@ impl PaintCx<'_> {
                     return;
                 }
                 crate::stats::bump_painted();
+                if boundary {
+                    self.paint_layer(child, object, absolute_offset);
+                    return;
+                }
                 let mut sub = PaintCx {
                     scene: self.scene.reborrow(),
                     text: &mut *self.text,
@@ -294,6 +451,8 @@ impl PaintCx<'_> {
                     current: child,
                     visible: self.visible,
                     relayout: self.relayout,
+                    volatile: self.volatile,
+                    origin: self.origin,
                 };
                 object.paint(&mut sub, absolute_offset);
             }
@@ -316,20 +475,52 @@ impl PaintCx<'_> {
         self.visible = saved;
     }
 
-    /// Encode `child`'s subtree into `fragment` at the LOCAL origin with an
-    /// unbounded visible window. Repaint boundaries call this: fragments must be
-    /// viewport-INDEPENDENT so re-appending them at any scroll offset is sound.
-    pub fn encode_fragment(&mut self, child: RenderId, fragment: &mut crate::paint::Scene) {
-        fragment.reset();
-        let mut sub = PaintCx {
-            scene: crate::paint::Painter::new(fragment),
-            text: &mut *self.text,
-            tree: self.tree,
-            current: child,
-            visible: Rect::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY),
-            relayout: self.relayout,
-        };
-        sub.paint_child(child, Offset::ZERO);
+    /// Paint repaint boundary `child` at `at` through its retained layer: re-record the
+    /// layer (at the LOCAL origin, under the visible window mapped into local space) only
+    /// when it was invalidated or the window changed what culling would keep, then append
+    /// it as ONE `Op::Fragment` translated to `at`. A clean boundary re-appends the SAME
+    /// op list (`Arc`) frame after frame, which is what lets the renderer's damage tracking
+    /// skip it.
+    fn paint_layer(&mut self, child: RenderId, object: &dyn RenderObject, at: Offset) {
+        let node = &self.tree.nodes[child];
+        let v = self.visible;
+        let local_visible = Rect::new(v.x0 - at.x, v.y0 - at.y, v.x1 - at.x, v.y1 - at.y);
+        let reach = node.paint_rect;
+        let covers = |w: Rect| w.x0 <= reach.x0 && w.y0 <= reach.y0 && w.x1 >= reach.x1 && w.y1 >= reach.y1;
+        let mut slot = node.layer.borrow_mut();
+        // The recorded layer stands for any window that culls the same: the identical
+        // window, or - when nothing was culled - any window that still covers the subtree.
+        let reusable = node.layer_valid.get()
+            && slot
+                .as_ref()
+                .is_some_and(|(_, w)| *w == local_visible || (covers(*w) && covers(local_visible)));
+        let (layer, window) = slot.get_or_insert_with(|| (crate::paint::scene(), local_visible));
+        if reusable {
+            crate::stats::bump_fragment_reuse();
+        } else {
+            layer.reset();
+            let volatile = std::cell::Cell::new(false);
+            let mut sub = PaintCx {
+                scene: crate::paint::Painter::new(layer),
+                text: &mut *self.text,
+                tree: self.tree,
+                current: child,
+                visible: local_visible,
+                relayout: self.relayout,
+                volatile: &volatile,
+                origin: self.origin + at,
+            };
+            object.paint(&mut sub, Offset::ZERO);
+            *window = local_visible;
+            // A volatile subtree re-records every frame, and so does every boundary
+            // around it (they hold its fragment by `Arc`).
+            node.layer_valid.set(!volatile.get());
+            if volatile.get() {
+                self.volatile.set(true);
+            }
+            crate::stats::bump_fragment_encode();
+        }
+        self.scene.append(layer, Some(Affine::translate((at.x, at.y))));
     }
 
     /// The relative offset a child was assigned during layout.
@@ -339,5 +530,10 @@ impl PaintCx<'_> {
 
     pub fn child_size(&self, child: RenderId) -> Size {
         self.tree.nodes[child].size
+    }
+
+    /// The child's subtree paint rect (its ink, shadows included) in its own local space.
+    pub fn child_paint_rect(&self, child: RenderId) -> Rect {
+        self.tree.nodes[child].paint_rect
     }
 }

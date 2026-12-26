@@ -10,8 +10,8 @@ use pebbles_render::{
     TextEnv,
 };
 use pebbles_widgets::{
-    SizedBox, View, column, container, fitted_box, fractionally_sized_box, intrinsic_height, intrinsic_width,
-    limited_box, overflow_box, row, text,
+    SizedBox, View, column, container, expanded, fitted_box, fractionally_sized_box, intrinsic_height,
+    intrinsic_width, limited_box, overflow_box, row, text, wrap,
 };
 
 fn probe_size<T: pebbles_render::RenderObject>(ui: &Ui) -> Size {
@@ -117,6 +117,38 @@ fn fitted_box_scale_down_never_grows_a_small_child() {
 }
 
 #[test]
+fn fractionally_sized_box_keeps_its_fraction_under_a_tight_parent() {
+    // A progress bar: a 200 px track (tight) whose fill is 72 % of it, as Flutter's FractionallySizedBox and CSS `width: 72%`.
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                column(vec![
+                    pebbles_widgets::sized_box(
+                        fractionally_sized_box(text("x".to_string()))
+                            .width_factor(0.72)
+                            .alignment(Alignment::CENTER_LEFT),
+                    )
+                    .width(200.0)
+                    .height(8.0)
+                    .into_widget(),
+                ])
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(300.0, 200.0));
+    assert_eq!(probe_size::<RenderFractionallySizedBox>(&ui), Size::new(200.0, 8.0));
+    assert!(
+        (probe_size::<RenderParagraph>(&ui).width - 144.0).abs() < 1e-6,
+        "{:?}",
+        probe_size::<RenderParagraph>(&ui)
+    );
+}
+
+#[test]
 fn fractionally_sized_box_takes_a_fraction_and_aligns() {
     let mut ui = Ui::new();
     let mut env = TextEnv::new();
@@ -124,8 +156,7 @@ fn fractionally_sized_box_takes_a_fraction_and_aligns() {
         View::new(
             palette::WHITE,
             component(|| {
-                // Loose constraints so the fractions take effect (under a tight
-                // parent, `enforce` correctly overrides them — Flutter parity).
+                // Loose constraints here; a tight parent keeps the fraction too (next test).
                 column(vec![
                     pebbles_widgets::constrained_box(
                         pebbles_render::BoxConstraints::loose(Size::new(200.0, 100.0)),
@@ -200,6 +231,62 @@ fn intrinsic_height_is_the_tallest_sibling() {
     );
     ui.layout(&mut env, Size::new(300.0, 200.0));
     assert_eq!(probe_size::<RenderIntrinsicHeight>(&ui).height, 90.0, "height = tallest sibling");
+}
+
+/// A row of Expanded cards reports the height its texts take at THEIR share of the width (Flutter's RenderFlex cross-axis
+/// intrinsic), not at the whole row's width where they would fit on one line.
+#[test]
+fn intrinsic_height_of_a_row_of_expanded_texts_uses_the_share_of_each_child() {
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                let long =
+                    "A front end in the browser; data from an API, optionally one made here.".to_string();
+                column(vec![
+                    intrinsic_height(
+                        row(vec![
+                            expanded(text(long.clone())).into_widget(),
+                            expanded(text("Short".to_string())).into_widget(),
+                        ])
+                        .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Stretch),
+                    )
+                    .into_widget(),
+                ])
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(200.0, 300.0));
+    let h = probe_size::<RenderIntrinsicHeight>(&ui).height;
+    let one_line = 20.0;
+    assert!(
+        h > 2.5 * one_line,
+        "the long text wraps in its 100 px share, so the row is several lines tall: {h}"
+    );
+}
+
+/// A child with no intrinsic extent (a Wrap) is laid out by the box protocol: it used to be tightened to an unbounded height and collapse to 0.
+#[test]
+fn intrinsic_height_over_a_child_without_an_intrinsic_keeps_its_height() {
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                column(vec![
+                    intrinsic_height(wrap(vec![SizedBox::exact(40.0, 30.0, container()).into_widget()]))
+                        .into_widget(),
+                ])
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(300.0, 200.0));
+    assert_eq!(probe_size::<RenderIntrinsicHeight>(&ui).height, 30.0);
 }
 
 #[test]
@@ -280,4 +367,36 @@ fn sweep_gradient_paints_without_panic() {
     ui.layout(&mut env, Size::new(200.0, 200.0));
     let mut scene = pebbles_render::Scene::new();
     ui.paint(&mut env, &mut scene); // encodes the sweep brush — must not panic
+}
+
+#[test]
+fn fitted_box_scale_down_in_a_loose_box_fills_its_own_size() {
+    // Loose constraints (an aligning parent): the box takes the child's aspect within
+    // them (Flutter), and the child is scaled to exactly that box — no gap, no clip.
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                column(vec![
+                    SizedBox::exact(
+                        300.0,
+                        300.0,
+                        container().alignment(Alignment::CENTER).child(
+                            fitted_box(SizedBox::exact(400.0, 800.0, text("z".to_string())))
+                                .fit(BoxFit::ScaleDown),
+                        ),
+                    )
+                    .into_widget(),
+                ])
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(400.0, 400.0));
+    assert_eq!(probe_size::<RenderFittedBox>(&ui), Size::new(150.0, 300.0));
+    let t = transform_of::<RenderFittedBox>(&ui, Size::new(150.0, 300.0)).expect("scaled");
+    let q = t * Point::new(400.0, 800.0);
+    assert!((q.x - 150.0).abs() < 1e-6 && (q.y - 300.0).abs() < 1e-6, "child fills the box: {q:?}");
 }

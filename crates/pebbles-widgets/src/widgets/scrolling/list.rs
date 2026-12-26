@@ -279,6 +279,7 @@ impl ScrollController {
 #[derive(Clone)]
 struct ListViewport {
     axis: Axis,
+    reverse: bool,
     offset: f64,
     content_extent: f64,
     id: u64,
@@ -290,6 +291,7 @@ impl ListViewport {
     fn make(&self) -> RenderList {
         let mut r = RenderList::new(self.axis);
         r.offset = self.offset;
+        r.reverse = self.reverse;
         r.content_extent = self.content_extent;
         r.id = self.id;
         r.scrollbar = self.scrollbar;
@@ -343,6 +345,8 @@ pub struct ListView {
     snap: f64,
     reverse: bool,
     padding: Option<pebbles_foundation::EdgeInsets>,
+    /// Reconciliation key per item (see [`item_key`](ListView::item_key)).
+    item_key: Option<Rc<dyn Fn(usize) -> pebbles_core::Key>>,
 }
 
 impl ListView {
@@ -369,6 +373,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -396,6 +401,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -425,6 +431,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -454,6 +461,7 @@ impl ListView {
             snap: 0.0,
             reverse: false,
             padding: None,
+            item_key: None,
         }
     }
 
@@ -504,6 +512,13 @@ impl ListView {
         self.cache_extent = px.max(0.0);
         self
     }
+    /// Identify each item by a key: an item keeps its element (state, memoised subtree) when
+    /// the window scrolls or rows are inserted/removed above it, instead of being matched
+    /// by slot — what makes scrolling and folding cost only the rows that really change.
+    pub fn item_key<K: Into<pebbles_core::Key>>(mut self, f: impl Fn(usize) -> K + 'static) -> Self {
+        self.item_key = Some(Rc::new(move |i| f(i).into()));
+        self
+    }
     /// Snap the scroll offset to multiples of `extent` (paged lists, carousels).
     /// Each scroll settles on the nearest page. `0` disables snapping.
     pub fn snap(mut self, extent: f64) -> Self {
@@ -528,6 +543,7 @@ struct Props {
     snap: f64,
     reverse: bool,
     padding: Option<pebbles_foundation::EdgeInsets>,
+    item_key: Option<Rc<dyn Fn(usize) -> pebbles_core::Key>>,
 }
 
 impl IntoWidget for ListView {
@@ -550,6 +566,7 @@ impl IntoWidget for ListView {
                 snap: self.snap,
                 reverse: self.reverse,
                 padding: self.padding,
+                item_key: self.item_key,
             },
         );
         // C7: a ListView is a List container (its ListTile rows are ListItems).
@@ -645,14 +662,19 @@ fn render_list(p: &Props) -> ListViewport {
     {
         let ce = padded_extent;
         let snap = p.snap;
+        let reverse = p.reverse;
         scroll::install(
             id,
             Rc::new(move |to| {
                 let vp = scroll_metrics::get(id).map(|m| m.viewport).unwrap_or(0.0);
                 let max = (ce - vp).max(0.0);
-                let mut next = match to {
-                    ScrollTo::By(d) => offset.peek() + d,
-                    ScrollTo::ToFraction(f) => f * max,
+                // Wheel / drag deltas and scrollbar fractions are physical (toward the
+                // end = positive); a reversed list's offset counts from the end.
+                let mut next = match (to, reverse) {
+                    (ScrollTo::By(d), false) => offset.peek() + d,
+                    (ScrollTo::By(d), true) => offset.peek() - d,
+                    (ScrollTo::ToFraction(f), false) => f * max,
+                    (ScrollTo::ToFraction(f), true) => (1.0 - f) * max,
                 }
                 .clamp(0.0, max);
                 if snap > 0.0 {
@@ -663,9 +685,12 @@ fn render_list(p: &Props) -> ListViewport {
         );
     }
 
-    // Visible window from the current offset + last-known viewport extent.
-    let o = offset.get();
+    // Visible window from the current offset + last-known viewport extent. The offset is
+    // clamped into the content first (the viewport clamps what it paints the same way),
+    // so an out-of-range signal — set before a remount, or by a caller — never builds an
+    // empty window over a full list.
     let viewport = scroll_metrics::get(id).map(|m| m.viewport).unwrap_or(800.0);
+    let o = offset.get().clamp(0.0, (padded_extent - viewport).max(0.0));
     // Guard: a non-finite or non-positive stride (e.g. a negative item_extent
     // cancelling the separator) would divide-by-zero / overflow the window math.
     let unit = {
@@ -758,6 +783,10 @@ fn render_list(p: &Props) -> ListViewport {
                 }
             }
         };
+        let placed = match &p.item_key {
+            Some(key) => placed.key(key(i)),
+            None => placed,
+        };
         items.push(placed.into_widget());
         if let Some((se, sep_builder)) = &p.separator
             && i + 1 < p.count
@@ -783,6 +812,7 @@ fn render_list(p: &Props) -> ListViewport {
     let max = (padded_extent - viewport).max(0.0);
     ListViewport {
         axis: p.axis,
+        reverse: p.reverse,
         offset: o.clamp(0.0, max),
         content_extent: padded_extent,
         id,
@@ -1062,7 +1092,36 @@ fn render_grid(p: &GridProps) -> ListViewport {
     let last_row = last_row.min(rows_used);
 
     let mut items: Vec<AnyWidget> = Vec::new();
+    // A uniform grid (fixed column count, no spans, fixed row extent) needs no measured
+    // cross extent: each visible row is a Row of equal Expanded cells pinned to both edges,
+    // so cell widths come from THIS layout's width (Flutter's SliverGridDelegate) instead of
+    // last frame's metrics, and the row mirrors under RTL.
+    let uniform = p.spans.is_none() && p.max_extent.is_none() && p.aspect_ratio.is_none();
+    if uniform {
+        for r in first_row..last_row.min(rows_used) {
+            let mut cells: Vec<AnyWidget> = Vec::with_capacity(cols);
+            for c in 0..cols {
+                let i = r * cols + c;
+                let cell =
+                    if i < p.count { (p.builder)(i) } else { crate::widgets::gap_w(0.0).into_widget() };
+                cells.push(crate::widgets::Expanded::new(cell).into_widget());
+            }
+            let mut top = r as f64 * stride + pad.top;
+            if p.reverse {
+                top = padded_extent - top - row_h;
+            }
+            let line = crate::widgets::row(cells)
+                .spacing(gap)
+                .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Stretch);
+            items.push(
+                Positioned::new(line).top(top).left(pad.left).right(pad.right).height(row_h).into_widget(),
+            );
+        }
+    }
     for (i, &(row, col, cs, rs)) in placements.iter().enumerate() {
+        if uniform {
+            break;
+        }
         let row_end = row + rs as usize;
         if row_end <= first_row || row > last_row {
             continue;
@@ -1085,6 +1144,7 @@ fn render_grid(p: &GridProps) -> ListViewport {
     let max = (padded_extent - viewport).max(0.0);
     ListViewport {
         axis: Axis::Vertical,
+        reverse: p.reverse,
         offset: o.clamp(0.0, max),
         content_extent: padded_extent,
         id,

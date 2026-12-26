@@ -15,7 +15,7 @@ use crate::components::icon;
 use crate::overlay::window_size;
 use crate::theme::theme;
 use crate::widgets::{
-    Container, GestureDetector, Opacity, Positioned, Transform, column, gap_h, gap_w, row, spacer, text,
+    Container, GestureDetector, Opacity, Positioned, Transform, column, expanded, gap_h, gap_w, row, text,
 };
 use pebbles_core::reactive::current_window;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
@@ -77,6 +77,7 @@ fn stack_signal() -> Signal<Vec<ToastEntry>> {
 pub(crate) fn drop_window(window: u32) {
     if let Some(sig) = TOASTS.with(|m| m.borrow_mut().remove(&window)) {
         sig.set(Vec::new());
+        pebbles_core::reactive::dispose_root_signal(sig);
     }
 }
 
@@ -227,18 +228,21 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
         textcol.push(gap_h(3.0).into_widget());
         textcol.push(text(d.clone()).size(12.5).color(c.muted_foreground).into_widget());
     }
+    // The text takes the width left after the icon and the buttons and wraps there, so a
+    // long description (a CLI error) can't push the action and close button off the card
+    // or the window (CSS `flex: 1; min-width: 0`).
     left.push(
-        column(textcol)
-            .cross_axis_alignment(CrossAxisAlignment::Start)
-            .main_axis_size(MainAxisSize::Min)
-            .into_widget(),
+        expanded(
+            column(textcol).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
+        )
+        .into_widget(),
     );
 
-    let mut r: Vec<AnyWidget> =
-        vec![row(left).main_axis_size(MainAxisSize::Min).into_widget(), spacer().into_widget()];
+    let mut r: Vec<AnyWidget> = vec![expanded(row(left)).into_widget()];
     if let Some((label, f)) = &e.action {
         let id = e.id;
         let f = f.clone();
+        r.push(gap_w(10.0).into_widget());
         r.push(
             GestureDetector::new(
                 Container::new()
@@ -250,7 +254,7 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
                     .padding(theme().pad(10.0, 6.0))
                     .child(text(label.clone()).size(12.5).weight(500.0).color(c.secondary_foreground)),
             )
-            .cursor(pebbles_render::Cursor::Pointer)
+            .cursor(crate::design::theme::action_cursor())
             .on_tap(move || {
                 f();
                 dismiss_toast(id);
@@ -263,7 +267,7 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
         r.push(gap_w(6.0).into_widget());
         r.push(
             GestureDetector::new(icon(IconKind::Close).size(15.0).color(c.muted_foreground))
-                .cursor(pebbles_render::Cursor::Pointer)
+                .cursor(crate::design::theme::action_cursor())
                 .on_tap(move || dismiss_toast(id))
                 .into_widget(),
         );
@@ -367,7 +371,7 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     // Anchor bottom-right; window_size gives the current window's logical bounds.
     let (ww, _wh) = window_size();
     let panel = if ww > 0.0 {
-        Positioned::new(stack).right(16.0).bottom(16.0)
+        Positioned::new(stack).right(16.0).bottom(16.0 + super::overlay::overlay_bottom_inset())
     } else {
         Positioned::new(stack).left(16.0).top(16.0)
     };

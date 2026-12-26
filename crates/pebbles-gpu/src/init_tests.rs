@@ -192,3 +192,107 @@ fn rank_macos_software_is_empty() {
     let ranked = rank_adapters(&cands, &init);
     assert!(ranked.order.is_empty());
 }
+
+/// D14: the env override reaches the wiring, not just the pure helper — `WGPU_BACKEND=gl`
+/// through `from_env_with` and into the instance descriptor.
+#[test]
+fn wgpu_backend_env_reaches_the_instance_descriptor() {
+    let init = GpuInit::from_env_with(HostOs::Linux, get(&env(&[("WGPU_BACKEND", "gl")])));
+    let compiled = wgpu::Instance::enabled_backend_features();
+    assert_eq!(init.backends, wgpu::Backends::GL & compiled);
+    assert_eq!(crate::context::instance_descriptor(&init).backends, init.backends);
+}
+
+#[test]
+fn parse_render_thread_env() {
+    for os in [HostOs::Windows, HostOs::MacOs, HostOs::Linux] {
+        let at = |v: Option<&str>| {
+            let map = v.map_or_else(empty, |v| env(&[("PEBBLES_RENDER_THREAD", v)]));
+            GpuInit::from_env_with(os, get(&map)).render_threading
+        };
+        assert_eq!(at(Some("0")), RenderThreading::Inline);
+        assert_eq!(at(Some("1")), RenderThreading::Threaded);
+        assert_eq!(at(Some("yes")), default_threading(os), "garbage → the default");
+        assert_eq!(at(None), default_threading(os));
+    }
+    let web = GpuInit::from_env_with(HostOs::Web, get(&env(&[("PEBBLES_RENDER_THREAD", "1")])));
+    assert_eq!(web.render_threading, RenderThreading::Inline, "the web always renders inline");
+    assert_eq!(GpuInit::headless().render_threading, RenderThreading::Inline);
+}
+
+/// 08 §17.8 sign-off table: no desktop row has been signed yet, so every OS renders inline.
+#[test]
+fn default_threading_matches_signoff() {
+    for os in [HostOs::Windows, HostOs::MacOs, HostOs::Linux, HostOs::Web, HostOs::Other] {
+        assert_eq!(default_threading(os), RenderThreading::Inline, "{os:?}");
+    }
+}
+
+/// 08 §3.1 fallback: a failing best adapter falls through to the next ranked one; all failing
+/// returns the first error and reports every failure.
+#[test]
+fn first_ok_falls_through_failed_adapters() {
+    let mut tried = Vec::new();
+    let mut failed = Vec::new();
+    let r: Result<usize, String> = pollster::block_on(first_ok(
+        &mut tried,
+        &[2, 0, 1],
+        async |t: &mut Vec<usize>, i: usize| {
+            t.push(i);
+            if i == 1 { Ok(i) } else { Err(format!("dev{i}")) }
+        },
+        |i, _| failed.push(i),
+        || "empty".to_string(),
+    ));
+    assert_eq!(r, Ok(1));
+    assert_eq!(tried, [2, 0, 1]);
+    assert_eq!(failed, [2, 0]);
+
+    let mut n = 0;
+    let r: Result<(), String> = pollster::block_on(first_ok(
+        &mut n,
+        &[3, 4],
+        async |n: &mut i32, i: usize| {
+            *n += 1;
+            Err(format!("dev{i}"))
+        },
+        |_, _| {},
+        || "empty".to_string(),
+    ));
+    assert_eq!(r, Err("dev3".to_string()));
+    assert_eq!(n, 2);
+    let r: Result<(), String> = pollster::block_on(first_ok(
+        &mut n,
+        &[],
+        async |_: &mut i32, _| Ok(()),
+        |_, _| {},
+        || "empty".into(),
+    ));
+    assert_eq!(r, Err("empty".to_string()), "no candidate: the NoAdapter error");
+}
+
+/// Linux hybrid laptops (Intel/AMD iGPU + NVIDIA/AMD dGPU under PRIME): the default low-power
+/// preference picks the integrated GPU; `WGPU_POWER_PREF=high` picks the discrete one; both
+/// stay on Vulkan before GL; the other GPU is the fallback.
+#[test]
+fn rank_linux_hybrid_laptop() {
+    let cands = [
+        cand("NVIDIA GeForce RTX 3060 Laptop GPU", wgpu::Backend::Vulkan, wgpu::DeviceType::DiscreteGpu),
+        cand("Intel(R) Iris(R) Xe Graphics", wgpu::Backend::Vulkan, wgpu::DeviceType::IntegratedGpu),
+        cand("NVIDIA GeForce RTX 3060/PCIe/SSE2", wgpu::Backend::Gl, wgpu::DeviceType::DiscreteGpu),
+        cand("llvmpipe (LLVM 17)", wgpu::Backend::Vulkan, wgpu::DeviceType::Cpu),
+    ];
+    let low = rank_adapters(&cands, &GpuInit::from_env_with(HostOs::Linux, get(&empty())));
+    assert_eq!(low.order, vec![1, 0, 2, 3]);
+    let high = GpuInit::from_env_with(HostOs::Linux, get(&env(&[("WGPU_POWER_PREF", "high")])));
+    assert_eq!(rank_adapters(&cands, &high).order, vec![0, 1, 2, 3]);
+    // An AMD desktop (RADV) with an AMD APU: same rules, vendor-agnostic.
+    let amd = [
+        cand("AMD Radeon Graphics (RADV RENOIR)", wgpu::Backend::Vulkan, wgpu::DeviceType::IntegratedGpu),
+        cand("AMD Radeon RX 6700 XT (RADV NAVI22)", wgpu::Backend::Vulkan, wgpu::DeviceType::DiscreteGpu),
+    ];
+    assert_eq!(rank_adapters(&amd, &high).order, vec![1, 0]);
+    // WGPU_ADAPTER_NAME is case-insensitive.
+    let named = GpuInit::from_env_with(HostOs::Linux, get(&env(&[("WGPU_ADAPTER_NAME", "NVIDIA")])));
+    assert_eq!(rank_adapters(&cands, &named).order, vec![0, 2]);
+}

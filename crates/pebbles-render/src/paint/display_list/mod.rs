@@ -1,7 +1,6 @@
 //! The shared, backend-neutral display list (DR-02): [`Scene`] (a retained `Vec<Op>`),
-//! [`Painter`] (the recording API) and the [`op`] vocabulary. Every renderer backend
-//! consumes the same list — the hybrid flush (until Phase 7), the wgpu backend (until C05
-//! moves it to pebbles-gpu) and the render-check tool.
+//! [`Painter`] (the recording API) and the [`op`] vocabulary, consumed by `pebbles-gpu`
+//! and the render-check tool's golden model.
 
 use std::sync::Arc;
 
@@ -10,7 +9,10 @@ use kurbo::Affine;
 pub mod op;
 pub mod painter;
 
-pub use op::{Geometry, Glyph, NormalizedCoord, Op};
+pub use op::{
+    BlurEdge, BlurStyle, CustomPaint, Geometry, Glyph, LayerEffect, NormalizedCoord, Op, PathHint, PixelSnap,
+    TextureId,
+};
 pub use painter::Painter;
 
 /// Path-flattening tolerance for recorded non-primitive shapes (logical px).

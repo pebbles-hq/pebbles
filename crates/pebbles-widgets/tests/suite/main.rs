@@ -2,12 +2,13 @@
 //!
 //! Every widget/component test lives here as a module of ONE test harness so the
 //! workspace links a single test binary instead of one per file (each binary
-//! statically embeds the full vello/parley dep graph — 56 of them once filled a
+//! statically embeds the full renderer + text dep graph — 56 of them once filled a
 //! disk). Add new test files to this directory and list them below.
 
 mod accordion;
 mod adversarial;
 mod animated_container;
+mod border_inside;
 mod breadcrumb;
 mod button;
 mod calendar;
@@ -19,12 +20,19 @@ mod command;
 mod components;
 mod context_scope;
 mod control;
+mod control_sizes;
+mod cursors;
+mod d16;
 mod date_field_range;
 mod default_text_style;
 mod design_language;
+mod dnd;
+mod effects;
 mod engine;
 mod error_boundary;
+mod fidelity;
 mod field_lazy;
+mod file_drop;
 mod file_explorer;
 mod fonts;
 mod forms;
@@ -32,6 +40,7 @@ mod global_menu;
 mod goldens;
 mod hovercard_menubar;
 mod ime;
+mod input_tokens;
 mod interactions;
 mod layout_extra;
 mod lifecycle;
@@ -58,6 +67,7 @@ mod popover;
 mod pressable;
 mod property_parity;
 mod reactive;
+mod repaint_boundary;
 mod resize_flood;
 mod router;
 mod scroll_notification;
@@ -77,10 +87,15 @@ mod stress;
 mod styling;
 mod table;
 mod tabs;
+mod text_box;
 mod text_direction;
 mod text_edge;
 mod time_field;
 mod transform;
 mod virtualization;
 mod wheel_axis;
+mod widget_span;
+mod window_chrome;
 mod window_knobs;
+mod wtb14;
+mod wtb5;

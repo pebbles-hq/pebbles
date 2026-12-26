@@ -86,8 +86,9 @@ impl TextFields {
     pub(crate) const MAX_LINES: u16 = 1 << 10;
     pub(crate) const ELLIPSIS: u16 = 1 << 11;
     pub(crate) const SOFT_WRAP: u16 = 1 << 12;
+    pub(crate) const TAB_WIDTH: u16 = 1 << 13;
     /// Every property (used by `.paragraph_style(..)`, which sets them all).
-    pub(crate) const ALL: u16 = (1 << 13) - 1;
+    pub(crate) const ALL: u16 = (1 << 14) - 1;
 
     pub(crate) fn mark(&mut self, bit: u16) {
         self.0 |= bit;
@@ -102,6 +103,18 @@ impl TextFields {
 /// descendant [`Text`] that didn't set a given property.
 #[derive(Clone)]
 pub(crate) struct InheritedTextStyle(pub ParagraphStyle);
+
+/// The ambient text style at this point of the tree: the nearest
+/// [`default_text_style`](crate::default_text_style), or — with none above — the theme's
+/// body style (default metrics in the theme's `foreground` colour). Flutter's root
+/// `DefaultTextStyle` likewise comes from the theme, so unstyled text stays readable in dark
+/// mode instead of falling back to black.
+pub(crate) fn ambient_text_style() -> ParagraphStyle {
+    pebbles_core::consume_context::<InheritedTextStyle>().map(|s| s.0).unwrap_or_else(|| ParagraphStyle {
+        color: crate::design::theme::theme().colors.foreground,
+        ..ParagraphStyle::default()
+    })
+}
 
 /// Overlay the properties marked in `set` (from `style`) onto `base` — the shared
 /// merge used by both `Text` resolution and `default_text_style` nesting.
@@ -144,6 +157,9 @@ pub(crate) fn overlay_fields(base: &mut ParagraphStyle, style: &ParagraphStyle, 
     }
     if set.has(TextFields::SOFT_WRAP) {
         base.soft_wrap = style.soft_wrap;
+    }
+    if set.has(TextFields::TAB_WIDTH) {
+        base.tab_width = style.tab_width;
     }
 }
 
@@ -235,6 +251,12 @@ impl Text {
         self.set.mark(TextFields::LETTER_SPACING);
         self
     }
+    /// TAB advance in space widths (default 1: one column in monospace; 0 counts as 1).
+    pub fn tab_width(mut self, w: u16) -> Self {
+        self.style.tab_width = w;
+        self.set.mark(TextFields::TAB_WIDTH);
+        self
+    }
     /// Render italic.
     pub fn italic(mut self) -> Self {
         self.style.italic = true;
@@ -265,7 +287,8 @@ impl Text {
         self.set.mark(TextFields::MAX_LINES);
         self
     }
-    /// With `max_lines`, append "…" to the last line when the text overflows.
+    /// Append "…" to the last line when the text overflows. Without `max_lines` the text
+    /// is ONE line (Flutter/Skia: an ellipsized paragraph with unlimited lines is clamped to 1).
     pub fn ellipsis(mut self) -> Self {
         self.style.ellipsis = true;
         self.set.mark(TextFields::ELLIPSIS);
@@ -290,13 +313,9 @@ impl Text {
     /// Resolve the style against an inherited `default_text_style` (if any): start
     /// from the ancestor's style and overlay the properties this `Text` set.
     fn resolved(&self) -> ParagraphStyle {
-        match pebbles_core::consume_context::<InheritedTextStyle>() {
-            Some(InheritedTextStyle(mut base)) => {
-                overlay_fields(&mut base, &self.style, self.set);
-                base
-            }
-            None => self.style.clone(),
-        }
+        let mut base = ambient_text_style();
+        overlay_fields(&mut base, &self.style, self.set);
+        base
     }
 
     /// Apply a general [`Style`](crate::Style): its text properties (color, font
@@ -396,6 +415,33 @@ pub struct TextSpan {
     pub chip: Option<Color>,
     /// Navigation target — taps resolve through [`RichText::on_link`].
     pub link: Option<String>,
+    /// An inline widget in place of text (Flutter `WidgetSpan`, see [`widget_span`]).
+    pub widget: Option<InlineChild>,
+    /// Render-level style extensions (decoration styles, shadows, background, spacing,
+    /// OpenType features and axes), applied over the fields above.
+    pub extra: pebbles_render::TextSpanStyle,
+}
+
+/// An inline widget of a rich paragraph: a builder (widgets are not `Clone`), how it aligns on
+/// its line, and an optional baseline offset (default: the child's own baseline, else its
+/// height).
+#[derive(Clone)]
+pub struct InlineChild {
+    build: std::rc::Rc<dyn Fn() -> AnyWidget>,
+    alignment: pebbles_render::PlaceholderAlignment,
+    baseline_offset: Option<f32>,
+}
+
+/// An inline widget inside [`text_rich`] (Flutter `WidgetSpan`): laid out with the text, wraps
+/// like a word, aligned by [`TextSpan::align`] (default: on the baseline).
+pub fn widget_span(child: impl Fn() -> AnyWidget + 'static) -> TextSpan {
+    let mut s = span("\u{FFFC}");
+    s.widget = Some(InlineChild {
+        build: std::rc::Rc::new(child),
+        alignment: pebbles_render::PlaceholderAlignment::Baseline,
+        baseline_offset: None,
+    });
+    s
 }
 
 /// A plain [`TextSpan`] over `text` — chain setters to style it.
@@ -411,10 +457,71 @@ pub fn span(text: impl Into<String>) -> TextSpan {
         size: None,
         chip: None,
         link: None,
+        widget: None,
+        extra: pebbles_render::TextSpanStyle::new(0..0),
     }
 }
 
 impl TextSpan {
+    /// How a [`widget_span`] sits on its line (no effect on text spans).
+    pub fn align(mut self, alignment: pebbles_render::PlaceholderAlignment) -> Self {
+        if let Some(w) = &mut self.widget {
+            w.alignment = alignment;
+        }
+        self
+    }
+    /// A [`widget_span`]'s baseline, measured from its top (default: the child's baseline).
+    pub fn baseline_offset(mut self, px: f32) -> Self {
+        if let Some(w) = &mut self.widget {
+            w.baseline_offset = Some(px);
+        }
+        self
+    }
+    /// A line over the run.
+    pub fn overline(mut self) -> Self {
+        self.extra.overline = true;
+        self
+    }
+    /// How the run's decoration lines are drawn (solid, double, dotted, dashed, wavy).
+    pub fn decoration_style(mut self, style: pebbles_render::TextDecorationStyle) -> Self {
+        self.extra.decoration_style = Some(style);
+        self
+    }
+    /// The decoration lines' color (default: the run's text color).
+    pub fn decoration_color(mut self, color: Color) -> Self {
+        self.extra.decoration_color = Some(color);
+        self
+    }
+    /// The decoration thickness as a multiple of the font's (default 1).
+    pub fn decoration_thickness(mut self, factor: f32) -> Self {
+        self.extra.decoration_thickness = Some(factor);
+        self
+    }
+    /// Add a glyph shadow (painted under the glyphs, in the order added).
+    pub fn shadow(mut self, shadow: pebbles_render::TextShadow) -> Self {
+        self.extra.shadows.push(shadow);
+        self
+    }
+    /// A fill behind the run spanning its line box.
+    pub fn background(mut self, color: Color) -> Self {
+        self.extra.background = Some(color);
+        self
+    }
+    /// Extra advance per word separator (px; may be negative).
+    pub fn word_spacing(mut self, px: f32) -> Self {
+        self.extra.word_spacing = Some(px);
+        self
+    }
+    /// An OpenType feature (`*b"tnum"`, `*b"liga"`, …) set to `value`.
+    pub fn font_feature(mut self, tag: [u8; 4], value: u32) -> Self {
+        self.extra.font_features.push(pebbles_render::FontFeature { tag, value });
+        self
+    }
+    /// A variable-font axis (`*b"opsz"`, `*b"wdth"`, …) set to `value`.
+    pub fn font_variation(mut self, axis: [u8; 4], value: f32) -> Self {
+        self.extra.font_variations.push(pebbles_render::FontVariation { axis, value });
+        self
+    }
     pub fn weight(mut self, w: f32) -> Self {
         self.weight = Some(w);
         self
@@ -473,6 +580,8 @@ impl TextSpan {
 /// as clickable as its glyphs, with no per-word widgets.
 pub struct RichText {
     base: ParagraphStyle,
+    /// Base properties set explicitly; the rest inherit the ambient text style.
+    set: TextFields,
     spans: Vec<TextSpan>,
     on_link: Option<LinkCb>,
     on_link_hover: Option<LinkHoverCb>,
@@ -486,6 +595,7 @@ pub struct RichText {
 pub fn text_rich(spans: Vec<TextSpan>) -> RichText {
     RichText {
         base: ParagraphStyle::default(),
+        set: TextFields::default(),
         spans,
         on_link: None,
         on_link_hover: None,
@@ -500,43 +610,71 @@ impl RichText {
     /// Base font size (spans may override per-range).
     pub fn size(mut self, px: f32) -> Self {
         self.base.font_size = px;
+        self.set.mark(TextFields::FONT_SIZE);
         self
     }
     /// Base text color.
     pub fn color(mut self, color: Color) -> Self {
         self.base.color = color;
+        self.set.mark(TextFields::COLOR);
         self
     }
     pub fn line_height(mut self, factor: f32) -> Self {
         self.base.line_height = factor;
+        self.set.mark(TextFields::LINE_HEIGHT);
         self
     }
     /// Extra spacing between glyphs in logical px (0 = none).
     pub fn letter_spacing(mut self, px: f32) -> Self {
         self.base.letter_spacing = px;
+        self.set.mark(TextFields::LETTER_SPACING);
+        self
+    }
+    /// TAB advance in space widths (default 1: one column in monospace; 0 counts as 1).
+    pub fn tab_width(mut self, w: u16) -> Self {
+        self.base.tab_width = w;
+        self.set.mark(TextFields::TAB_WIDTH);
         self
     }
     pub fn align(mut self, align: TextAlign) -> Self {
         self.base.align = align;
+        self.set.mark(TextFields::ALIGN);
         self
     }
     pub fn font_family(mut self, family: impl Into<String>) -> Self {
         self.base.font_family = Some(family.into());
+        self.set.mark(TextFields::FONT_FAMILY);
         self
     }
     /// Base weight (spans may override).
     pub fn weight(mut self, w: f32) -> Self {
         self.base.weight = w;
+        self.set.mark(TextFields::WEIGHT);
         self
     }
     /// Style the whole paragraph from an explicit [`ParagraphStyle`].
     pub fn paragraph_style(mut self, style: ParagraphStyle) -> Self {
         self.base = style;
+        self.set.mark(TextFields::ALL);
+        self
+    }
+    /// Clamp to at most `n` lines (Flutter `RichText.maxLines`).
+    pub fn max_lines(mut self, n: u32) -> Self {
+        self.base.max_lines = Some(n);
+        self.set.mark(TextFields::MAX_LINES);
+        self
+    }
+    /// Append "…" when the text overflows (Flutter `TextOverflow.ellipsis`); without
+    /// `max_lines` the text is one line.
+    pub fn ellipsis(mut self) -> Self {
+        self.base.ellipsis = true;
+        self.set.mark(TextFields::ELLIPSIS);
         self
     }
     /// Disable soft wrapping: lines break only at `\n` (code blocks).
     pub fn soft_wrap(mut self, wrap: bool) -> Self {
         self.base.soft_wrap = wrap;
+        self.set.mark(TextFields::SOFT_WRAP);
         self
     }
     /// Called with the URL when any link span is tapped.
@@ -592,6 +730,9 @@ impl RichText {
 struct RichTextLeaf {
     text: String,
     style: ParagraphStyle,
+    /// Properties of `style` set explicitly; the rest resolve against the ambient
+    /// text style at render-object time (like [`Text`]).
+    set: TextFields,
     spans: Vec<pebbles_render::TextSpanStyle>,
     boxes: Option<LinkBoxes>,
     /// When set, the paragraph publishes its shaped layout under this id for
@@ -601,31 +742,52 @@ struct RichTextLeaf {
     /// When set, the paragraph paints a keyboard-focus ring behind the link span
     /// with this URL index (keyboard link traversal).
     focused_link: Option<usize>,
+    /// Inline widgets (one per U+FFFC of `text`, in order).
+    inline: Vec<InlineChild>,
 }
 
 pebbles_core::render_widget!(RichTextLeaf);
 
+impl RichTextLeaf {
+    fn resolved(&self) -> ParagraphStyle {
+        let mut base = ambient_text_style();
+        overlay_fields(&mut base, &self.style, self.set);
+        base
+    }
+}
+
 impl RenderWidget for RichTextLeaf {
     fn create_render_object(&self) -> Box<dyn RenderObject> {
-        let mut p = RenderParagraph::with_spans(self.text.clone(), self.style.clone(), self.spans.clone());
+        let mut p = RenderParagraph::with_spans(self.text.clone(), self.resolved(), self.spans.clone());
         p.link_boxes = self.boxes.clone();
         p.select_id = self.select_id;
         p.selection = self.selection;
         p.focused_link = self.focused_link;
+        p.inline = self.inline.iter().map(|c| (c.alignment, c.baseline_offset)).collect();
         Box::new(p)
     }
 
     fn update_render_object(&self, object: &mut dyn RenderObject) {
         if let Some(p) = object.downcast_mut::<RenderParagraph>() {
             p.text = self.text.clone();
-            p.style = self.style.clone();
+            p.style = self.resolved();
             p.spans = self.spans.clone();
             p.link_boxes = self.boxes.clone();
             p.select_id = self.select_id;
             p.selection = self.selection;
             p.focused_link = self.focused_link;
+            p.inline = self.inline.iter().map(|c| (c.alignment, c.baseline_offset)).collect();
         }
     }
+
+    fn take_children(&mut self) -> Vec<AnyWidget> {
+        self.inline.iter().map(|c| (c.build)()).collect()
+    }
+}
+
+/// The inline widgets of `spans`, in text order.
+fn inline_children(spans: &[TextSpan]) -> Vec<InlineChild> {
+    spans.iter().filter_map(|s| s.widget.clone()).collect()
 }
 
 /// Resolve spans → concatenated text + byte-ranged style overrides + link URLs.
@@ -636,7 +798,8 @@ fn resolve_spans(spans: &[TextSpan]) -> (String, Vec<pebbles_render::TextSpanSty
     for s in spans {
         let start = text.len();
         text.push_str(&s.text);
-        let mut rs = pebbles_render::TextSpanStyle::new(start..text.len());
+        let mut rs = s.extra.clone();
+        rs.range = start..text.len();
         rs.weight = s.weight;
         rs.italic = s.italic;
         rs.underline = s.underline;
@@ -699,6 +862,7 @@ fn wire_links(
 #[derive(Clone)]
 struct SelectableRichProps {
     base: ParagraphStyle,
+    set: TextFields,
     spans: Vec<TextSpan>,
     on_link: Option<LinkCb>,
     on_link_hover: Option<LinkHoverCb>,
@@ -718,14 +882,33 @@ fn cross_bounds(s: CrossSel) -> ((usize, usize), (usize, usize)) {
 fn render_group_leaf(p: &SelectableRichProps, group: SelectionGroup, index: usize) -> AnyWidget {
     let sid = leaf_select_id(group.id, index);
     let gid = group.id;
-    pebbles_core::create_cleanup(move || {
-        pebbles_render::text_edit::clear(sid);
+    // The index this leaf element is registered under. A reused element (a virtualized
+    // list re-binding its slots as rows shift) can change index: drop the old entry, or
+    // its stale rect would still answer hit tests and copies for another row.
+    let registered = pebbles_core::create_signal(std::rc::Rc::new(std::cell::Cell::new(index))).peek();
+    let was = registered.replace(index);
+    if was != index {
+        pebbles_render::text_edit::clear(leaf_select_id(gid, was));
         SEL_GROUPS.with(|g| {
-            if let Some(m) = g.borrow_mut().get_mut(&gid) {
-                m.remove(&index);
+            if let Some(m) = g.borrow_mut().get_mut(&gid)
+                && m.get(&was).is_some_and(|e| e.0 == leaf_select_id(gid, was))
+            {
+                m.remove(&was);
             }
         });
-    });
+    }
+    {
+        let registered = registered.clone();
+        pebbles_core::create_cleanup(move || {
+            let index = registered.get();
+            pebbles_render::text_edit::clear(leaf_select_id(gid, index));
+            SEL_GROUPS.with(|g| {
+                if let Some(m) = g.borrow_mut().get_mut(&gid) {
+                    m.remove(&index);
+                }
+            });
+        });
+    }
     let (text, rspans, urls) = resolve_spans(&p.spans);
     let text = std::rc::Rc::new(text);
     let rect = pebbles_core::use_bounds();
@@ -747,18 +930,22 @@ fn render_group_leaf(p: &SelectableRichProps, group: SelectionGroup, index: usiz
     let leaf = RichTextLeaf {
         text: (*text).clone(),
         style: p.base.clone(),
+        set: p.set,
         spans: rspans,
         boxes: boxes.clone(),
         select_id: Some(sid),
         selection: local,
         focused_link: None,
+        inline: inline_children(&p.spans),
     };
     let mut gd = crate::widgets::GestureDetector::new(leaf);
     if let Some(boxes) = boxes {
         gd = wire_links(gd, boxes, std::rc::Rc::new(urls), p.on_link.clone(), p.on_link_hover.clone());
     }
     let selg = group.sel;
-    gd = gd.on_pan_start(pebbles_core::action_event(move |e| {
+    // The press anchors (and collapses) the selection; the drag extends it once the
+    // gesture layer's pan slop is crossed.
+    gd = gd.on_pointer_down(pebbles_core::action_event(move |e| {
         if let Some(b) = pebbles_render::text_edit::hit(sid, e.position.x, e.position.y) {
             selg.set(Some((index, b, index, b)));
         }
@@ -824,11 +1011,13 @@ fn render_selectable_rich(p: &SelectableRichProps) -> AnyWidget {
     let leaf = RichTextLeaf {
         text: (*text).clone(),
         style: p.base.clone(),
+        set: p.set,
         spans: rspans,
         boxes: boxes.clone(),
         select_id: Some(id),
         selection: sel.get(),
         focused_link: None,
+        inline: inline_children(&p.spans),
     };
     let mut gd = crate::widgets::GestureDetector::new(leaf);
     if let Some(boxes) = boxes {
@@ -836,7 +1025,7 @@ fn render_selectable_rich(p: &SelectableRichProps) -> AnyWidget {
     }
 
     // Drag → selection (anchor at press, focus follows), copy on release.
-    gd = gd.on_pan_start(pebbles_core::action_event(move |e| {
+    gd = gd.on_pointer_down(pebbles_core::action_event(move |e| {
         let b = pebbles_render::text_edit::hit(id, e.position.x, e.position.y);
         sel.set(b.map(|b| (b, b)));
     }));
@@ -868,6 +1057,7 @@ fn render_selectable_rich(p: &SelectableRichProps) -> AnyWidget {
 #[derive(Clone)]
 struct KeyboardRichProps {
     base: ParagraphStyle,
+    set: TextFields,
     spans: Vec<TextSpan>,
     on_link: Option<LinkCb>,
     on_link_hover: Option<LinkHoverCb>,
@@ -890,11 +1080,13 @@ fn render_keyboard_rich(p: &KeyboardRichProps) -> AnyWidget {
         let leaf = RichTextLeaf {
             text,
             style: p.base.clone(),
+            set: p.set,
             spans: rspans,
             boxes: None,
             select_id: None,
             selection: None,
             focused_link: None,
+            inline: inline_children(&p.spans),
         };
         return leaf.into_widget();
     }
@@ -952,11 +1144,13 @@ fn render_keyboard_rich(p: &KeyboardRichProps) -> AnyWidget {
     let leaf = RichTextLeaf {
         text,
         style: p.base.clone(),
+        set: p.set,
         spans: rspans,
         boxes: Some(boxes.clone()),
         select_id: None,
         selection: None,
         focused_link: is_focused.then(|| focused_idx.get().min(n - 1)),
+        inline: inline_children(&p.spans),
     };
     let mut gd = crate::widgets::GestureDetector::new(leaf);
     gd = wire_links(gd, boxes, urls, p.on_link.clone(), p.on_link_hover.clone());
@@ -981,6 +1175,7 @@ impl IntoWidget for RichText {
                 render_keyboard_rich,
                 KeyboardRichProps {
                     base: self.base,
+                    set: self.set,
                     spans: self.spans,
                     on_link: self.on_link,
                     on_link_hover: self.on_link_hover,
@@ -992,6 +1187,7 @@ impl IntoWidget for RichText {
                 render_selectable_rich,
                 SelectableRichProps {
                     base: self.base,
+                    set: self.set,
                     spans: self.spans,
                     on_link: self.on_link,
                     on_link_hover: self.on_link_hover,
@@ -1008,11 +1204,13 @@ impl IntoWidget for RichText {
             let leaf = RichTextLeaf {
                 text,
                 style: self.base,
+                set: self.set,
                 spans: rspans,
                 boxes: boxes.clone(),
                 select_id: None,
                 selection: None,
                 focused_link: None,
+                inline: inline_children(&self.spans),
             };
             match boxes {
                 None => leaf.into_widget(),

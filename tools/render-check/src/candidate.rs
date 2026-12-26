@@ -20,7 +20,7 @@ impl Candidate {
             .map_err(|e| CheckError::NoAdapter(e.to_string()))
     }
 
-    /// The device (shared with the smoke reference).
+    /// The device.
     pub fn device(&self) -> &wgpu::Device {
         self.r.device()
     }
@@ -48,6 +48,37 @@ impl Candidate {
             .render_rgba(scene, size, bg.with_alpha(1.0), scale)
             .map_err(|e| CheckError::CandidateGpu(e.to_string()))?;
         Ok(Rgba8 { width: img.width, height: img.height, data: img.pixels })
+    }
+
+    /// Hinting inputs (R27): the case's device scale and the `--glyph-hint` override.
+    pub fn set_glyph_hint_inputs(&mut self, scale_factor: f64, hint: Option<bool>) {
+        self.r.set_glyph_hint_inputs(Some(scale_factor), hint);
+    }
+
+    /// Subpixel (LCD) or grayscale text for later renders.
+    pub fn set_subpixel_text(&mut self, on: bool) {
+        let aa = if on {
+            pebbles_gpu::TextAntialiasing::Subpixel
+        } else {
+            pebbles_gpu::TextAntialiasing::Grayscale
+        };
+        self.r.set_text_antialiasing(aa, Some(pebbles_gpu::SubpixelOrder::Rgb));
+    }
+
+    /// Whether the adapter can draw subpixel text (dual-source blending).
+    pub fn supports_subpixel_text(&self) -> bool {
+        self.r.supports_subpixel_text()
+    }
+
+    /// Debug-only cache census of the candidate (10 §9.2) — the G2-5 stability check.
+    #[cfg(debug_assertions)]
+    pub fn census(&self) -> pebbles_gpu::GpuCensus {
+        self.r.census()
+    }
+
+    /// Tier A on/off (debug: off reproduces the pre-R10 tessellated path).
+    pub fn set_tier_a(&mut self, on: bool) {
+        self.r.set_sdf_enabled(on);
     }
 
     /// The `FrameStats` of the last render.

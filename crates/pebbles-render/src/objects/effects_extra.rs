@@ -1,6 +1,7 @@
 //! More compositing effects: [`RenderClipOval`], [`RenderClipPath`],
-//! [`RenderColorFilter`], and [`RenderShaderMask`]. Each wraps a single child and
-//! pushes a vello layer around (or over) it — the same shape as [`RenderClipRRect`],
+//! [`RenderColorFilter`], [`RenderShaderMask`], [`RenderImageFilter`] and
+//! [`RenderBackdropFilter`]. Each wraps a single child and
+//! pushes a layer around (or over) it — the same shape as [`RenderClipRRect`],
 //! with a different clip shape or blend.
 
 use std::rc::Rc;
@@ -13,6 +14,7 @@ use super::decorated::gradient_brush;
 use crate::constraints::BoxConstraints;
 use crate::decoration::Gradient;
 use crate::object::RenderObject;
+use crate::paint::display_list::LayerEffect;
 use crate::tree::{LayoutCx, PaintCx};
 
 fn layout_single_child(cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
@@ -27,6 +29,21 @@ fn layout_single_child(cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Si
 }
 
 // ---------------------------------------------------------------------------
+/// The clip shape of [`RenderClipOval`] (02/09 L02): a circle primitive for a square box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum OvalClip {
+    Circle(kurbo::Circle),
+    Ellipse(Ellipse),
+}
+
+fn oval_clip_shape(bounds: Rect) -> OvalClip {
+    if (bounds.width() - bounds.height()).abs() <= 1e-9 {
+        OvalClip::Circle(kurbo::Circle::new(bounds.center(), bounds.width() / 2.0))
+    } else {
+        OvalClip::Ellipse(Ellipse::new(bounds.center(), (bounds.width() / 2.0, bounds.height() / 2.0), 0.0))
+    }
+}
+
 // RenderClipOval — clip the child to the ellipse inscribed in its bounds
 // ---------------------------------------------------------------------------
 
@@ -34,6 +51,17 @@ fn layout_single_child(cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Si
 pub struct RenderClipOval;
 
 impl RenderObject for RenderClipOval {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         layout_single_child(cx, constraints)
     }
@@ -41,8 +69,13 @@ impl RenderObject for RenderClipOval {
     fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
         let Some(child) = cx.children().first().copied() else { return };
         let bounds = Rect::from_origin_size(offset.to_point(), cx.size());
-        let ellipse = Ellipse::new(bounds.center(), (bounds.width() / 2.0, bounds.height() / 2.0), 0.0);
-        cx.scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, &ellipse);
+        // L02: a square box clips with a circle primitive (classified exactly by renderers).
+        match oval_clip_shape(bounds) {
+            OvalClip::Circle(c) => cx.scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, &c),
+            OvalClip::Ellipse(e) => {
+                cx.scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, &e)
+            }
+        }
         cx.paint_child_clipped(child, offset + cx.child_offset(child), bounds);
         cx.scene.pop_layer();
     }
@@ -67,6 +100,17 @@ pub struct RenderClipPath {
 }
 
 impl RenderObject for RenderClipPath {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         layout_single_child(cx, constraints)
     }
@@ -104,6 +148,17 @@ pub struct RenderColorFilter {
 }
 
 impl RenderObject for RenderColorFilter {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         layout_single_child(cx, constraints)
     }
@@ -134,6 +189,17 @@ pub struct RenderShaderMask {
 }
 
 impl RenderObject for RenderShaderMask {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
     fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
         layout_single_child(cx, constraints)
     }
@@ -151,8 +217,8 @@ impl RenderObject for RenderShaderMask {
         // (child) weighted by source alpha, so child.alpha *= luminance. This is exactly
         // a luminance mask — luminance is linear in RGB, so masking with the per-stop
         // luminance is identical to sampling the luminance of the blended gradient — and
-        // it uses only the isolated-layer + `DestIn` verbs BOTH backends support (the
-        // hybrid backend has no dedicated mask-layer primitive).
+        // it needs only the isolated-layer + `DestIn` verbs (no dedicated mask-layer
+        // primitive).
         let mask = luminance_gradient(&self.gradient, bounds);
         cx.scene.push_layer(
             Fill::NonZero,
@@ -190,6 +256,10 @@ fn luminance_gradient(g: &Gradient, rect: Rect) -> peniko::Gradient {
         Gradient::Linear { begin, end, colors } => {
             Gradient::Linear { begin: *begin, end: *end, colors: derive(colors) }
         }
+        Gradient::CssLinear { angle_deg, stops } => Gradient::CssLinear {
+            angle_deg: *angle_deg,
+            stops: stops.iter().map(|(o, c)| (*o, to_luminance_alpha(c))).collect(),
+        },
         Gradient::Radial { center, radius, colors } => {
             Gradient::Radial { center: *center, radius: *radius, colors: derive(colors) }
         }
@@ -201,4 +271,112 @@ fn luminance_gradient(g: &Gradient, rect: Rect) -> peniko::Gradient {
         },
     };
     gradient_brush(&masked, rect)
+}
+
+// ---------------------------------------------------------------------------
+// RenderImageFilter — the child through an image filter
+// ---------------------------------------------------------------------------
+
+/// Paints the child offscreen and draws it through `effect` (Flutter's `ImageFiltered`). The
+/// filtered result is not clipped: a blur spreads past the child's box, as in Flutter.
+pub struct RenderImageFilter {
+    pub effect: LayerEffect,
+}
+
+impl RenderObject for RenderImageFilter {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
+        layout_single_child(cx, constraints)
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
+        let Some(child) = cx.children().first().copied() else { return };
+        cx.scene.push_effect_layer(self.effect.clone(), None::<&Rect>, Affine::IDENTITY);
+        cx.paint_child(child, offset + cx.child_offset(child));
+        cx.scene.pop_layer();
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "RenderImageFilter"
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RenderBackdropFilter — filter what is behind the box, then draw the child on top
+// ---------------------------------------------------------------------------
+
+/// Filters what is already painted under its box (rounded by `radius`) with `effect` and draws
+/// it back with `blend` at `opacity`; the child then paints on top, clipped to the same shape.
+/// Flutter's `ClipRRect(child: BackdropFilter(...))`, the frosted-glass pattern.
+pub struct RenderBackdropFilter {
+    pub effect: LayerEffect,
+    pub radius: f64,
+    pub blend: BlendMode,
+    pub opacity: f32,
+}
+
+impl RenderObject for RenderBackdropFilter {
+    /// A single-child wrapper: its intrinsic extent is its child's (so IntrinsicHeight and
+    /// stretched rows can measure through it).
+    fn intrinsic(
+        &self,
+        cx: &mut crate::tree::IntrinsicCx<'_>,
+        axis: pebbles_foundation::Axis,
+        cross_extent: f64,
+    ) -> Option<f64> {
+        cx.children().first().copied().and_then(|c| cx.child_intrinsic(c, axis, cross_extent))
+    }
+
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
+        layout_single_child(cx, constraints)
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
+        let bounds = Rect::from_origin_size(offset.to_point(), cx.size());
+        let alpha = self.opacity.clamp(0.0, 1.0);
+        if self.radius > 0.0 {
+            let shape = kurbo::RoundedRect::from_rect(bounds, self.radius);
+            cx.scene.push_backdrop_filter(self.effect.clone(), &shape, Affine::IDENTITY, self.blend, alpha);
+        } else {
+            cx.scene.push_backdrop_filter(self.effect.clone(), &bounds, Affine::IDENTITY, self.blend, alpha);
+        }
+        if let Some(child) = cx.children().first().copied() {
+            cx.paint_child_clipped(child, offset + cx.child_offset(child), bounds);
+        }
+        cx.scene.pop_layer();
+    }
+
+    fn clips_children(&self) -> bool {
+        true
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "RenderBackdropFilter"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oval_clip_square_is_circle() {
+        let c = oval_clip_shape(Rect::new(10.0, 10.0, 50.0, 50.0));
+        assert_eq!(c, OvalClip::Circle(kurbo::Circle::new((30.0, 30.0), 20.0)));
+    }
+
+    #[test]
+    fn oval_clip_wide_is_ellipse() {
+        assert!(matches!(oval_clip_shape(Rect::new(0.0, 0.0, 80.0, 40.0)), OvalClip::Ellipse(_)));
+    }
 }

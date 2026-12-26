@@ -28,6 +28,9 @@ mod transform;
 mod view;
 mod wrap;
 
+#[cfg(debug_assertions)]
+#[cfg(debug_assertions)]
+pub use crate::text::{layout_count, reset_layout_count, reset_shape_count, shape_count};
 pub use aspect::RenderAspectRatio;
 pub use basic::{
     RenderAlign, RenderColoredBox, RenderConstrainedBox, RenderPadding, RenderPointerBarrier,
@@ -37,11 +40,14 @@ pub use boundary::RenderBoundary;
 pub use canvas::{Canvas, RenderCanvas};
 pub use decorated::RenderDecoratedBox;
 pub use effects::{RenderClipRRect, RenderOpacity};
-pub use effects_extra::{RenderClipOval, RenderClipPath, RenderColorFilter, RenderShaderMask};
+pub use effects_extra::{
+    RenderBackdropFilter, RenderClipOval, RenderClipPath, RenderColorFilter, RenderImageFilter,
+    RenderShaderMask,
+};
 pub use fitted::RenderFittedBox;
 pub use flex::{FlexParentData, RenderFlex};
 pub use fractional::RenderFractionallySizedBox;
-pub use icon::{IconData, IconKind, IconPrim, RenderIcon, tabler};
+pub use icon::{IconData, IconKind, IconPrim, RenderIcon, path_cache_stats, set_icon_override, tabler};
 pub use intrinsic::{RenderIntrinsicHeight, RenderIntrinsicWidth};
 pub use layout_extra::{
     RenderBaseline, RenderCustomMultiChild, RenderCustomSingleChild, RenderFlow, RenderFractionalTranslation,
@@ -50,10 +56,14 @@ pub use layout_extra::{
 pub use list::RenderList;
 pub use measure::{RenderMeasureProbe, RenderPositionProbe};
 pub use overflow::{RenderLimitedBox, RenderOverflowBox};
-pub use paragraph::{ParagraphStyle, RenderParagraph, TextSpanStyle};
-#[cfg(debug_assertions)]
-pub use paragraph::{reset_shape_count, shape_count};
-pub use pointer::{Cursor, PointerButton, PointerEvent, RenderPointerListener, TapCallback};
+pub use paragraph::{
+    FontFeature, FontVariation, ParagraphStyle, Placeholder, PlaceholderAlignment, RenderParagraph,
+    StrutStyle, TextDecorationStyle, TextShadow, TextSpanStyle,
+};
+pub use pointer::{
+    Cursor, PointerButton, PointerEvent, PointerScrollEvent, PointerSignalCallback, RenderPointerListener,
+    ScrollUnit, TapCallback,
+};
 pub use scroll::{
     RefreshState, RenderScroll, ScrollEvent, ScrollHandle, ScrollMetrics, ScrollNotification, ScrollPhysics,
     ScrollbarPolicy, ScrollbarStyle,
