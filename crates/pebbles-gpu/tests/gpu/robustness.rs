@@ -87,8 +87,13 @@ fn destroy_fires_loss_and_rebuild_renders_identically() {
         }
     }
     assert!(lost, "a destroyed device reports DeviceLost");
+    // G22: the first good frame after a loss comes within 3 s (instance, adapter, device and
+    // pipelines rebuilt from scratch, as the shell does; software rasterizers included).
+    let started = std::time::Instant::now();
     let Some(mut fresh) = offscreen("rebuild") else { return };
     let b = fresh.render_rgba(&scene, (128, 96), Color::WHITE, 1.0).expect("rebuilt render");
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(3), "rebuild to first frame took {took:?} (budget 3 s)");
     assert_eq!(a, b, "the rebuilt stack renders identically");
 }
 
@@ -279,5 +284,41 @@ fn deep_layer_nesting() {
         u32::try_from(targets.layer_pool_targets()).unwrap_or(u32::MAX) <= max,
         "{} pooled > {max}",
         targets.layer_pool_targets()
+    );
+}
+
+/// S56 AC2 (negative half): with `PEBBLES_INJECT_VK_VALIDATION_ERROR=1` (CI's dispatch-only
+/// `inject_vk_validation_error` input on the lavapipe lane, `WGPU_VALIDATION=1`), make one raw
+/// Vulkan call the Khronos validation layer rejects (`VUID-VkBufferCreateInfo-size-00912`: a
+/// zero-sized buffer). The layer reports through wgpu-hal's debug messenger → `log::error!` →
+/// the S56 bridge, so [`support::GpuTest`]'s drop check fails this test — proving a validation-
+/// layer error turns the GPU lane red. Without the variable the test does nothing.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "gpu"]
+fn injected_vulkan_validation_error_fails_the_test() {
+    if std::env::var("PEBBLES_INJECT_VK_VALIDATION_ERROR").as_deref() != Ok("1") {
+        return;
+    }
+    let Some(r) = support::gpu_or_skip("injected_vulkan_validation_error") else { return };
+    // SAFETY: the hal device outlives this block; the buffer is destroyed before it ends, and the
+    // invalid create-info is the point of the test (the driver tolerates size 0 on lavapipe).
+    unsafe {
+        let hal = r
+            .device()
+            .as_hal::<wgpu::hal::api::Vulkan>()
+            .expect("PEBBLES_INJECT_VK_VALIDATION_ERROR needs the Vulkan backend");
+        let raw = hal.raw_device();
+        let info = ash::vk::BufferCreateInfo::default()
+            .size(0)
+            .usage(ash::vk::BufferUsageFlags::TRANSFER_DST)
+            .sharing_mode(ash::vk::SharingMode::EXCLUSIVE);
+        if let Ok(buffer) = raw.create_buffer(&info, None) {
+            raw.destroy_buffer(buffer, None);
+        }
+    }
+    eprintln!(
+        "injected one zero-sized vkCreateBuffer; backend errors so far: {}",
+        pebbles_gpu::backend_error_count()
     );
 }

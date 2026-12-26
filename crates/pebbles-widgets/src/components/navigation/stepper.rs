@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use pebbles_foundation::{Axis, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconKind};
+use pebbles_render::{Border, BorderRadius, BoxDecoration, IconKind};
 
 use crate::components::icon;
 use crate::theme::theme;
@@ -116,7 +116,7 @@ struct StepHeaderProps {
 fn render_step_header(p: &StepHeaderProps) -> AnyWidget {
     let c = theme().colors;
     let node = create_focus();
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
     let i = p.index;
 
     // Keyboard activation (Enter/Space while focused) reuses the tap callback.
@@ -124,17 +124,19 @@ fn render_step_header(p: &StepHeaderProps) -> AnyWidget {
     node.register(Rc::new(move || on_activate(i)), None, false);
 
     let head = head_block(&p.title, &p.subtitle, p.index, p.current);
-    let mut deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let mut boxed = Container::new().decoration(deco).child(head);
     if focused {
-        deco = deco.border(Border::new(c.ring, 2.0));
+        boxed = boxed.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+        );
     }
-    let boxed = Container::new().decoration(deco).child(head);
 
     let on_tap = p.on_tap.clone();
     let gesture = GestureDetector::new(boxed)
         .on_tap(move || on_tap(i))
         .on_pointer_down(move || node.request_focus())
-        .cursor(Cursor::Pointer);
+        .cursor(crate::design::theme::action_cursor());
     crate::widgets::semantics(crate::widgets::SemanticsRole::Button, p.title.clone(), gesture.into_widget())
         .into_widget()
 }

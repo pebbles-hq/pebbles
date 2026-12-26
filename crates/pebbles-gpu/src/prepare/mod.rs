@@ -19,6 +19,7 @@ mod clip;
 pub(crate) mod color;
 pub(crate) mod coverage;
 mod cull;
+pub(crate) mod damage;
 pub(crate) mod effects;
 mod features;
 pub(crate) mod glyph_outline;
@@ -69,6 +70,8 @@ pub(crate) struct PrepareInput {
     pub scale_factor: f64,
     /// Hinting override (`FrameParams::glyph_hint`); `None` = `hint_policy`.
     pub glyph_hint: Option<bool>,
+    /// LCD text order for runs that qualify (`crate::text_aa`); `None` = grayscale.
+    pub lcd: Option<crate::text_aa::LcdOrder>,
 }
 
 /// Vertex limit on devices without `FULL_DRAW_INDEX_UINT32` (WebGL2).
@@ -135,6 +138,7 @@ pub(crate) fn prepare<'s>(
         vertex_limit: input.vertex_limit,
         scale_factor: input.scale_factor,
         glyph_hint: input.glyph_hint,
+        lcd: input.lcd,
         out_of_vertices: false,
         sdf: !scratch.sdf_disabled,
         clip_hint: pebbles_render::paint::display_list::PathHint::Auto,
@@ -187,6 +191,7 @@ struct Walk<'a> {
     vertex_limit: u32,
     scale_factor: f64,
     glyph_hint: Option<bool>,
+    lcd: Option<crate::text_aa::LcdOrder>,
     out_of_vertices: bool,
     /// Tier A analytic shapes enabled (R10).
     sdf: bool,
@@ -471,6 +476,7 @@ impl Walk<'_> {
         self.layers.fold().to_bits().hash(&mut h);
         (self.scale_factor.to_bits(), self.glyph_hint, self.sdf, self.vertex_limit, self.plan.target_size)
             .hash(&mut h);
+        self.lcd_here().hash(&mut h);
         Some(retained::RetainedKey {
             ops_ptr: std::sync::Arc::as_ptr(ops) as usize,
             linear: [a, b, c, d].map(f64::to_bits),
@@ -980,6 +986,12 @@ struct GlyphRunArgs<'r> {
 }
 
 impl Walk<'_> {
+    /// The LCD order for an atlas-route run drawn now: none inside an offscreen layer, whose
+    /// intermediate is transparent (`crate::text_aa`).
+    fn lcd_here(&self) -> Option<crate::text_aa::LcdOrder> {
+        self.lcd.filter(|_| self.layers.offscreen_open() == 0)
+    }
+
     /// Glyphs with no COLR representation: the atlas or outline route (§7.5).
     fn draw_glyph_segment(
         &mut self,
@@ -993,6 +1005,12 @@ impl Walk<'_> {
         match glyph_outline::classify_run(run.xf, run.glyph_transform, run.font_size) {
             glyph_outline::GlyphRoute::Atlas { .. } => {
                 let scissor = self.clips.current().scissor;
+                let lcd = self.lcd_here();
+                if lcd.is_some() {
+                    self.plan.stats.lcd_runs += 1;
+                } else if self.lcd.is_some() {
+                    self.plan.stats.lcd_gray_in_layer += 1;
+                }
                 let range = glyphs::glyph_run(
                     self.plan,
                     self.stats,
@@ -1005,10 +1023,14 @@ impl Walk<'_> {
                     glyphs,
                     self.glyph_hint,
                     self.scale_factor,
+                    lcd,
                 );
                 self.push(DrawCmd::Glyphs { glyphs: range, clip: self.clips.current() }, idx);
             }
             glyph_outline::GlyphRoute::Outline => {
+                if self.lcd.is_some() {
+                    self.plan.stats.lcd_gray_outline += 1;
+                }
                 let (g, c) = (run.glyph_transform, run.coords);
                 self.draw_glyph_outlines(run.font, run.font_size, c, run.color, run.xf, g, glyphs, idx);
             }
@@ -1264,15 +1286,17 @@ impl Walk<'_> {
                         }
                         layer::LayerPlan::Fold { alpha } => {
                             self.plan.stats.layers_folded += 1;
-                            self.push_layer_clip(clip, xf, *clip_fill);
+                            let (clip, xf) = &round_out_layer_clip(clip, xf);
+                            self.push_layer_clip(clip, *xf, *clip_fill);
                             let prev_fold = self.layers.fold();
                             self.layers.push(layer::Frame::Clip { prev_fold });
                             self.layers.set_fold(prev_fold * alpha);
                         }
                         layer::LayerPlan::Offscreen { promoted } => {
+                            let (clip, xf) = &round_out_layer_clip(clip, xf);
                             self.push_offscreen(
                                 clip,
-                                xf,
+                                *xf,
                                 *clip_fill,
                                 *blend,
                                 if promoted { 1.0 } else { a },
@@ -1797,4 +1821,28 @@ fn retained_data_bounds(plan: &FramePlan, m0: &retained::Marks) -> kurbo::Rect {
         add(r.inflate(1.0, 1.0));
     }
     b.unwrap_or(kurbo::Rect::ZERO)
+}
+
+/// A group layer's bounds round outward to whole device pixels (Skia/Flutter save-layer bounds), so
+/// a fractional edge cannot anti-alias away the last pixel column of the content inside. Only an
+/// axis-aligned rect is rounded; any other clip is returned as is.
+fn round_out_layer_clip(
+    clip: &pebbles_render::paint::display_list::Geometry,
+    xf: Affine,
+) -> (pebbles_render::paint::display_list::Geometry, Affine) {
+    use pebbles_render::paint::display_list::Geometry;
+    let c = xf.as_coeffs();
+    if let Geometry::Rect(r) = clip
+        && c[1] == 0.0
+        && c[2] == 0.0
+        && c[0] > 0.0
+        && c[3] > 0.0
+    {
+        let d = xf.transform_rect_bbox(*r);
+        return (
+            Geometry::Rect(kurbo::Rect::new(d.x0.floor(), d.y0.floor(), d.x1.ceil(), d.y1.ceil())),
+            Affine::IDENTITY,
+        );
+    }
+    (clip.clone(), xf)
 }

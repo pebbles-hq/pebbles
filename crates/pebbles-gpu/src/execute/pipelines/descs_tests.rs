@@ -85,6 +85,8 @@ fn table_matches_doc_02_section_9() {
         (PipelineKind::Solid, TriangleList, Some((24, Vertex))),
         (PipelineKind::Sdf, TriangleStrip, Some((80, Instance))),
         (PipelineKind::Glyph, TriangleStrip, Some((64, Instance))),
+        // The LCD variant (`GLYPH_LCD_VARIANT`, dual-source blending).
+        (PipelineKind::Glyph, TriangleStrip, Some((64, Instance))),
         (PipelineKind::Image, TriangleStrip, Some((64, Instance))),
         (PipelineKind::Shadow, TriangleStrip, Some((96, Instance))),
         (PipelineKind::Gradient, TriangleStrip, Some((80, Instance))),
@@ -111,13 +113,16 @@ fn table_matches_doc_02_section_9() {
         .map(|d| (d.kind, d.topology, d.layout.map(|l| (l.array_stride, l.step_mode))))
         .collect();
     assert_eq!(code, doc);
-    // Group 1 per §9: glyph atlas, image texture, composite layer (+ backdrop), blit source.
+    // Group 1 per §9: glyph atlas, image texture, composite layer (+ backdrop), blit source,
+    // shadow blur profile (M33).
     let group1: Vec<_> = pipeline_descs().into_iter().filter(|d| d.group1).map(|d| d.kind).collect();
     assert_eq!(
         group1,
         [
             PipelineKind::Glyph,
+            PipelineKind::Glyph,
             PipelineKind::Image,
+            PipelineKind::Shadow,
             PipelineKind::Gradient,
             PipelineKind::Gradient,
             PipelineKind::Gradient,

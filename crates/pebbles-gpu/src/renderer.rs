@@ -16,12 +16,35 @@ use super::execute::targets::{TargetCheck, check_target_size};
 use super::frame_targets::{FrameParams, RenderTarget};
 use super::gpu_types::QuadInstance;
 use super::limits::RendererLimits;
+use super::prepare::damage::{Damage, FrameKey};
 use super::prepare::{PrepareInput, PrepareScratch, VERTEX_LIMIT_NO_FULL_INDEX, prepare};
 use super::stats::{FrameStats, Unsupported, WarnOnce};
+
+// 08 §17.1 T3/T4: the render thread owns these (native only; wgpu handles are `!Send` on wasm).
+#[cfg(not(target_family = "wasm"))]
+const _: () = {
+    const fn assert_send<T: Send>() {}
+    assert_send::<crate::GpuContext>();
+    assert_send::<Renderer>();
+    assert_send::<crate::RenderSurface<'static>>();
+};
+
+/// How many submitted frames the CPU may run ahead of the GPU before `render` blocks — the usual
+/// engine bound (2–3 frames). A window's swapchain throttles on its own; offscreen loops would
+/// otherwise queue unbounded GPU work and staging memory (a software adapter like WARP can then
+/// still be busy many seconds later, when wgpu's `Queue` drop gives up and panics).
+#[cfg(not(target_family = "wasm"))]
+const MAX_FRAMES_IN_FLIGHT: usize = 3;
 
 /// Pipelines + caches for ONE device. Shared by every surface/target on that device.
 pub struct Renderer {
     pub(crate) sample_count: u32,
+    /// The device has `DUAL_SOURCE_BLENDING` (LCD text, `crate::text_aa`).
+    pub(crate) lcd_supported: bool,
+    /// This frame's LCD order (`None` = grayscale text); glyph draws then use the LCD pipeline.
+    pub(crate) frame_lcd: Option<crate::text_aa::LcdOrder>,
+    /// The last `PEBBLES_TEXT_AA_DEBUG` line (logged only when it changes).
+    aa_debug_last: String,
     /// Resource budgets, read once (10 §8, M03).
     pub(crate) budgets: super::budgets::GpuBudgets,
     adapter: wgpu::Adapter,
@@ -33,6 +56,13 @@ pub struct Renderer {
     /// This frame's Globals slots, uploaded once (10 §2.6, M08).
     pub(crate) globals_staging: super::execute::resources::globals::UniformSlots,
     globals_bg: wgpu::BindGroup,
+    /// M33: reused staging for the other per-slot uniform buffers (clips, mask clips, gradient
+    /// and brush params), each uploaded with one `write_buffer`.
+    pub(crate) uniform_scratch: super::execute::resources::globals::UniformSlots,
+    /// M33: the frame's buffer writes, uploaded once and copied into place before each submit.
+    pub(crate) uploads: super::execute::resources::uploads::FrameUploads,
+    /// M33: this frame's composite params (Tier C runs and layers), uploaded once before the passes.
+    pub(crate) composite_staging: super::execute::resources::globals::UniformSlots,
     /// SDF clip records (09 §2.4, L04): one `ClipParams` per slot; `clip_slots` slots.
     clip_buffer: wgpu::Buffer,
     clip_slots: u64,
@@ -48,6 +78,8 @@ pub struct Renderer {
     composite_slots: u64,
     /// This frame's `Globals::color_flags`.
     color_flags: u32,
+    /// This frame's `Globals` text contrast and gamma ratios (`FrameParams::text_gamma`).
+    text_params: (f32, [f32; 4]),
     pub(crate) runs: Vec<super::execute::tier_c::Run>,
     /// Image-brush params and bind groups (09 §6, L42).
     pub(crate) image_brushes: super::execute::image_brushes::ImageBrushResources,
@@ -56,6 +88,8 @@ pub struct Renderer {
     effect_slots: u64,
     /// 1×1 white texture + sampler with the image layout (R63).
     white_bg: wgpu::BindGroup,
+    /// M33: the rounded-corner blur profile (shadow pipeline group 1).
+    pub(crate) shadow_profile: super::execute::resources::shadow_profile::ShadowProfile,
     _white_tex: wgpu::Texture,
     /// Projected-layer params (09 §10.7), filled in frame order.
     proj_buffer: wgpu::Buffer,
@@ -85,6 +119,10 @@ pub struct Renderer {
     created_at: Option<web_time::Instant>,
     /// Opt-in GPU frame timing (M22); `None` without `TIMESTAMP_QUERY`.
     timer: Option<super::timing::GpuTimer>,
+    /// Submissions of the last frames, oldest first: the CPU may run at most
+    /// [`MAX_FRAMES_IN_FLIGHT`] frames ahead of the GPU (native only).
+    #[cfg(not(target_family = "wasm"))]
+    in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
     /// Pass segments, reused across frames (09 §3.6).
     pub(crate) segments: Vec<super::prepare::passes::PassSegment>,
     pub(crate) arenas: FrameArenas,
@@ -154,9 +192,11 @@ impl Renderer {
         let r = |x: &std::ops::Range<u32>| x.start as usize..x.end as usize;
         let plan = &self.scratch.plan;
         let arenas = &mut self.arenas;
+        let uploads = &mut self.uploads;
         let mut ok = arenas.solid_vertices.upload(
             device,
             queue,
+            uploads,
             bytemuck::cast_slice(plan.solid_vertices.get(r(&a[VERTICES])).unwrap_or_default()),
             stats,
         );
@@ -169,22 +209,25 @@ impl Renderer {
             self.seg_indices.extend(indices.iter().map(|i| i.saturating_sub(vbase)));
             &self.seg_indices
         };
-        ok &= arenas.solid_indices.upload(device, queue, bytemuck::cast_slice(indices), stats);
+        ok &= arenas.solid_indices.upload(device, queue, uploads, bytemuck::cast_slice(indices), stats);
         ok &= arenas.shape_instances.upload(
             device,
             queue,
+            uploads,
             bytemuck::cast_slice(plan.shapes.get(r(&a[SHAPES])).unwrap_or_default()),
             stats,
         );
         ok &= arenas.shadow_instances.upload(
             device,
             queue,
+            uploads,
             bytemuck::cast_slice(plan.shadows.get(r(&a[SHADOWS])).unwrap_or_default()),
             stats,
         );
         ok &= arenas.glyphs.upload(
             device,
             queue,
+            uploads,
             bytemuck::cast_slice(self.glyph_instances.get(r(&a[GLYPHS])).unwrap_or_default()),
             stats,
         );
@@ -200,10 +243,11 @@ impl Renderer {
             self.seg_quads.extend_from_slice(self.image_instances.get(gpu).unwrap_or_default());
             &self.seg_quads
         };
-        ok &= arenas.images.upload(device, queue, bytemuck::cast_slice(images), stats);
+        ok &= arenas.images.upload(device, queue, uploads, bytemuck::cast_slice(images), stats);
         ok &= arenas.meshes.upload(
             device,
             queue,
+            uploads,
             bytemuck::cast_slice(plan.mesh_vertices.get(r(&a[MESHES])).unwrap_or_default()),
             stats,
         );
@@ -278,6 +322,8 @@ impl Renderer {
         let gpu_masks = super::execute::gpu_masks::GpuMasks::new(device);
         let lut_rows = budgets.gradient_lut_max_rows;
         let (white_tex, white_bg) = white_texture(device, gpu.queue(), &layouts);
+        let shadow_profile =
+            super::execute::resources::shadow_profile::ShadowProfile::new(device, gpu.queue(), &layouts.blit);
         let globals_bg = globals_bind_group(
             device,
             &layouts,
@@ -290,6 +336,9 @@ impl Renderer {
         let composite_buffer = uniform_buffer(device, "pebbles.gpu.buffer.composite", 1);
         Renderer {
             sample_count: gpu.caps().msaa_samples,
+            lcd_supported: device.features().contains(wgpu::Features::DUAL_SOURCE_BLENDING),
+            frame_lcd: None,
+            aa_debug_last: String::new(),
             budgets,
             adapter: gpu.adapter().clone(),
             msaa: super::frame_targets::MsaaCache::default(),
@@ -299,6 +348,11 @@ impl Renderer {
             globals_buffer,
             globals_staging: Default::default(),
             globals_bg,
+            uniform_scratch: Default::default(),
+            uploads: super::execute::resources::uploads::FrameUploads::new(
+                gpu.caps().info.backend != wgpu::Backend::Gl,
+            ),
+            composite_staging: Default::default(),
             clip_buffer,
             clip_slots: 1,
             mask_clip_buffer,
@@ -309,6 +363,7 @@ impl Renderer {
             composite_buffer,
             composite_slots: 1,
             color_flags: 0,
+            text_params: (0.0, [0.0; 4]),
             runs: Vec::new(),
             gpu_masks,
             gradients: super::execute::gradients::GradientResources::new(device, lut_rows),
@@ -316,6 +371,7 @@ impl Renderer {
             effect_buffer: uniform_buffer(device, "pebbles.gpu.buffer.effects", 1),
             effect_slots: 1,
             white_bg,
+            shadow_profile,
             _white_tex: white_tex,
             proj_buffer: uniform_buffer(device, "pebbles.gpu.buffer.projected", 4),
             proj_slots: 4,
@@ -326,6 +382,8 @@ impl Renderer {
             seg_indices: Vec::new(),
             seg_quads: Vec::new(),
             timer: super::timing::GpuTimer::new(device, gpu.queue()),
+            #[cfg(not(target_family = "wasm"))]
+            in_flight: std::collections::VecDeque::new(),
             created_at: Some(web_time::Instant::now()),
             targets_book: super::frame_targets::TargetBook::new(budgets.frame_targets_bytes),
             frame: 0,
@@ -442,6 +500,94 @@ impl Renderer {
         scene: &Scene,
         params: &FrameParams,
     ) -> Result<FrameStats, GpuError> {
+        if !params.perf_overlay || self.nested {
+            return self.render_scene(target, scene, params);
+        }
+        // S57: draw the window's overlay over the content, then record this frame into it.
+        let mut overlay = target.targets.perf_overlay.take().unwrap_or_default();
+        let size = target.size;
+        let inner = RenderTarget {
+            view: target.view,
+            format: target.format,
+            size,
+            targets: &mut *target.targets,
+            decode_srgb_output: target.decode_srgb_output,
+        };
+        let combined = overlay.compose(scene, size, params.scale_factor);
+        let result = self.render_scene(inner, combined, params);
+        if let Ok(stats) = &result {
+            overlay.record(stats, u64::from(size.0) * u64::from(size.1));
+        }
+        target.targets.perf_overlay = Some(overlay);
+        result
+    }
+
+    /// Whether this device can draw subpixel (LCD) text (`Features::DUAL_SOURCE_BLENDING`).
+    pub fn supports_subpixel_text(&self) -> bool {
+        self.lcd_supported
+    }
+
+    /// The LCD order `params` resolve to on this device and target (`crate::text_aa`).
+    fn lcd_for(&self, params: &FrameParams, decode_srgb_output: bool) -> Option<crate::text_aa::LcdOrder> {
+        self.lcd_inputs(params, decode_srgb_output).and_then(crate::text_aa::resolve_lcd)
+    }
+
+    fn lcd_inputs(
+        &self,
+        params: &FrameParams,
+        decode_srgb_output: bool,
+    ) -> Option<crate::text_aa::LcdInputs> {
+        if params.text_antialiasing == crate::TextAntialiasing::Grayscale {
+            return None; // never reads the system setting
+        }
+        Some(crate::text_aa::LcdInputs {
+            mode: params.text_antialiasing,
+            order: params.subpixel_order,
+            system: crate::text_aa::system_text_aa(),
+            dual_source: self.lcd_supported,
+            opaque_target: params.base_color.components[3] >= 1.0,
+            decode_srgb_output,
+        })
+    }
+
+    /// `PEBBLES_TEXT_AA_DEBUG=1`: one stderr line whenever this renderer's decision changes.
+    #[allow(clippy::print_stderr)] // PEBBLES_TEXT_AA_DEBUG, as PEBBLES_GPU_INFO
+    fn log_text_aa(&mut self, params: &FrameParams, decode_srgb_output: bool) {
+        let why = self
+            .lcd_inputs(params, decode_srgb_output)
+            .map_or("grayscale requested", crate::text_aa::explain_lcd);
+        let s = &self.scratch.plan.stats;
+        let runs = if self.frame_lcd.is_some() {
+            format!(
+                "; runs: {} lcd, {} grayscale in offscreen layers, {} grayscale outline route",
+                s.lcd_runs, s.lcd_gray_in_layer, s.lcd_gray_outline
+            )
+        } else {
+            String::new()
+        };
+        let line =
+            format!("[pebbles text-aa] {:?} -> {:?} ({why}{runs})", params.text_antialiasing, self.frame_lcd);
+        // Run counts flicker with content; log on a change of mode or of "any fallback".
+        let key = format!(
+            "{:?}{:?}{why}{}{}",
+            params.text_antialiasing,
+            self.frame_lcd,
+            s.lcd_gray_in_layer > 0,
+            s.lcd_gray_outline > 0
+        );
+        if key != self.aa_debug_last {
+            self.aa_debug_last = key;
+            eprintln!("{line}");
+        }
+    }
+
+    /// [`render`](Self::render) without the performance overlay.
+    fn render_scene(
+        &mut self,
+        target: RenderTarget<'_>,
+        scene: &Scene,
+        params: &FrameParams,
+    ) -> Result<FrameStats, GpuError> {
         if self.health.is_lost() {
             return Err(GpuError::DeviceLost);
         }
@@ -468,15 +614,20 @@ impl Renderer {
         // The main pass is single-sampled; the negotiated count is for Tier C runs (R12, R17).
         self.sample_count = self.msaa.get(&self.adapter, format, None);
 
+        self.frame_lcd = self.lcd_for(params, target.decode_srgb_output);
         let input = PrepareInput {
             target_size: size,
             root_transform: params.root_transform,
             vertex_limit: self.vertex_limit,
             scale_factor: params.scale_factor,
             glyph_hint: params.glyph_hint,
+            lcd: self.frame_lcd,
         };
         let started = web_time::Instant::now();
         prepare(scene, &input, &self.limits, &mut self.scratch, &mut stats);
+        if crate::text_aa::debug_enabled() {
+            self.log_text_aa(params, target.decode_srgb_output);
+        }
         stats.prepare_us = u32::try_from(started.elapsed().as_micros()).unwrap_or(u32::MAX);
         stats.ops = self.scratch.plan.stats.ops;
         stats.cmds = u32::try_from(self.scratch.plan.cmds.len()).unwrap_or(u32::MAX);
@@ -503,12 +654,16 @@ impl Renderer {
             } else {
                 0
             },
-            _pad0: 0,
+            text_contrast: params.text_contrast,
+            text_gamma: super::execute::resources::globals::text_gamma_ratios(params.text_gamma),
         };
         // 10 §2.6: every pass target's slot is staged, then uploaded once before the passes.
         self.globals_staging.begin(super::execute::tier_c::slot_stride(device));
+        self.composite_staging.begin(super::execute::tier_c::slot_stride(device));
         let root_slot = self.globals_staging.push(&globals);
         debug_assert_eq!(root_slot, 0);
+        // Before `resolve_frame`: layer / Tier C / GPU-mask slots copy this frame's text params.
+        self.text_params = (globals.text_contrast, globals.text_gamma);
         self.write_clips(device, queue, &mut stats);
 
         self.pipelines.prewarm(device, &self.shaders, &self.layouts, format, 1, &mut stats);
@@ -525,8 +680,11 @@ impl Renderer {
             );
         }
         resolve_frame(self, device, queue, &mut stats);
+        // M30: a frame whose draws were dropped leaves the persistent root stale.
+        let mut draws_dropped = false;
         // M07: the first segment's slices (the only one on normal frames).
         if !self.upload_segment(device, queue, 0, &mut stats) {
+            draws_dropped = true;
             // 11 §2.6: an arena could not grow even after a retry — skip this frame's draws
             // (the passes still clear; nothing references the missing data).
             let plan = &mut self.scratch.plan;
@@ -557,7 +715,7 @@ impl Renderer {
         super::execute::image_brushes::prepare(self, device, queue, format, &mut stats);
         super::execute::shader_brushes::prepare(self, device, queue, format, &mut stats);
         let composites =
-            super::execute::tier_c::prepare_runs(self, device, queue, target.targets, format, &mut stats);
+            super::execute::tier_c::prepare_runs(self, device, target.targets, format, &mut stats);
         self.render_segment_offscreen(&mut encoder, 0, target.targets, &composites, format, &mut stats);
         let layers =
             super::execute::layers::acquire_layers(self, device, queue, target.targets, format, &mut stats);
@@ -576,12 +734,49 @@ impl Renderer {
                 None => stats.record(Unsupported::CustomUnregistered),
             }
         }
-        queue.write_buffer(&self.globals_buffer, 0, self.globals_staging.bytes());
+        self.globals_staging.write(
+            &mut self.uploads,
+            "globals",
+            self.globals_slots,
+            queue,
+            &self.globals_buffer,
+        );
+        self.composite_staging.write(
+            &mut self.uploads,
+            "composite",
+            self.composite_slots,
+            queue,
+            &self.composite_buffer,
+        );
         let mut segments = std::mem::take(&mut self.segments);
         super::prepare::passes::segment_passes(&self.scratch.plan, &mut segments);
+        // M33: each offscreen layer in one pass, before its parent (no resumed passes) — when
+        // no two layers share a pool slot and none needs MSAA, effects, a backdrop or a projection.
+        {
+            let plan = &self.scratch.plan;
+            let pool = &target.targets.pool;
+            let slots: Vec<usize> = layers.iter().flatten().map(|l| l.slot).collect();
+            let unique = slots.iter().enumerate().all(|(i, s)| !slots[..i].contains(s));
+            super::prepare::passes::hoist_layer_passes(&mut segments, |l| {
+                let (Some(Some(t)), Some(d)) = (layers.get(l as usize), plan.layers.get(l as usize)) else {
+                    return false;
+                };
+                unique
+                    && t.backdrop.is_none()
+                    && t.effect_passes.is_empty()
+                    && pool.textures(t.slot).msaa.is_none()
+                    && matches!(
+                        d.path,
+                        super::prepare::plan::CompositePath::Over
+                            | super::prepare::plan::CompositePath::Compose
+                    )
+            });
+        }
         // 09 §4.4: a backdrop composite into the root copies from it, so the root renders into a
-        // copyable intermediate that is blitted to the frame target at the end.
-        let root_color = if self.scratch.plan.root_needs_backdrop {
+        // copyable intermediate that is blitted to the frame target at the end. M30: a target
+        // that tracks damage always does — that intermediate is its persistent frame.
+        let tracking = !nested && target.targets.tracks_damage();
+        let root_color = if self.scratch.plan.root_needs_backdrop || tracking {
             target
                 .targets
                 .root_color(device, size, format, &mut stats)
@@ -589,9 +784,54 @@ impl Renderer {
         } else {
             None
         };
+        let damage = self.frame_damage(
+            scene,
+            params,
+            target.targets,
+            target.decode_srgb_output,
+            tracking && root_color.is_some(),
+            size,
+        );
+        // A partial frame renders its damage into a cleared scratch target, copied into the root.
+        let scratch = match damage {
+            Damage::Rect(_) => target
+                .targets
+                .damage_scratch(device, size, format, &mut stats)
+                .map(|r| (r.texture.clone(), r.view.clone())),
+            Damage::Full | Damage::Empty => None,
+        };
+        let damage =
+            if matches!(damage, Damage::Rect(_)) && scratch.is_none() { Damage::Full } else { damage };
+        match damage {
+            Damage::Full => {
+                stats.full_redraws += 1;
+                stats.damage_px = u64::from(size.0) * u64::from(size.1);
+            }
+            Damage::Rect(r) => stats.damage_px = u64::from(r.x1 - r.x0) * u64::from(r.y1 - r.y0),
+            Damage::Empty => stats.damage_px = 0,
+        }
+        let damage_rect = match damage {
+            Damage::Rect(r) => Some(r),
+            Damage::Full | Damage::Empty => None,
+        };
         target.targets.end_frame_root(root_color.is_some());
-        let root_view = root_color.as_ref().map_or(target.view, |r| &r.1);
-        for seg in &segments {
+        let root_view = match (&scratch, &root_color) {
+            (Some(s), _) => &s.1,
+            (None, Some(r)) => &r.1,
+            (None, None) => target.view,
+        };
+        // M30: nothing changed — the persistent root is presented as it is.
+        // M33: a group is a segment plus the ones that continue its pass.
+        let mut groups = Vec::new();
+        for (i, s) in segments.iter().enumerate().filter(|_| damage != Damage::Empty) {
+            match groups.last_mut() {
+                Some((_, end)) if s.continues => *end = i + 1,
+                _ => groups.push((i, i + 1)),
+            }
+        }
+        for &(first, end) in &groups {
+            let (seg, group) = (&segments[first], &segments[first..end]);
+            let last = &segments[end - 1];
             let Some(seg_target) = super::execute::layers::segment_target(seg.target, size, &layers) else {
                 continue;
             };
@@ -603,7 +843,7 @@ impl Renderer {
                     // M26: a multisampled layer resolves only where the plan says so (its final
                     // pass, or before a backdrop capture of it).
                     let (v, r) = match &tex.msaa {
-                        Some((_, m)) => (m, seg.resolve.then_some(&tex.color.1)),
+                        Some((_, m)) => (m, last.resolve.then_some(&tex.color.1)),
                         None => (&tex.color.1, None),
                     };
                     (v, r, wgpu::Color::TRANSPARENT, "pebbles.gpu.pass.layer")
@@ -623,7 +863,7 @@ impl Renderer {
                     // color again — discard it (free on tilers). Every other pass stores.
                     ops: wgpu::Operations {
                         load,
-                        store: if resolve_target.is_some() && seg.is_final {
+                        store: if resolve_target.is_some() && last.is_final {
                             wgpu::StoreOp::Discard
                         } else {
                             wgpu::StoreOp::Store
@@ -635,26 +875,43 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let range = seg.cmds.start as usize..seg.cmds.end as usize;
             // 09 L52: layer segments are grouped for frame debuggers.
             let layer_seg = matches!(seg.target, super::prepare::plan::TargetRef::Layer(_));
             if layer_seg {
                 pass.push_debug_group("pebbles.gpu.layer");
             }
-            encode(self, &mut pass, format, &mut stats, &composites, range, seg_target, &layers);
+            let seg_damage = match seg.target {
+                super::prepare::plan::TargetRef::Root => damage_rect,
+                // Layers render whole (their targets are cleared every frame).
+                super::prepare::plan::TargetRef::Layer(_) => None,
+            };
+            for g in group {
+                let range = g.cmds.start as usize..g.cmds.end as usize;
+                encode(
+                    self,
+                    &mut pass,
+                    format,
+                    &mut stats,
+                    &composites,
+                    range,
+                    seg_target,
+                    &layers,
+                    seg_damage,
+                );
+            }
             if layer_seg {
                 pass.pop_debug_group();
             }
             drop(pass);
             stats.render_passes += 1;
             if let super::prepare::plan::TargetRef::Layer(i) = seg.target
-                && seg.is_final
+                && last.is_final
                 && let Some(l) = layers.get(i as usize).and_then(Option::as_ref)
                 && !l.effect_passes.is_empty()
             {
                 self.run_effect(device, &mut encoder, l, target.targets, format, &mut stats);
             }
-            if let super::prepare::passes::AfterPass::Custom(i) = seg.after
+            if let super::prepare::passes::AfterPass::Custom(i) = last.after
                 && let Some(&super::prepare::plan::DrawCmd::Custom { op }) =
                     self.scratch.plan.cmds.get(i as usize)
                 && let Some(item) = self.scratch.plan.customs.get(op as usize)
@@ -726,21 +983,23 @@ impl Renderer {
                     encoder.pop_debug_group();
                 }
             }
-            if let super::prepare::passes::AfterPass::CopyBackdrop(l) = seg.after {
+            if let super::prepare::passes::AfterPass::CopyBackdrop(l) = last.after {
                 let root = root_color.as_ref().map(|r| &r.0);
                 self.copy_backdrop(&mut encoder, l, &layers, target.targets, root, &mut stats);
             }
-            if let super::prepare::passes::AfterPass::NextSegment(k) = seg.after {
+            if let super::prepare::passes::AfterPass::NextSegment(k) = last.after {
                 // M07: submit this segment, upload the next one's slices (the arenas are reused,
                 // so a submit must separate them), and render its offscreen jobs and runs.
                 encoder.pop_debug_group();
                 let next = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("pebbles.gpu.encoder.segment"),
                 });
-                queue.submit([std::mem::replace(&mut encoder, next).finish()]);
+                let uploads = self.uploads.flush(device, queue, &mut stats);
+                queue.submit(uploads.into_iter().chain([std::mem::replace(&mut encoder, next).finish()]));
                 encoder.push_debug_group("pebbles.gpu.frame");
                 if !self.upload_segment(device, queue, k as usize, &mut stats) {
                     // 11 §2.6: the rest of the frame's draws are skipped.
+                    draws_dropped = true;
                     break;
                 }
                 self.render_segment_offscreen(
@@ -754,8 +1013,27 @@ impl Renderer {
             }
         }
         self.segments = segments;
-        if let Some((_, view)) = &root_color {
-            self.blit_root(device, &mut encoder, view, target.view, format, &mut stats);
+        // M30: the redrawn damage joins the persistent root.
+        if let (Some(r), Some((scratch, _)), Some((root, _))) = (damage_rect, &scratch, &root_color) {
+            let at = |texture| wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: r.x0, y: r.y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            };
+            encoder.copy_texture_to_texture(
+                at(scratch),
+                at(root),
+                wgpu::Extent3d { width: r.x1 - r.x0, height: r.y1 - r.y0, depth_or_array_layers: 1 },
+            );
+        }
+        if draws_dropped {
+            target.targets.reset_damage();
+        }
+        if root_color.is_some()
+            && let Some(group) = target.targets.root_blit_group(device, &self.layouts.blit, &mut stats)
+        {
+            self.blit_root(device, &mut encoder, &group, target.view, format, &mut stats);
         }
         if !nested && let Some(t) = &mut self.timer {
             t.end(&mut encoder, target.view);
@@ -764,7 +1042,12 @@ impl Renderer {
         let command_buffer = encoder.finish();
         stats.encode_us = u32::try_from(encode_started.elapsed().as_micros()).unwrap_or(u32::MAX);
         let submit_started = web_time::Instant::now();
-        queue.submit([command_buffer]);
+        // M33: the frame's batched buffer writes land first (as `write_buffer` would).
+        let uploads = self.uploads.flush(device, queue, &mut stats);
+        let submission = queue.submit(uploads.into_iter().chain([command_buffer]));
+        if !nested {
+            self.throttle(device, submission);
+        }
         if !nested && let Some(t) = &mut self.timer {
             t.after_submit();
             stats.gpu_us = t.poll(device);
@@ -812,6 +1095,26 @@ impl Renderer {
 }
 
 impl Renderer {
+    /// Record a frame's submission and wait for the oldest one past [`MAX_FRAMES_IN_FLIGHT`].
+    /// Native only: wasm cannot block, and the browser paces frames itself.
+    fn throttle(&mut self, device: &wgpu::Device, submission: wgpu::SubmissionIndex) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.in_flight.push_back(submission);
+            while self.in_flight.len() > MAX_FRAMES_IN_FLIGHT {
+                let Some(oldest) = self.in_flight.pop_front() else { break };
+                // A timeout or a lost device is not this frame's error: loss is reported by the
+                // device hooks and the next `render` (08 §6).
+                let _ = device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(oldest),
+                    timeout: Some(std::time::Duration::from_secs(30)),
+                });
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (device, submission);
+    }
+
     /// 09 §4.4 `AfterPass::CopyBackdrop(layer)`: after the parent's segment before the layer's
     /// push, copy the parent's pixels under the layer bounds into the layer's backdrop texture
     /// (the parent does not change again until the layer composites).
@@ -858,11 +1161,44 @@ impl Renderer {
     }
 
     /// 09 §4.4 `BlitRoot`: the root intermediate into the frame target (`blend: None`).
+    /// M30: what this frame of `target` must redraw. Backdrop composites read the root
+    /// mid-frame and custom renderers paint arbitrary pixels, so either forces a full frame;
+    /// the tracker still records the frame.
+    fn frame_damage(
+        &self,
+        scene: &Scene,
+        params: &FrameParams,
+        targets: &mut super::FrameTargets,
+        decode_srgb: bool,
+        tracking: bool,
+        size: (u32, u32),
+    ) -> Damage {
+        if !tracking {
+            return Damage::Full;
+        }
+        let key = FrameKey {
+            size,
+            root_transform: params.root_transform.as_coeffs(),
+            scale_factor: params.scale_factor,
+            glyph_hint: params.glyph_hint,
+            base_color: params.base_color.components,
+            decode_srgb,
+            persistent_generation: targets.root_generation(),
+            lcd: self.lcd_for(params, decode_srgb),
+        };
+        let damage = targets.damage_frame(scene, key);
+        if self.scratch.plan.root_needs_backdrop || !self.scratch.plan.customs.is_empty() {
+            Damage::Full
+        } else {
+            damage
+        }
+    }
+
     fn blit_root(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        src: &wgpu::TextureView,
+        group: &wgpu::BindGroup,
         dst: &wgpu::TextureView,
         format: wgpu::TextureFormat,
         stats: &mut FrameStats,
@@ -876,15 +1212,6 @@ impl Renderer {
             variant: 0,
         };
         self.pipelines.ensure(device, &self.shaders, &self.layouts, key, stats);
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pebbles.gpu.bind.blit"),
-            layout: &self.layouts.blit,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(src),
-            }],
-        });
-        stats.bind_groups_created += 1;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("pebbles.gpu.pass.blit"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -905,7 +1232,7 @@ impl Renderer {
         let Some(pipeline) = self.pipelines.get_ensured(key) else { return };
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &self.globals_bg, &[0, 0, 0]);
-        pass.set_bind_group(1, &group, &[]);
+        pass.set_bind_group(1, group, &[]);
         stats.bind_group_switches += 2;
         pass.draw(0..3, 0..1);
         stats.draw_calls += 1;
@@ -922,11 +1249,11 @@ impl Renderer {
             // Group 0 is rebuilt by `write_mask_clips` (its key includes `clip_slots`).
             stats.buffers_created += 1;
         }
-        let stride = super::execute::tier_c::slot_stride(device);
-        for (i, c) in self.scratch.plan.sdf_clips.iter().enumerate() {
-            let p = super::gpu_types::ClipParams { rect: c.rect, radii: c.radii };
-            queue.write_buffer(&self.clip_buffer, i as u64 * stride, bytemuck::bytes_of(&p));
+        self.uniform_scratch.begin(super::execute::tier_c::slot_stride(device));
+        for c in &self.scratch.plan.sdf_clips {
+            self.uniform_scratch.push(&super::gpu_types::ClipParams { rect: c.rect, radii: c.radii });
         }
+        self.uniform_scratch.write(&mut self.uploads, "clips", self.clip_slots, queue, &self.clip_buffer);
     }
 
     /// 09 L08: resolve every mask-clip record into the coverage atlas (stages uploads; call
@@ -967,7 +1294,7 @@ impl Renderer {
             self.mask_clip_slots = slots;
             stats.buffers_created += 1;
         }
-        let stride = super::execute::tier_c::slot_stride(device);
+        self.uniform_scratch.begin(super::execute::tier_c::slot_stride(device));
         for (i, rec) in self.scratch.plan.mask_clips.iter().enumerate() {
             let slot = self.mask_clip_slots_resolved.get(i).copied().flatten();
             #[allow(clippy::cast_precision_loss)] // device px and atlas texels ≪ 2^24
@@ -994,8 +1321,15 @@ impl Renderer {
                 // No record (index 0) or an atlas overflow: coverage 1 (the scissor still clips).
                 None => super::gpu_types::MaskClipParams { rect: [0.0; 4], atlas: [0.0; 4] },
             };
-            queue.write_buffer(&self.mask_clip_buffer, i as u64 * stride, bytemuck::bytes_of(&p));
+            self.uniform_scratch.set(u32::try_from(i).unwrap_or(u32::MAX), &p);
         }
+        self.uniform_scratch.write(
+            &mut self.uploads,
+            "mask_clips",
+            self.mask_clip_slots,
+            queue,
+            &self.mask_clip_buffer,
+        );
         let (view, generation) = self.glyph_atlas.mask_view();
         let key = (self.globals_slots, self.clip_slots, self.mask_clip_slots, generation);
         if key != self.globals_bg_key {
@@ -1382,6 +1716,11 @@ impl Renderer {
         self.color_flags
     }
 
+    /// The current frame's `Globals` (text contrast, text gamma ratios), reused by every slot.
+    pub(crate) fn text_params(&self) -> (f32, [f32; 4]) {
+        self.text_params
+    }
+
     pub(crate) fn composite_buffer(&self) -> &wgpu::Buffer {
         &self.composite_buffer
     }
@@ -1471,12 +1810,15 @@ fn white_texture(
         label: Some("pebbles.gpu.sampler.white"),
         ..Default::default()
     });
+    // Nearest, clamp: mode 0.
+    let mode = super::execute::resources::bind_groups::mode_buffer(device, 0);
     let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("pebbles.gpu.bind.white"),
         layout: &layouts.texture,
         entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: mode.as_entire_binding() },
         ],
     });
     (tex, bg)
@@ -1510,11 +1852,16 @@ fn globals_bind_group(
             size: wgpu::BufferSize::new(32),
         })
     };
+    let globals_window = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+        buffer: globals,
+        offset: 0,
+        size: wgpu::BufferSize::new(super::execute::resources::globals::GLOBALS_SIZE),
+    });
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("pebbles.gpu.bind.globals"),
         layout: &layouts.globals,
         entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: window(globals) },
+            wgpu::BindGroupEntry { binding: 0, resource: globals_window },
             wgpu::BindGroupEntry { binding: 1, resource: window(clips) },
             wgpu::BindGroupEntry { binding: 2, resource: window(mask_clips) },
             wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(mask_atlas) },

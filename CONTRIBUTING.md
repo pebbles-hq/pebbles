@@ -73,6 +73,8 @@ genuinely infra-timeout-prone job (not a logic failure) is re-run, not weakened.
 | `PEBBLES_PRESENT_MODE`, `PEBBLES_FRAME_LATENCY` | Override the present mode and the frame latency. |
 | `PEBBLES_GPU_TIMING=1` | Request timestamp queries and report `FrameStats::gpu_us`. |
 | `PEBBLES_SYNTH_GPU_LOSS` | Simulate a lost device to exercise the rebuild path. |
+| `PEBBLES_SYNTH_GPU_DEAD=1` | Test tool: every GPU context after the first finds no adapter, so with `PEBBLES_SYNTH_GPU_LOSS` every rebuild fails and the reset backoff (1, 2, 4, 8, then 10 s) runs. |
+| `PEBBLES_FRAME_STATS=1` | Per-frame `[pebbles frame]` / `[pebbles gpu]` lines plus a once-a-second `[pebbles run]` summary (presents per window, `resize_sync_timeouts`, present gaps, configure counts). On the web: `?pebbles-frame-stats=1`. |
 
 ### Reading the `GPU:` line
 
@@ -122,8 +124,39 @@ group, with nested `pebbles.gpu.layer`, `pebbles.gpu.effect` and `pebbles.gpu.cu
 groups, so the event browser follows the layer tree. An unnamed resource is a bug;
 please report it.
 
+## Rendering regressions
+
+The post-removal regression policy (wgpu migration 11 §7.4):
+
+1. The golden lane (05 §9) is blocking. A golden/reference update is allowed only in a dedicated commit titled
+   `goldens: <reason>` whose PR attaches the render-check report and side-by-side images and has reviewer sign-off.
+2. The committed self-goldens of our renderer stay the regression baseline (DR-21); a deliberate visual change is a
+   reviewed spec change that updates the spec, the golden model and the affected self-goldens in one PR (05 §9).
+3. Any rendering regression is **P1**: fixed or reverted within 5 working days.
+4. Bisect with `just render-check-refs` (O07): `git bisect start <bad> <good>` then `git bisect run just
+   render-check-refs` (only between commits that contain tools/render-check, i.e. after V10).
+5. Write the policy into `pebbles/CONTRIBUTING.md` (O07).
+
+`just render-check-refs` checks against the golden model and the committed self-goldens and exits non-zero on any
+FAIL; it never updates goldens.
+
 ## Publish checklist (future)
 
 - [ ] Per-crate `README.md`s (crates.io renders them)
 - [ ] `CHANGELOG.md` entry + version bump across `workspace.package`
 - [ ] `cargo publish` bottom-up: foundation → icons → render → core → widgets → shell → macros → pebbles
+
+## Release gate: every required CI lane green on the release commit
+
+```sh
+GH_TOKEN=$(gh auth token) scripts/release-check.py <sha> \
+  --sibling pebbles-hq/pebbles-markdown=<sha> \
+  --sibling pebbles-hq/pebbles-charts=<sha> \
+  --sibling pebbles-hq/pebbles-code-editor=<sha>
+```
+
+For each workflow (CI, Security, Licenses) the latest run on `<sha>` counts, whatever triggered it
+(re-run or `gh workflow run ci.yml --ref <branch>` to refresh it). The script prints every required
+lane (`REQUIRED` in the script) as `ok`, `RED` or `MISSING` with its run URL and exits 1 unless
+all are green; each `--sibling owner/repo=sha` needs a run on that sha with every non-skipped job
+green. `scripts/release-check.py --self-test` checks the matching logic offline.

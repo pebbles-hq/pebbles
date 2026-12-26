@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+      - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2.87.31
         with:
           tool: cargo-audit
       # Fails on any VULNERABILITY affecting the locked graph. Deliberately not
@@ -60,7 +60,7 @@ jobs:
       # rust-toolchain.toml, which made every run log a toolchain override
       # error. Running it here means CI and `cargo deny` locally behave
       # identically.
-      - uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2.87.4
+      - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2.87.31
         with:
           tool: cargo-deny
       - run: cargo deny check ${{ matrix.check }}
@@ -132,9 +132,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Install nightly + miri
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: nightly
           components: miri
@@ -164,14 +163,13 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - name: Install nightly
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # v1
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: nightly
       - run: cargo install cargo-fuzz --locked
       - name: Seed the font corpus from the bundled fonts
-        run: mkdir -p fuzz/corpus/font_bytes && cp crates/pebbles-render/assets/fonts/*.ttf fuzz/corpus/font_bytes/
+        run: mkdir -p fuzz/corpus/font_bytes && cp crates/pebbles-render/assets/fonts/*.ttf fuzz/regressions/font_bytes/* fuzz/corpus/font_bytes/
       # `+nightly`: rust-toolchain.toml pins stable (see the miri job).
       - run: cargo +nightly fuzz run font_bytes -- -max_total_time=600 -timeout=10
       - run: cargo +nightly fuzz run text_layout -- -max_total_time=600 -timeout=10

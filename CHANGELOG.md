@@ -6,18 +6,203 @@ All notable changes to Pebbles are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed — one renderer: wgpu
+### Changed — one tab design (underline strips)
+- `Tabs` underline variant: the selected tab carries a 2 px accent underline on its bottom
+  edge spanning the tab (was 3 px), hover / pressed tint the tab, disabled labels are dimmed.
+- New `tab_strip(selected).item(label, count, on_select)` (a strip without content, with an
+  optional count badge) and `tab_indicator(color)` / `TAB_INDICATOR_H` so apps draw every
+  tab row (including custom editor tabs) with the same indicator.
+
+### Fixed — secondary windows behave like the main window (multi-window audit)
+- Input parity: secondary windows now get every mouse button (right-click context menus,
+  middle click, raw `on_button_down/up` + captured moves), scrollbar drags and double /
+  triple click; key presses go through the SAME precedence as the main window
+  (`route_key_press`: Tab indent vs focus move, Shift+Alt+F format, ⌘ on macOS, scroll
+  keys; the raw handler now runs before Escape-dismisses-modal, as on the main window).
+- `close_window(id)` now tears the window down like the close button does (tree disposed,
+  per-window overlay/dialog/toast state dropped) — it leaked the tree before.
+- Quitting closes every secondary window and runs its `on_close`; a window that fails to
+  come up runs `on_close` too.
+- Secondary windows publish `window_state(id)` (focused / maximised) for app-drawn title
+  bars, and react to OS light/dark changes.
+- The window background follows the theme by default (`WindowSpec::background` is now
+  `Option<Color>`, `None` = theme), so a theme switch in one window repaints the others.
+
+### Added — window registry and geometry
+`is_window_open`, `open_windows`, `close_all_windows`, `window_bounds(id)` (position + size,
+kept up to date on move/resize, readable in `on_close` — for remembering window placement),
+`window_root` (the tree a secondary window mounts), and in pebbles-testing `TestWindows`, a
+headless secondary-window manager (open / close / focus / quit) for multi-window tests.
+
+### Added — `TextField::focus_request(Signal<bool>)`
+Take focus whenever the signal is `true` (at mount or later, even from another focused
+widget), then reset it — Flutter's `FocusNode.requestFocus()` from outside the field.
+
+### Changed — desktop cursors: the arrow over clickable controls (`Theme::action_cursor`)
+A new design token, `Theme::action_cursor`, is the cursor over buttons, tabs, menu items,
+explorer rows, toggles and any tappable `GestureDetector` without its own cursor. The Default
+design seeds the arrow (`Cursor::Default`), as VS Code, JetBrains, GTK, macOS and Windows do;
+Tailwind and Material keep the web's hand (`Cursor::Pointer`). Links keep the hand in every
+design. Previously every tappable detector defaulted to the hand. `action_cursor()` reads it.
+
+### Changed (breaking) — Default design: standard desktop sizes, one size scale, custom sizes
+The Default design now matches mainstream desktop apps (VS Code, JetBrains, Zed, macOS):
+13 px body/UI text (was 14), 28 px md controls, 16 px icons, and menubar triggers with 13 px
+regular-weight labels and 8 px side padding (were 14 px semibold, ~10 px). A new shared
+`ControlSize::{Xs, Sm, Md, Lg, Custom(ControlMetrics)}` resolves through the theme's
+`SizeScale` token (`theme().sizes`; Default xs/sm/md/lg = 20/24/28/32 px tall, Tailwind
+28/32/36/40, Material 32/36/40/48). Every sized component — `Button`, `IconButton`,
+`Toggle`, `ToggleGroup`, `Checkbox`, `Switch`, `Radio`, `RadioGroup`, `TextField`, `Select`,
+`Chip`, `Pagination` — takes `.size(..)` and is exactly the size's height, so mixed rows line
+up; icon buttons are now `height`-square (they were 34 px next to ~25 px text buttons) and
+pagination arrows and pages are level. `ControlSize::custom(h)` derives font / padding /
+icon from any height (works down to 16 px); `ControlMetrics { height, font, padding_x, icon }`
+sets them exactly. Migration: `ButtonSize` and `ToggleSize` are aliases of `ControlSize`
+(existing `Sm`/`Md`/`Lg` keep compiling, but matches must cover `Xs` and `Custom`);
+`IconButton::size` now takes a `ControlSize` — use `.icon_size(px)` for the glyph and
+`.padding(px)` for the old shrink-wrapped box. Button heights no longer come from vertical
+padding; `Theme::design(..)` now also re-seeds `font_size` and `sizes`.
+
+### Added — client-side window decorations (custom title bars)
+Apps can draw their own title bar like VS Code (`window.titleBarStyle: "custom"`) and Zed:
+turn the OS frame off with `App::decorations(false)` or `window::set_window_decorations(id,
+false)`, wrap the bar in `window_chrome::window_drag_area` (a drag hands the move to the
+window manager via winit `drag_window` once past the pan slop, so clicks stay clicks; a
+double-click calls `toggle_window_maximized`; a right-click opens the window manager's menu,
+`show_window_menu`) and the window in `window_chrome::window_resize_frame` (6 px edge and
+12 px corner borders with the CSS `ns/ew/nwse/nesw-resize` cursors, winit
+`drag_resize_window`; none while maximised or full screen). `window::window_state(id)` is a
+reactive `WindowState { maximized, fullscreen, minimized, focused }` the shell publishes, so
+the maximise button can show the restore glyph. New `Cursor::{NsResize, EwResize,
+NwseResize, NeswResize}`. All runtime window commands (`minimize_window`,
+`set_window_maximized`, …) now address the main window too (`MAIN_WINDOW`); before, only
+secondary windows were found. `WindowCommand` is `Clone + Debug + PartialEq` so tests can
+assert on `take_window_commands()`.
+
+### Fixed — test harness: stepwise pans follow the pointer like the shell
+`Harness::button_down` / `pointer_move` / `button_up` now run the pan gesture (slop, then
+`pan_start` / `pan_update` to the captured target wherever the pointer goes, `pan_end` on
+release), with a frame between steps, so re-render-mid-drag bugs reproduce headless.
+
+### Fixed — file explorer: keyboard focus stays in view; badges clear the scrollbar
+In a scrolled explorer every handled key (arrows, Home/End, type-to-find, F2) reveals the
+active row with VS Code's minimal scroll, as do `reveal_path` (auto-reveal of the active
+file), the inline New File/New Folder input and rename. New `FileExplorer::scroll_into_view`.
+Row content keeps a right gutter the width of the overlay scrollbar, so git/problem badges
+never sit under it. `ScrollHandle` now reports the applied/painted offset immediately, so
+back-to-back `ensure_visible` calls measure from the position on screen.
+
+### Added — raw key events for focused widgets (Flutter `Focus.onKeyEvent`)
+`FocusNode::on_key_event(Rc::new(|e: &KeyEvent| -> KeyEventResult))`: while focused, a widget
+sees every key down / repeat / up — `LogicalKey`, `PhysicalKey` (W3C `code`), text, `Mods` —
+before the shell maps it to a `KeyInput` intent or a shortcut. `Handled` consumes; `Ignored`
+continues to the intent → shortcut → Tab → activation → key-scroll chain. PageUp/PageDown,
+Insert, F1–F35 and bare modifiers now reach a widget. The key → intent mapping moved into
+`pebbles_core::keyboard` (`intent_for`, `shortcut_key_for`, `KeyEvent::intent`), shared by
+the shell and the test harness. `ShortcutKey` gains `PageUp`, `PageDown`, `Insert`.
+
+### Added — `Shortcut::physical`: bindings by key position
+`create_shortcut(Shortcut::physical("Ctrl+Shift+`"), ..)` matches the key at the W3C `code`
+position (`Backquote`) whatever the layout prints there. `create_shortcut` /
+`create_shortcut_if` now take `impl Into<Shortcut>`; strings stay logical (unchanged).
+`shortcuts::dispatch_key_event` / `dispatch_physical`, `shortcuts::chord_event`.
+
+### Added — `Listener`-style pointer callbacks on `GestureDetector`
+`on_pointer_signal(|e: PointerScrollEvent| -> bool)` (wheel / trackpad: local position,
+`delta` in logical px with Flutter's `scrollDelta` sign, `ScrollUnit::Lines`/`Pixels`; `true`
+consumes, so ancestors and scroll views don't scroll), `on_button_down` / `on_button_up`
+(any button), `on_pointer_move` (captured from the press, any button, no slop) and
+`on_pointer_hover`. `PointerEvent` gains `buttons` (bit set; **breaking** for code that
+builds `PointerEvent` literals).
+
+### Fixed — hover callbacks reported window coordinates
+`on_hover_enter` / `on_hover_exit` / `on_hover_move` received the window position in
+`PointerEvent::position` (documented as local); they now get local coordinates. This also
+fixes the menubar's hover-switch anchor and text link hover hit-testing inside offset text.
+
+### Added — canvas text + text measurement
+`Canvas::draw_text`, `draw_paragraph` (rich spans, wrap), `measure_text`, `monospace_cell`,
+laid out like `Text`. `TextEnv::measure_text` / `monospace_cell` and the context-free
+`pebbles_render::measure_text` / `monospace_cell` (bundled + `App::font` faces).
+
+### Changed — `pebbles-testing` delivers background tasks; key chords
+`Harness::frame` / `draw` (and so `tick` / `settle`) call `task::pump`, delivering finished
+`spawn` / `create_resource` work; `wait_for_tasks(timeout)` waits in real time for in-flight
+work without advancing the animation clock (Flutter `runAsync`). New `press("Ctrl+Shift+P")`, `key_down` /
+`key_up` (raw `KeyEvent`s through the shell's key routing), `wheel`, `button_down` /
+`pointer_move` / `button_up`; `scroll` now goes through the pointer signal first.
+
+### Added — gallery "Listener & Raw Keys" page (Interaction)
+
+### Changed (breaking) — `Checkbox::on_changed` receives the new value
+`checkbox(v).on_changed(|new: bool| ..)` now gets the new value (`!v`, or `true` from the
+indeterminate state), like Flutter `Checkbox.onChanged`. **Migration:** `.on_changed(move || x)`
+→ `.on_changed(move |_| x)`, or keep the argument-less shape with the new `.on_tap(..)` (which
+also still accepts an `action(..)` `Callback`).
+
+### Changed — `Harness::find_text` matches rendered text (Flutter `find.text`)
+`find_text` now also matches any rendered `Text` / rich-text paragraph whose full content is
+exactly the query (previously only accessibility labels). New `Harness::find_all_text`.
+
+### Added — `FileExplorer::set_load_filter` (ignore hook)
+`set_load_filter(|path, is_dir| bool)` / `clear_load_filter()`: in filesystem mode, entries
+for which the filter returns `false` are skipped when `open_folder` reads the root and when
+folders load lazily on expand (VS Code `files.exclude`-style: `.git`, `target/`, ...).
+
+### Fixed — pending timers no longer keep the app redrawing every frame
+`animation::active()` (and `tick`'s return) no longer count pending `set_timeout` /
+`create_timeout` timers; the shell sleeps until `animation::next_deadline` and draws one frame
+when a timer is due. `next_deadline` now anchors not-yet-anchored timers. New
+`animation::has_pending_timeouts()`. `pebbles_testing` `settle()` still waits for pending timers.
+
+### Changed — Shift-significant editor chords; unhandled keys bubble to app shortcuts
+Ctrl+P no longer maps to `KeyInput::CommandPalette` (VS Code: it is workbench Quick Open);
+Ctrl+Shift+P does. Ctrl+Shift+F / Ctrl+Shift+H no longer map to `Find` / `Replace` (they are
+"find/replace in files"). Those keys now reach app-level `create_shortcut` bindings.
+New `FocusNode::register_editor_bubbling` / `register_code_editor_bubbling`: the handler returns
+whether it handled the intent, and `false` lets the key bubble to app shortcuts (Flutter
+`Shortcuts`/`Actions` semantics). `TextField` declines code-editor commands (Find, Replace,
+CommandPalette, Format, ...), so app shortcuts fire while a text field is focused.
+
+### Added — `ThemeMode`: follow the system light/dark setting
+`theme::ThemeMode { System, Light, Dark }` (default `System`, like Flutter's `ThemeMode.system`).
+In `System` the app follows the platform brightness the shell reads from the window at startup
+and on `WindowEvent::ThemeChanged` (`theme::set_platform_brightness`), falling back to light
+when the platform reports none. New: `set_theme_mode`, `theme_mode`, `platform_brightness`,
+`Brightness`. `set_theme` / `toggle_theme` pin an explicit `Light` / `Dark`; `set_design` keeps
+the mode. Linux: winit reports no desktop color-scheme (X11: none; Wayland: only an app-set
+override), so Linux apps start light until the app picks a mode.
+
+**Changed:** an app that never calls `set_theme` / `toggle_theme` now starts dark on a
+macOS / Windows / web system set to dark. **Migration:** call `set_theme_mode(ThemeMode::Light)`
+at startup to keep the previous always-light behaviour.
+
+### Changed — design languages: `Compact` is now `Default`
+`DesignLanguage::Compact` is renamed `DesignLanguage::Default` (still the default) and the
+languages are ordered `Default`, `Material`, `Tailwind`. `Theme::compact()` is removed: use
+`Theme::default()` (`Theme` now implements `Default`) or `Theme::light()`. **Migration:** replace
+`DesignLanguage::Compact` with `DesignLanguage::Default` and `Theme::compact()` with
+`Theme::default()`.
+
+### Changed — wgpu is the default renderer (and the only one)
 Pebbles renders with its own wgpu renderer (`pebbles-gpu`) on every platform, with a WebGL2
-fallback on the web. The Vello Hybrid backend and the `vello-hybrid` / `wgpu` cargo features
-are gone, and so is every Vello and Parley dependency.
+fallback on the web. The previous hybrid backend and the renderer-selection cargo features
+are gone, and so is every dependency of the previous renderer and text stack.
 
 **Migration:** apps on default features need nothing. Apps scaffolded before this change:
-delete the backend lines from `[features]` (`default`, `vello-hybrid`, `wgpu`) and depend on
-`pebbles` with default features (drop `default-features = false`). `pebbles run/build/create
---renderer` is deprecated: it is accepted, ignored, and prints a warning. `CaptureError::Backend`
+delete the backend lines from `[features]` (the renderer-selection entries) and depend on
+`pebbles` with default features (drop `default-features = false`). The `--renderer` flag of
+`pebbles run/build/create` is removed (see Removed above). `CaptureError::Backend`
 is removed (it only reported the deleted capture path).
 
-### Changed — text stack: Parley → cosmic-text
+### Removed — the deprecated `--renderer` flag
+`pebbles run`, `build` and `create` no longer accept `-r` / `--renderer` / `--backend`: they are
+now unknown options and the command fails. The guard that rejected render-backend feature keys
+in an app's `[features]` is gone too (cargo reports those itself).
+
+**Migration:** delete the flag from scripts.
+
+### Changed — text stack: cosmic-text
 Text now shapes and lays out with cosmic-text 0.19 on every backend; carets, selection, hit-testing and keyboard motion run on Pebbles' own geometry over the new `TextLayout`.
 
 **Changed**
@@ -34,10 +219,10 @@ Text now shapes and lays out with cosmic-text 0.19 on every backend; carets, sel
 - `text_edit::{caret_rect, set_ime_caret, clear_ime_caret, ime_caret}`.
 
 **Breaking**
-- The `TextEnv::fonts` / `TextEnv::layout` Parley fields and `fonts::FontBlob` are removed.
+- The `TextEnv::fonts` / `TextEnv::layout` previous text-stack fields and `fonts::FontBlob` are removed.
 - `text_edit::get` returns and `text_edit::store` takes `Rc<TextLayout>` (`text_edit::store_text` is a deprecated alias for one release).
 
-**Migration:** code that needs OS fonts builds its `TextEnv` with `TextEnv::with_system_fonts(SystemFonts::Background)` (the runner already does; capture uses `Blocking`); code that read the Parley fields or `fonts::FontBlob` uses the `TextEnv` methods listed under **Added** (`register_font` for runtime fonts).
+**Migration:** code that needs OS fonts builds its `TextEnv` with `TextEnv::with_system_fonts(SystemFonts::Background)` (the runner already does; capture uses `Blocking`); code that read the previous text-stack fields or `fonts::FontBlob` uses the `TextEnv` methods listed under **Added** (`register_font` for runtime fonts).
 
 ### Added — layer effects (wgpu renderer)
 wgpu renderer: blur, backdrop filter, color matrix, dilate/erode and perspective layers (`Painter::push_effect_layer`, `push_backdrop_filter`, `push_projected_layer`; `Transform::matrix4`).
@@ -61,12 +246,12 @@ wgpu renderer: Opacity is exact (no double blending of overlapping children); Op
 A reusable headless renderer (one device for many frames/windows) with typed `CaptureError`s;
 `capture_rgba`/`capture_png` now use it. Capture works under every render backend.
 
-### Removed — the classic `vello` (GPU-compute) backend
-The opt-in `vello` render backend is gone (the `vello` Cargo feature on every crate, its
-host, and `pebbles run/build/create --renderer vello`). Vello Hybrid stays the default
-while the first-party `wgpu` renderer completes its gates. **Migration:** drop `--features vello`
-and `--renderer vello` (use the default, or `--renderer wgpu` to try the new renderer);
-in apps scaffolded by `pebbles create`, delete the line `vello = ["pebbles/vello"]`.
+### Removed — the classic GPU-compute backend
+The opt-in GPU-compute render backend is gone (its Cargo feature on every crate, its host, and
+the matching `pebbles run/build/create --renderer` value). The hybrid backend stays the default
+while the first-party `wgpu` renderer completes its gates. **Migration:** drop that feature and
+`--renderer` value (use the default, or `--renderer wgpu` to try the new renderer); in apps
+scaffolded by `pebbles create`, delete its line from `[features]`.
 
 ### Changed — bundled icon set: Lucide → Tabler (outline + filled)
 The default icon set is now **Tabler Icons** (MIT), replacing Lucide. Tabler is more
@@ -105,7 +290,7 @@ Render any widget tree to a PNG or raw RGBA with no window, via
 `pebbles_shell::capture::{capture_png, capture_rgba}` — the export primitive for
 chart/report export, server-side rendering and golden-image tests. Animations settle to
 their final (reduced-motion) frame first, so entry/transition tweens don't leave a
-half-drawn capture. Desktop + the default `vello-hybrid` backend only (it needs an
+half-drawn capture. Desktop + the default hybrid backend only (it needs an
 offscreen GPU device); it shares the hybrid GPU host's render path, so image content in
 the captured tree rasterizes correctly.
 
@@ -214,7 +399,7 @@ glide under jittery frame times (`objects/scroll.rs` tests).
 ### Added — text selection + keyboard link traversal primitives
 `RichText`/`RenderParagraph` gained the primitives the ecosystem widgets needed:
 `on_link_hover` (link hover reporting), `selectable`/`selectable_in` + a
-`SelectionGroup` for **cross-block** drag-select-and-copy (paint via parley
+`SelectionGroup` for **cross-block** drag-select-and-copy (paint via the text layout
 `Selection`, point→byte hit-testing through `text_edit`), and `keyboard_nav` + a
 `RenderParagraph` keyboard-focus ring for **Tab/arrow link traversal**. All
 additive; existing `text_rich` usage is unchanged.
@@ -423,7 +608,7 @@ parsing, with editor shaping O(window).
 `GALLERY_CAPTURE=<dir> cargo run -p gallery --release` renders the real
 Windows & IPC screen and its secondary counter window off-screen — two `Ui`s
 sharing one runtime — driving the actual shared signal + typed channel and
-rasterizing each window through vello to a texture it reads back to raw RGBA
+rasterizing each window through the previous renderer to a texture it reads back to raw RGBA
 (no screenshot tool or display server). `demo/build_demo.py` composites the
 looping GIF + screenshot strip (committed under `demo/`, embedded in the
 README). Captures exact rendered pixels, reproducible in CI.
@@ -476,7 +661,7 @@ shaped-text cache instead of one layout for the whole document:
   hits (tested at 3000 lines: one edit = one shape). A caret blink re-uses the
   whole table untouched (Rc-identity tested).
 - Caret motion, word motion, Home/End, Up/Down, click/drag-select and
-  double-click word-select all run parley WITHIN the line's layout (BiDi,
+  double-click word-select all run the text layout WITHIN the line's layout (BiDi,
   graphemes, and wrapped visual lines inside a source line stay correct) and hop
   source lines at the boundaries. The public `text_edit` API is unchanged — the
   widget layer needed zero edits.
@@ -521,7 +706,7 @@ the content. Landed as one coordinated set:
   a fling frame runs ZERO layout. Clean subtrees also early-out of layout under
   byte-identical constraints, so local changes are O(dirty path), not O(tree).
 - **Rich text spans: one block = ONE shaped layout.** `text_rich(spans)` /
-  `TextSpan` push per-range styles through parley's ranged builder — the
+  `TextSpan` push per-range styles through the text layout's ranged builder — the
   markdown reader stopped building a widget per word (and per code token). Real
   spaces, real newlines, engine-owned wrapping; underline/strikethrough
   decorations now actually paint; inline-code chips are range-box backgrounds;
@@ -533,7 +718,7 @@ the content. Landed as one coordinated set:
   BUILT, whatever the document size; the parse is memoized per source value.
 - **Window-level shape cache + retained fragments.** Shaped layouts are shared
   through the `TextEnv` (content-keyed, generation-evicted): rebuilt paragraphs
-  reuse shapes instead of re-running parley. Every list item is a repaint
+  reuse shapes instead of re-running text layout. Every list item is a repaint
   boundary (`repaint_boundary(..)` for anything else): clean items re-APPEND a
   retained scene fragment each frame instead of re-encoding glyphs and paths.
 
@@ -564,7 +749,7 @@ plus `#` (Python/Ruby/Bash/YAML/TOML) and `--` (SQL/Lua/Haskell) line comments.
   comment, number, ident, punct }` — every token color is a plain `Color`, so a
   theme recolors the whole scheme. Default derives from the palette; the gallery's
   Serif/Compact themes ship warm and cool syntax palettes to show it off.
-- Whitespace renders as non-breaking spaces so indentation is preserved (parley
+- Whitespace renders as non-breaking spaces so indentation is preserved (the text layout
   trims ordinary trailing whitespace). Tests cover token coloring + indentation.
 
 ### Fixed — Markdown View rendering (three separate bugs)
@@ -572,15 +757,15 @@ plus `#` (Python/Ruby/Bash/YAML/TOML) and `--` (SQL/Lua/Haskell) line comments.
   bare `Text` events (no `Paragraph`), so it was never flushed into the item and
   spilled into the following heading. Now flushed at item-end and nested-list start.
 - **Words jammed together**: word-chunks relied on a trailing space for
-  separation, but parley trims trailing whitespace — so `wrap` spacing now adds a
+  separation, but the text layout trims trailing whitespace — so `wrap` spacing now adds a
   real ~0.26em inter-word gap.
 
 ### Fixed — the markdown-screen crash, ROOT CAUSE (a non-finite layout size)
 The real cause, found at last with the dev tooling: a widget on the markdown
 screen laid out to **infinite height** (a `RenderDecoratedBox` sized `1×∞`). That
-∞ became a NaN path coordinate that (a) corrupted vello's GPU glyph atlas —
+∞ became a NaN path coordinate that (a) corrupted the previous renderer's GPU glyph atlas —
 surfacing as the recurring `Texture … is invalid` warning and blank/broken text —
-and (b) hard-panics vello's CPU renderer (`assertion failed: !n.is_nan()`). It
+and (b) hard-panics the previous CPU renderer (`assertion failed: !n.is_nan()`). It
 was never the renderer or the markdown widget; it was one bad layout size.
 - **The fix**: `layout_child` (the single chokepoint every node size passes
   through) now **clamps any non-finite (∞/NaN) size** to the finite max
@@ -593,7 +778,7 @@ was never the renderer or the markdown widget; it was one bad layout size.
   (`clamped non-finite size on RenderDecoratedBox: 1×inf → 1×0 …`) and a
   `nan_report` tripwire scans each frame, so the underlying sizing bug can still
   be fixed properly.
-- **Escape hatch**: `PEBBLES_CPU_RENDER=1` forces vello's CPU pipeline for GPU
+- **Escape hatch**: `PEBBLES_CPU_RENDER=1` forces the CPU pipeline for GPU
   drivers with other issues (slower, but now crash-free on this content).
 
 ### Added — the `pebbles` developer CLI (`crates/pebbles-cli`)
@@ -655,11 +840,11 @@ timeline leading up to it.
 The markdown screen froze to a black window. Root-caused with the new UI log
 (below), which showed the frame loop stalling in exactly one place:
 - **A blocking GPU barrier deadlocked the render thread.** An earlier "driver
-  race" fix called `device.poll(Wait)` with no timeout between the vello pass
+  race" fix called `device.poll(Wait)` with no timeout between the previous renderer's pass
   and present. On this Intel/Vulkan setup that submission never signalled, so
   the main thread blocked forever → black window. Replaced with a non-blocking
   `poll(Poll)` (the swapchain + AutoVsync already pace frames).
-- **Aggressive GPU-stack resets turned a harmless warning into a freeze.** vello
+- **Aggressive GPU-stack resets turned a harmless warning into a freeze.** The previous renderer
   0.10 emits a spurious per-frame `create_view` *validation* error for the
   markdown scene on this GPU — but the frame still renders correctly (measured
   125 fps straight through it). The shell was rebuilding the entire GPU stack
@@ -709,7 +894,7 @@ outliving its owner — plus a policy fix:
   ordering). All component-scoped openers converted: select, dropdown menu,
   context menu, menubar, combobox, multi-select, popover, date field, time
   field.
-- **The frame loop can no longer panic on GPU trouble**: a vello render failure
+- **The frame loop can no longer panic on GPU trouble**: a render failure
   logs, bumps the error counter (scheduling the existing full GPU reset) and
   skips the frame instead of `.expect`-crashing the app; a missing renderer is
   recreated in place.
@@ -812,23 +997,23 @@ outliving its owner — plus a policy fix:
   (GALLERY_TOUR=<ms>) with zero panics and zero GPU errors.
 - **The GPU validation-error crash is root-caused and fixed.** On some
   Linux/Vulkan drivers (seen on RADV/Wayland), queueing the swapchain
-  blit/present while the vello compute submission of the same frame is still
+  blit/present while the previous renderer's compute submission of the same frame is still
   in flight races inside the driver — surfacing as spurious, timing-dependent
   validation errors ("Texture/Buffer … is invalid"; any logging overhead made
   them vanish) that then poison the device, which is why heavy screens (the
   Markdown workbench) crashed and lighter ones didn't. The shell now waits the
-  vello pass out (`device.poll(Wait)`) before touching the swapchain — one
-  frame in flight, zero errors across every screen. Vello itself is pristine
+  previous renderer's pass out (`device.poll(Wait)`) before touching the swapchain — one
+  frame in flight, zero errors across every screen. The renderer itself is pristine
   upstream 0.10; no fork.
 - GPU error recovery now resets the ENTIRE GPU stack — instance, adapter,
   device, all surfaces, all renderers (throttled to ~1/second): a lost device
   hands out invalid resources forever, so renderer-level rebuilds could never
-  recover (observed as `Buffer 'vello.scene' is invalid` on a fresh renderer).
+  recover (observed as `Buffer 'scene' is invalid` on a fresh renderer).
   The event loop also wakes itself when the error count moves, so recovery
   runs even from an idle `Wait` state. Empirically: one recovered error at
   startup, zero repeats, zero panics.
 - GPU error recovery now REBUILDS the poisoned state instead of merely
-  skipping the frame: a failed resource could stay cached inside vello's
+  skipping the frame: a failed resource could stay cached inside the previous renderer's
   renderer pool, erroring on every subsequent frame. The render loop watches
   the uncaptured-error count and recreates the renderer + surface target the
   moment it moves — one recovered error at startup, clean frames after.
@@ -869,7 +1054,7 @@ outliving its owner — plus a policy fix:
 
 Initial development version: the full P2 roadmap — widget catalog +
 shadcn-style components, SolidJS-style reactivity, Flutter three-tree layout,
-Vello/wgpu rendering, Parley text (IME/CJK), theming with live light/dark,
+GPU rendering (wgpu), text (IME/CJK), theming with live light/dark,
 multi-window + IPC, async resources, AccessKit accessibility, native menus and
 global hotkeys (feature-gated), `#[component]` macro, tooltips/overlays,
 virtualized lists, canvas, and the gallery example.

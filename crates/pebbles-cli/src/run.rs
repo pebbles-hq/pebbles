@@ -22,41 +22,6 @@ struct Opts {
     app_args: Vec<String>,
     platform: Platform,
     port: u16,
-    /// `--renderer` was passed (deprecated and ignored: there is one renderer).
-    deprecated_renderer: bool,
-}
-
-/// Printed once when `--renderer` is passed: Pebbles has a single renderer (wgpu).
-pub(crate) const RENDERER_DEPRECATED: &str = "`--renderer` is deprecated and ignored: Pebbles has a single renderer (wgpu). \
-     Remove the flag — it will be removed in a future release.";
-/// Printed when the package still declares a render-backend feature.
-pub(crate) const LEGACY_BACKEND_FEATURES: &str = "this app's Cargo.toml still declares old render-backend features (a `wgpu` feature). \
-     Pebbles has a single renderer now: delete those lines from `[features]` and depend on \
-     `pebbles` with default features (see CHANGELOG → Migration).";
-
-/// Whether a package's own `[features]` table still declares a render-backend feature (every
-/// pre-1.0 scaffold declared a `wgpu` one).
-pub(crate) fn declares_backend_features(manifest: &str) -> bool {
-    let mut in_features = false;
-    for line in manifest.lines() {
-        let t = line.split('#').next().unwrap_or("").trim();
-        if t.starts_with('[') {
-            in_features = t == "[features]";
-            continue;
-        }
-        if in_features && t.split('=').next().unwrap_or("").trim() == "wgpu" {
-            return true;
-        }
-    }
-    false
-}
-
-/// Warn when `member_dir`'s manifest still declares render-backend features.
-pub(crate) fn warn_legacy_backend_features(member_dir: &Path) {
-    let manifest = std::fs::read_to_string(member_dir.join("Cargo.toml")).unwrap_or_default();
-    if declares_backend_features(&manifest) {
-        term::warn(LEGACY_BACKEND_FEATURES);
-    }
 }
 
 /// The target Pebbles runs on — Flutter's `-d`. Default is the host desktop.
@@ -97,7 +62,6 @@ pub fn run(args: &[String]) -> ExitCode {
         app_args: vec![],
         platform: Platform::Desktop,
         port: 8080,
-        deprecated_renderer: false,
     };
     // Did the user pin the log level on the command line? If not, `pebbles.toml`'s
     // `[dev] log` (resolved once we know the project dir) supplies the default.
@@ -107,14 +71,6 @@ pub fn run(args: &[String]) -> ExitCode {
         match a.as_str() {
             "--release" => o.release = true,
             "--no-reload" => o.reload = false,
-            // Deprecated: accept and ignore one value, but never swallow the next flag.
-            "-r" | "--renderer" | "--backend" => {
-                if it.peek().is_some_and(|v| !v.starts_with('-')) {
-                    it.next();
-                }
-                o.deprecated_renderer = true;
-            }
-            s if s.starts_with("--renderer=") || s.starts_with("--backend=") => o.deprecated_renderer = true,
             // Flutter-style target selection: `pebbles run -d web` (default: desktop).
             "-d" | "--device" | "--platform" => {
                 let Some(v) = it.next() else {
@@ -196,11 +152,6 @@ pub fn run(args: &[String]) -> ExitCode {
     else {
         return ExitCode::FAILURE;
     };
-
-    if o.deprecated_renderer {
-        term::warn(RENDERER_DEPRECATED);
-    }
-    warn_legacy_backend_features(&member_dir);
 
     // `pebbles.toml` `[dev] log` sets the default level; an explicit `--log`/`-q`
     // still wins.
@@ -322,7 +273,7 @@ enum Outcome {
 
 // --- web (`-d web`) ----------------------------------------------------------
 
-/// Build the app to WebAssembly and serve it in a WebGPU browser, with live
+/// Build the app to WebAssembly and serve it in a WebGPU or WebGL2 browser, with live
 /// rebuild-on-save. Delegates the wasm toolchain to **Trunk** (the standard
 /// bundler for winit/wgpu web apps): it runs `cargo build --target
 /// wasm32-unknown-unknown`, wasm-bindgen, serves over HTTP, and reloads the tab
@@ -424,8 +375,16 @@ pub(crate) fn ensure_index_html(member_dir: &Path, bin: &str) -> std::io::Result
     }
     let web_dir = member_dir.join(".pebbles").join("web");
     std::fs::create_dir_all(&web_dir)?;
+    let index = web_dir.join("index.html");
+    std::fs::write(&index, index_html(bin))?;
+    Ok(index)
+}
+
+/// The managed entry page for `<bin>`: a full-viewport canvas, a friendly message when the
+/// browser has neither WebGPU nor WebGL2, and the Trunk link that builds the crate.
+pub(crate) fn index_html(bin: &str) -> String {
     // href is relative to this index.html → back up to the crate's Cargo.toml.
-    let html = format!(
+    format!(
         r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -464,10 +423,7 @@ pub(crate) fn ensure_index_html(member_dir: &Path, bin: &str) -> std::io::Result
 <body></body>
 </html>
 "#
-    );
-    let index = web_dir.join("index.html");
-    std::fs::write(&index, html)?;
-    Ok(index)
+    )
 }
 
 // --- mobile (`-d android` / `-d ios`) ----------------------------------------
@@ -816,8 +772,23 @@ fn dev_log_from(text: &str) -> Option<String> {
 }
 
 pub(crate) fn target_bin(target_root: &Path, bin: &str, release: bool) -> PathBuf {
+    target_bin_in(target_root, std::env::var_os("CARGO_TARGET_DIR"), bin, release)
+}
+
+/// [`target_bin`] with the `CARGO_TARGET_DIR` value passed in (pure, for tests): an
+/// override is honoured like cargo does, relative paths resolving against the build root.
+fn target_bin_in(
+    target_root: &Path,
+    target_dir: Option<std::ffi::OsString>,
+    bin: &str,
+    release: bool,
+) -> PathBuf {
     let profile = if release { "release" } else { "debug" };
-    target_root.join("target").join(profile).join(bin)
+    let target = target_dir
+        .filter(|d| !d.is_empty())
+        .map(|d| target_root.join(d))
+        .unwrap_or_else(|| target_root.join("target"));
+    target.join(profile).join(bin)
 }
 
 /// The nearest ancestor whose Cargo.toml declares `[workspace]` — a member's
@@ -952,6 +923,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn index_html_webgl_fallback_gate() {
+        let html = index_html("counter");
+        assert!(html.contains("getContext('webgl2')"));
+        assert!(html.contains("WebGPU or WebGL2"));
+        assert!(!html.contains("if (!navigator.gpu) {"));
+    }
+
+    #[test]
+    fn index_html_keeps_trunk_link() {
+        let html = index_html("counter");
+        assert!(html.contains(r#"data-trunk rel="rust""#));
+        assert!(html.contains(r#"data-bin="counter""#));
+    }
+
+    #[test]
     fn package_name_parsing() {
         assert_eq!(package_name_from("[package]\nname = \"foo\"\n").as_deref(), Some("foo"));
         assert_eq!(package_name_from("[package]\nname=\"bar-baz\"").as_deref(), Some("bar-baz"));
@@ -973,16 +959,11 @@ mod tests {
     #[test]
     fn target_bin_path() {
         let root = Path::new("/w");
-        assert_eq!(target_bin(root, "app", false), Path::new("/w/target/debug/app"));
-        assert_eq!(target_bin(root, "app", true), Path::new("/w/target/release/app"));
-    }
-
-    #[test]
-    fn backend_features_reads_only_the_features_table() {
-        let m = "[dependencies]\nwgpu = \"29\"\n[features]\n# wgpu = []\ndefault = [\"wgpu\"]\nwgpu = [\"pebbles/wgpu\"]\n";
-        assert!(declares_backend_features(m));
-        assert!(!declares_backend_features("[dependencies]\nwgpu = \"29\"\n"));
-        assert!(!declares_backend_features("[features]\n# wgpu = []\nimage-view = []\n"));
+        assert_eq!(target_bin_in(root, None, "app", false), Path::new("/w/target/debug/app"));
+        assert_eq!(target_bin_in(root, None, "app", true), Path::new("/w/target/release/app"));
+        // CARGO_TARGET_DIR: absolute replaces, relative resolves against the root.
+        assert_eq!(target_bin_in(root, Some("/t".into()), "app", true), Path::new("/t/release/app"));
+        assert_eq!(target_bin_in(root, Some("out".into()), "app", true), Path::new("/w/out/release/app"));
     }
 
     #[test]

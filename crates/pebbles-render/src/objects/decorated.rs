@@ -1,7 +1,7 @@
 //! [`RenderDecoratedBox`] — paints a [`BoxDecoration`] (shadows, background,
 //! border, rounded corners) behind and around its child.
 
-use kurbo::{Affine, BezPath, Circle, Point, Stroke};
+use kurbo::{Affine, BezPath, Cap, Circle, Point, Stroke};
 use pebbles_foundation::{Alignment, Axis, Offset, Rect, Size};
 use peniko::Fill;
 
@@ -32,7 +32,7 @@ impl RenderObject for RenderDecoratedBox {
         let mut r = Rect::from_origin_size((0.0, 0.0), size);
         for d in std::iter::once(&self.decoration).chain(self.foreground.as_ref()) {
             for s in &d.shadows {
-                let grow = s.spread + 2.0 * s.blur;
+                let grow = s.spread.max(0.0) + 3.0 * s.blur_sigma();
                 r = r.union(Rect::new(
                     s.offset.x - grow,
                     s.offset.y - grow,
@@ -109,7 +109,7 @@ impl RenderObject for RenderDecoratedBox {
                 Affine::IDENTITY,
                 shadow_rect,
                 shadow.color,
-                shadow_radius,
+                shadow.spread_radius(shadow_radius),
                 // Flutter: BoxShadow.blurRadius → σ via convertRadiusToSigma (Skia semantics).
                 shadow.blur_sigma(),
             );
@@ -133,6 +133,13 @@ impl RenderObject for RenderDecoratedBox {
             fill_surface(cx, rect, size, fg_path, fg);
             border_surface(cx, rect, fg_path, fg);
         }
+    }
+
+    /// Cards and panels retain their content (Flutter places boundaries by hand; Pebbles
+    /// puts one on every decorated container so an update inside a sibling card leaves
+    /// this one's fragment untouched).
+    fn is_container_repaint_boundary(&self) -> bool {
+        true
     }
 
     fn debug_name(&self) -> &'static str {
@@ -165,6 +172,24 @@ fn fill_outline<'b>(cx: &mut PaintCx<'_>, brush: impl Into<peniko::BrushRef<'b>>
     match o {
         Outline::RRect(r) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, None, &r),
         Outline::Circle(c) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, None, &c),
+    }
+}
+
+/// `o` moved inward by `d` on every side, corner radii shrunk by `d` (never below 0).
+fn deflate(o: Outline, d: f64) -> Outline {
+    match o {
+        Outline::Circle(c) => Outline::Circle(Circle::new(c.center, (c.radius - d).max(0.0))),
+        Outline::RRect(r) => {
+            let (b, q) = (r.rect(), r.radii());
+            let rect = Rect::new(b.x0 + d, b.y0 + d, (b.x1 - d).max(b.x0 + d), (b.y1 - d).max(b.y0 + d));
+            let radii = kurbo::RoundedRectRadii::new(
+                (q.top_left - d).max(0.0),
+                (q.top_right - d).max(0.0),
+                (q.bottom_right - d).max(0.0),
+                (q.bottom_left - d).max(0.0),
+            );
+            Outline::RRect(rect.to_rounded_rect(radii))
+        }
     }
 }
 
@@ -255,7 +280,9 @@ fn border_surface(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecora
         if border.is_uniform() {
             let side = border.top;
             if side.width > 0.0 {
-                stroke_outline(cx, &Stroke::new(side.width), side.color, path);
+                // Inside the box (CSS border-box, Flutter's `StrokeAlign.inside`): the stroke's outer
+                // edge is the box edge, so the outline moves in by w/2 and each corner radius shrinks by w/2.
+                stroke_outline(cx, &Stroke::new(side.width), side.color, deflate(path, side.width / 2.0));
             }
         } else {
             paint_side(
@@ -298,6 +325,18 @@ pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> peniko::Gradient {
         Gradient::Linear { begin, end, colors } => {
             PGrad::new_linear(point_in(rect, *begin), point_in(rect, *end)).with_stops(&colors[..])
         }
+        Gradient::CssLinear { angle_deg, stops } => {
+            let a = angle_deg.to_radians();
+            let dir = (a.sin(), -a.cos());
+            // The gradient line passes through the centre; its length makes the corners land on 0 % and 100 %.
+            let half = (rect.width() * a.sin().abs() + rect.height() * a.cos().abs()) / 2.0;
+            let c = rect.center();
+            PGrad::new_linear(
+                (c.x - dir.0 * half, c.y - dir.1 * half),
+                (c.x + dir.0 * half, c.y + dir.1 * half),
+            )
+            .with_stops(&stops[..])
+        }
         Gradient::Radial { center, radius, colors } => {
             let r = (rect.width().min(rect.height()) * radius) as f32;
             PGrad::new_radial(point_in(rect, *center), r).with_stops(&colors[..])
@@ -311,7 +350,9 @@ pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> peniko::Gradient {
     }
 }
 
-/// Stroke a single border edge as a straight line from `p0` to `p1`.
+/// Stroke a single border edge as a straight line from `p0` to `p1`. Butt caps: the edge ends
+/// exactly at the box (kurbo's `Stroke::new` defaults to round caps, which bled `width / 2`
+/// past each corner and anti-aliased about a pixel outside a 1 px border).
 fn paint_side(cx: &mut PaintCx<'_>, side: BorderSide, p0: (f64, f64), p1: (f64, f64)) {
     if side.width <= 0.0 {
         return;
@@ -319,7 +360,7 @@ fn paint_side(cx: &mut PaintCx<'_>, side: BorderSide, p0: (f64, f64), p1: (f64, 
     let mut line = BezPath::new();
     line.move_to(p0);
     line.line_to(p1);
-    cx.scene.stroke(&Stroke::new(side.width), Affine::IDENTITY, side.color, None, &line);
+    cx.scene.stroke(&Stroke::new(side.width).with_caps(Cap::Butt), Affine::IDENTITY, side.color, None, &line);
 }
 
 #[cfg(test)]
@@ -335,6 +376,84 @@ mod tests {
             Outline::Circle(c) => (Some(c), None, c.to_path(0.1)),
             Outline::RRect(r) => (None, Some(r), r.to_path(0.1)),
         }
+    }
+
+    #[test]
+    fn pb3_css_shadow_sigma_is_half_the_blur_and_the_culling_reach_covers_three_sigma() {
+        use crate::decoration::BoxShadow;
+        let c = Color::from_rgba8(0, 0, 0, 80);
+        let sh = BoxShadow::css(c, Offset::new(0.0, 4.0), 10.0, 2.0);
+        assert_eq!(sh.blur_sigma(), 5.0);
+        assert_eq!(BoxShadow::css(c, Offset::ZERO, 0.4, 0.0).blur_sigma(), 0.2, "blur under 1 px is exact");
+        // Flutter's constructor keeps its own sigma.
+        assert!((BoxShadow::new(c, Offset::ZERO, 10.0, 0.0).blur_sigma() - 6.2735).abs() < 1e-3);
+        let b = RenderDecoratedBox::new(BoxDecoration { shadows: vec![sh], ..BoxDecoration::new() })
+            .paint_bounds(Size::new(100.0, 50.0));
+        // spread 2 + 3 sigma (15) past every edge, the box then moved by the offset (0, 4).
+        assert!(b.x0 <= -17.0 && b.x1 >= 117.0 && b.y0 <= 4.0 - 17.0 && b.y1 >= 50.0 + 4.0 + 17.0, "{b:?}");
+    }
+
+    fn line(g: &Gradient, rect: Rect) -> (Point, Point) {
+        match gradient_brush(g, rect).kind {
+            peniko::GradientKind::Linear(l) => (l.start, l.end),
+            k => panic!("not linear: {k:?}"),
+        }
+    }
+
+    #[test]
+    fn pb5_css_90_degrees_runs_left_to_right_across_the_box() {
+        let g = Gradient::css_linear(90.0, [(None, Color::BLACK), (None, Color::WHITE)]);
+        let (a, b) = line(&g, Rect::new(0.0, 0.0, 200.0, 50.0));
+        assert!((a.x - 0.0).abs() < 1e-6 && (a.y - 25.0).abs() < 1e-6, "{a:?}");
+        assert!((b.x - 200.0).abs() < 1e-6 && (b.y - 25.0).abs() < 1e-6, "{b:?}");
+    }
+
+    #[test]
+    fn pb5_css_45_degrees_puts_the_ends_on_the_magic_corners() {
+        let g = Gradient::css_linear(45.0, [(None, Color::BLACK), (None, Color::WHITE)]);
+        // 200 x 100: half length (200 + 100) * sin45 / 2 = 106.066, centre (100, 50).
+        let (a, b) = line(&g, Rect::new(0.0, 0.0, 200.0, 100.0));
+        assert!((a.x - 25.0).abs() < 1e-6 && (a.y - 125.0).abs() < 1e-6, "{a:?}");
+        assert!((b.x - 175.0).abs() < 1e-6 && (b.y + 25.0).abs() < 1e-6, "{b:?}");
+        // The rect's own origin is honoured.
+        let (a, _) = line(&g, Rect::new(10.0, 20.0, 210.0, 120.0));
+        assert!((a.x - 35.0).abs() < 1e-6 && (a.y - 145.0).abs() < 1e-6, "{a:?}");
+    }
+
+    #[test]
+    fn pb5_stop_offsets_pass_through_and_missing_ones_fill_in() {
+        let offsets = |g: Gradient| {
+            gradient_brush(&g, Rect::new(0.0, 0.0, 10.0, 10.0))
+                .stops
+                .iter()
+                .map(|s| s.offset)
+                .collect::<Vec<_>>()
+        };
+        let c = Color::BLACK;
+        assert_eq!(
+            offsets(Gradient::css_linear(0.0, [(Some(0.0), c), (Some(0.2), c), (Some(1.0), c)])),
+            vec![0.0, 0.2, 1.0]
+        );
+        assert_eq!(
+            offsets(Gradient::css_linear(0.0, [(None, c), (None, c), (None, c), (None, c)])),
+            vec![0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+        );
+        assert_eq!(
+            offsets(Gradient::css_linear(0.0, [(Some(0.5), c), (Some(0.2), c), (None, c)])),
+            vec![0.5, 0.5, 1.0],
+            "never goes backwards"
+        );
+    }
+
+    #[test]
+    fn pb3_spread_follows_the_css_corner_rule() {
+        use crate::decoration::BoxShadow;
+        let sh = |spread| BoxShadow::css(Color::BLACK, Offset::ZERO, 0.0, spread);
+        assert_eq!(sh(4.0).spread_radius(8.0), 12.0, "radius 8 + spread 4");
+        assert_eq!(sh(4.0).spread_radius(0.0), 0.0, "a square corner stays square");
+        assert_eq!(sh(-4.0).spread_radius(2.0), 0.0, "never below 0");
+        // r < s: r + s(1 + (r/s - 1)^3) = 2 + 4 (1 - 0.125) = 5.5
+        assert!((sh(4.0).spread_radius(2.0) - 5.5).abs() < 1e-9);
     }
 
     #[test]
@@ -398,6 +517,29 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A per-side border edge ends at the box: butt caps (Skia / CSS), not kurbo's default
+    /// round caps, whose half-width overhang anti-aliased about a pixel past each corner.
+    #[test]
+    fn per_side_border_edges_are_butt_capped_within_the_box() {
+        let black = Color::from_rgba8(0, 0, 0, 255);
+        let side = BorderSide::new(black, 1.0);
+        let ops =
+            ops_of(BoxDecoration::new().border(Border::only(side, BorderSide::NONE, side, BorderSide::NONE)));
+        let strokes: Vec<_> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Stroke { style, shape, .. } => Some((style, shape)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(strokes.len(), 2, "top and bottom edges: {ops:?}");
+        for (style, shape) in strokes {
+            assert_eq!((style.start_cap, style.end_cap), (Cap::Butt, Cap::Butt));
+            let b = shape.bounding_box();
+            assert!(b.x0 >= 0.0 && b.x1 <= 100.0, "edge stays within the box: {b:?}");
+        }
     }
 
     #[test]

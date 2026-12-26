@@ -231,7 +231,7 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     let values = vals.get();
     let active_i = active.get();
     let is_hovered = hovered.get();
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
     let frac = |v: f64| ((v - min) / domain).clamp(0.0, 1.0);
     let lo_f = if values.len() > 1 { frac(values[0]) } else { 0.0 };
     let hi_f = frac(*values.last().unwrap());
@@ -285,12 +285,16 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     let control: AnyWidget = if p.disabled {
         GestureDetector::new(Opacity::new(0.55, body)).cursor(Cursor::NotAllowed).into_widget()
     } else {
+        let a_press = move_to.clone();
         let a_start = move_to.clone();
         let a_move = move_to.clone();
         GestureDetector::new(body)
-            .cursor(Cursor::Pointer)
+            .cursor(crate::design::theme::action_cursor())
             .on_hover_enter(move || hovered.set(true))
             .on_hover_exit(move || hovered.set(false))
+            // Jump to the press point on pointer-down (Flutter/VS Code); the drag
+            // then follows once the gesture layer's pan slop is crossed.
+            .on_pointer_down(action_event(move |e| a_press(e.position.x, e.position.y)))
             .on_pan_start(action_event(move |e| a_start(e.position.x, e.position.y)))
             .on_pan_update(action_event(move |e| a_move(e.position.x, e.position.y)))
             // Sliders consume right-clicks by default.

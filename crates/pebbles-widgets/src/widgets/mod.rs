@@ -41,9 +41,9 @@ pub use text::*;
 
 pub use keyed::{Keyed, keyed};
 pub use media::{
-    Breakpoint, MediaQueryData, Orientation, OrientationBuilder, SafeArea, breakpoint, drop_window_metrics,
-    media_query, orientation_builder, safe_area, set_device_pixel_ratio, set_safe_area_padding,
-    set_text_scale, set_view_insets,
+    Breakpoint, MediaQueryData, Orientation, OrientationBuilder, SafeArea, breakpoint, device_pixel_ratio,
+    drop_window_metrics, media_query, orientation_builder, safe_area, set_device_pixel_ratio,
+    set_safe_area_padding, set_text_scale, set_view_insets,
 };
 pub use mobile_runtime::{
     PopScope, SystemUiOverlayStyle, back_is_blocked, dispatch_back, pop_scope, set_system_ui_overlay_style,
@@ -51,8 +51,8 @@ pub use mobile_runtime::{
 };
 pub use probe::{ExtentProbe, PositionProbe, extent_probe, position_probe};
 pub use semantics::{
-    Semantics, SemanticsBoundary, SemanticsExt, block_semantics, exclude_semantics, merge_semantics,
-    semantics,
+    Semantics, SemanticsBoundary, SemanticsExt, block_semantics, describe_semantics, exclude_semantics,
+    merge_semantics, semantics,
 };
 pub use spinner::{Spinner, spinner};
 pub use stream_builder::{StreamBuilder, stream_builder};

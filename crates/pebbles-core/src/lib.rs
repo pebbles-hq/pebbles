@@ -27,11 +27,12 @@ pub mod clipboard;
 pub mod component;
 pub mod context;
 pub mod element;
+pub mod rebuild_profile;
 // Input concern grouped under `input/`; re-exported to the crate root so
 // `pebbles_core::focus`, `::keyboard`, `::key`, `::scroll`, `::shortcuts` are
 // unchanged public paths.
 mod input;
-pub use input::{focus, key, keyboard, scroll, shortcuts};
+pub use input::{focus, key, keyboard, pan, scroll, shortcuts};
 
 pub mod ipc;
 /// Re-export the diagnostic log — it lives in `pebbles-foundation` (the lowest
@@ -47,28 +48,28 @@ pub mod task;
 pub mod widget;
 
 pub use animation::{
-    Curve, Spring, Transition, animate_spring, animate_to, animate_to_with, animated, animated_spring,
-    animated_with, clear_timeout, create_loop, create_loop_while, create_timeout, prefers_reduced_motion,
-    set_prefers_reduced_motion, set_timeout, transition,
+    Blink, Curve, Spring, StepPos, Transition, animate_spring, animate_to, animate_to_with, animated,
+    animated_spring, animated_with, clear_timeout, create_blink, create_loop, create_loop_while,
+    create_timeout, has_timeout, prefers_reduced_motion, set_prefers_reduced_motion, set_timeout, transition,
 };
 pub use bounds::use_bounds;
-pub use component::{Component, Element, component, component_props};
+pub use component::{Component, Element, component, component_memo, component_props};
 pub use context::{Callback, IntoCallback, action, action_event};
 pub use element::{ElementId, Ui};
 pub use focus::{FocusNode, ScopeTag, create_focus, create_focus_scope, editor_is_focused, registered_nodes};
 pub use ipc::{Channel, channel};
 pub use key::Key;
-pub use keyboard::{KeyInput, Motion};
+pub use keyboard::{KeyEvent, KeyEventKind, KeyEventResult, KeyInput, LogicalKey, Motion, PhysicalKey};
 pub use reactive::{
-    ErrorBoundaryHandle, RootDisposer, Signal, Store, consume_context, create_cleanup, create_effect,
-    create_memo, create_memo_with, create_root, create_root_signal, create_selector, create_signal,
-    create_signal_with, create_store, create_unique_id, on, on_defer, on_mount, owner_id, provide_context,
-    untrack,
+    ErrorBoundaryHandle, RootDisposer, Signal, Store, clear_render_panic_handler, consume_context,
+    create_cleanup, create_effect, create_memo, create_memo_with, create_root, create_root_signal,
+    create_selector, create_signal, create_signal_with, create_store, create_unique_id, on, on_defer,
+    on_mount, owner_id, provide_context, set_render_panic_handler, untrack,
 };
-pub use shortcuts::{Mods, ShortcutKey, create_shortcut, create_shortcut_if};
+pub use shortcuts::{Mods, Shortcut, ShortcutKey, create_shortcut, create_shortcut_if};
 #[cfg(target_family = "wasm")]
 pub use task::spawn_local_future;
-pub use task::{Resource, create_resource, spawn};
+pub use task::{Resource, create_resource, spawn, spawn_after};
 #[cfg(all(feature = "tokio", not(target_family = "wasm")))]
 pub use task::{create_resource_future, spawn_future};
 pub use widget::{AnyWidget, IntoChildren, IntoWidget, ParentDataWidget, RenderWidget, Widget};

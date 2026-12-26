@@ -99,7 +99,6 @@ pub(crate) struct Composite {
 pub(crate) fn prepare_runs(
     renderer: &mut Renderer,
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
     targets: &mut FrameTargets,
     format: wgpu::TextureFormat,
     stats: &mut FrameStats,
@@ -158,7 +157,8 @@ pub(crate) fn prepare_runs(
             target_origin: [run.bounds.x0 as f32, run.bounds.y0 as f32],
             inv_target_size: [1.0 / size.0 as f32, 1.0 / size.1 as f32],
             color_flags: renderer.color_flags(),
-            _pad0: 0,
+            text_contrast: renderer.text_params().0,
+            text_gamma: renderer.text_params().1,
         };
         let globals_offset = (base + k64 + 1) * stride;
         renderer.globals_staging.set(u32::try_from(base + k64 + 1).unwrap_or(u32::MAX), &globals);
@@ -170,7 +170,7 @@ pub(crate) fn prepare_runs(
             compose: 3, // SrcOver
             _pad: 0,
         };
-        queue.write_buffer(renderer.composite_buffer(), (base + k64) * stride, bytemuck::bytes_of(&params));
+        renderer.composite_staging.set(u32::try_from(base + k64).unwrap_or(u32::MAX), &params);
         // 10 §3.4: one composite bind group per pool slot, rebuilt only when the params buffer
         // is recreated (its slot count is the generation).
         let (layout, params, generation) =

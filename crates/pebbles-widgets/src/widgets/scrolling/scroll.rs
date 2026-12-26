@@ -146,6 +146,15 @@ impl SingleChildScrollView {
         self
     }
 
+    /// A thin overlay bar painted over the content's edge only while the pointer is over
+    /// the viewport (VS Code's tab strip): nothing is drawn over the content at rest.
+    pub fn overlay_scrollbar(mut self) -> Self {
+        self.scrollbar.policy = ScrollbarPolicy::OnHover;
+        self.scrollbar.thickness = 3.0;
+        self.scrollbar.margin = 0.0;
+        self
+    }
+
     fn make(&self) -> RenderScroll {
         let mut r = RenderScroll::new(self.axis);
         r.scrollbar = self.scrollbar;

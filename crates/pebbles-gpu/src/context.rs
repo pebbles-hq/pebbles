@@ -11,7 +11,7 @@ use super::init::GpuInit;
 #[cfg(target_family = "wasm")]
 use super::init::GpuPower;
 #[cfg(not(target_family = "wasm"))]
-use super::init::{AdapterCandidate, rank_adapters};
+use super::init::{AdapterCandidate, first_ok, rank_adapters};
 
 /// Index of a device in its [`GpuContext`]. Invalid after the context is dropped/rebuilt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -83,6 +83,26 @@ pub struct GpuContext {
     instance: wgpu::Instance,
     init: GpuInit,
     devices: Vec<GpuDevice>,
+    /// `PEBBLES_SYNTH_GPU_DEAD` (soak/test tool): this context finds no adapter.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    synth_dead: bool,
+}
+
+/// Soak/test tool (08 §6.7, P19): with `PEBBLES_SYNTH_GPU_DEAD=1`, every context after the
+/// process's first finds no adapter — a GPU that vanished after startup (an unplugged eGPU, a
+/// driver that never comes back). Combine with `PEBBLES_SYNTH_GPU_LOSS=N` to lose the first
+/// device; every rebuild then fails like a real missing driver, and the reset backoff runs.
+/// Native only; unset in normal runs.
+fn synth_gpu_dead() -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static CONTEXTS: AtomicU32 = AtomicU32::new(0);
+        let n = CONTEXTS.fetch_add(1, Ordering::Relaxed);
+        n > 0 && std::env::var("PEBBLES_SYNTH_GPU_DEAD").is_ok_and(|v| v == "1")
+    }
+    #[cfg(target_family = "wasm")]
+    false
 }
 
 /// Build the [`wgpu::InstanceDescriptor`] from [`GpuInit`] (never the env-blind default instance).
@@ -123,7 +143,7 @@ impl GpuContext {
                 if init.display.is_some() { "yes" } else { "no" }
             ),
         );
-        Self { instance, init: init.clone(), devices: Vec::new() }
+        Self { instance, init: init.clone(), devices: Vec::new(), synth_dead: synth_gpu_dead() }
     }
 
     /// Create + configure a surface for `window` (on its compatible device).
@@ -152,7 +172,23 @@ impl GpuContext {
                 return Err(GpuError::from(e));
             }
         };
-        super::surface::RenderSurface::configure_new(self, surface, width, height).await
+        self.adopt_surface(surface, (width, height)).await
+    }
+
+    /// The instance this context's surfaces are created with (a cheap clone, 08 §17.2): the UI
+    /// thread creates surfaces with it and hands them to [`adopt_surface`](Self::adopt_surface).
+    pub fn instance(&self) -> wgpu::Instance {
+        self.instance.clone()
+    }
+
+    /// Finish a surface created from [`instance`](Self::instance): pick its device (§3.7), format,
+    /// alpha and present mode (§4.1–§4.3) and configure it at `size` (§4.4).
+    pub async fn adopt_surface<'window>(
+        &mut self,
+        surface: wgpu::Surface<'window>,
+        size: (u32, u32),
+    ) -> Result<super::surface::RenderSurface<'window>, GpuError> {
+        super::surface::RenderSurface::configure_new(self, surface, size.0, size.1).await
     }
 
     /// Soak tooling (`PEBBLES_SYNTH_GPU_LOSS`, 08 §6.9): destroys every device so the real
@@ -161,6 +197,13 @@ impl GpuContext {
         for d in &self.devices {
             d.device.destroy();
             let _ = d.device.poll(wgpu::PollType::Poll);
+            // Vulkan fires the lost callback inside `destroy`; Metal and DX12 defer it past the
+            // poll (or never fire it once the device is dropped by the reset), so the reset ran
+            // without its `reason=Destroyed` line. The destroy is certain: record it now (the
+            // callback, if it fires later, records the same reason).
+            if !d.health.is_lost() {
+                d.health.mark_lost(wgpu::DeviceLostReason::Destroyed);
+            }
         }
     }
 
@@ -205,6 +248,15 @@ impl GpuContext {
 
         #[cfg(not(target_family = "wasm"))]
         {
+            if self.synth_dead {
+                logf(Level::Warn, Cat::Gpu, format_args!("PEBBLES_SYNTH_GPU_DEAD: no adapter (synthetic)"));
+                return Err(GpuError::NoAdapter {
+                    backends: self.init.backends,
+                    software_only: self.init.force_software,
+                    enumerated: 0,
+                    source: None,
+                });
+            }
             let all = self.instance.enumerate_adapters(self.init.backends).await;
             let enumerated = all.len();
             let adapters: Vec<wgpu::Adapter> = all
@@ -223,15 +275,27 @@ impl GpuContext {
                     format_args!("WGPU_ADAPTER_NAME=\"{filter}\" matched no adapter; ignoring it"),
                 );
             }
-            let Some(&best) = ranked.order.first() else {
-                return Err(GpuError::NoAdapter {
-                    backends: self.init.backends,
-                    software_only: self.init.force_software,
-                    enumerated,
-                    source: None,
-                });
-            };
-            self.finish_device(&adapters[best]).await
+            let (backends, software_only) = (self.init.backends, self.init.force_software);
+            // 08 §3.1: a ranked adapter whose device request fails (a broken or mismatched
+            // driver: an NVIDIA kernel/userspace mismatch, a stale ICD, a hybrid laptop's
+            // powered-down dGPU) falls through to the next one instead of failing start-up.
+            first_ok(
+                self,
+                &ranked.order,
+                async |ctx: &mut Self, i: usize| ctx.finish_device(&adapters[i]).await,
+                |i, e| {
+                    logf(
+                        Level::Warn,
+                        Cat::Gpu,
+                        format_args!(
+                            "GPU adapter \"{}\" failed ({e}); trying the next one",
+                            candidates[i].name
+                        ),
+                    );
+                },
+                || GpuError::NoAdapter { backends, software_only, enumerated, source: None },
+            )
+            .await
         }
     }
 
@@ -242,8 +306,10 @@ impl GpuContext {
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
         // M22: timestamps only when asked for and supported (never by default).
         let timing = self.init.gpu_timing && adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
-        let required_features =
+        let mut required_features =
             if timing { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() };
+        // Subpixel (LCD) text blends per channel with a second fragment output (`text_aa`).
+        required_features |= adapter.features() & wgpu::Features::DUAL_SOURCE_BLENDING;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("pebbles.gpu.device"),

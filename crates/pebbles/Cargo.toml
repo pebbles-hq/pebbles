@@ -10,7 +10,7 @@ homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
-description = "Pebbles — a GUI framework for Rust built from handpicked ideas: Flutter-style widgets, SolidJS-style reactivity, Tailwind-style styling, and pure-Rust wgpu rendering. The umbrella crate + prelude."
+description = "Pebbles — a GUI framework for Rust: a Flutter-inspired widget model with SolidJS-style fine-grained reactivity. The umbrella crate + prelude."
 
 [dependencies]
 pebbles-foundation.workspace = true
@@ -21,8 +21,8 @@ pebbles-shell.workspace = true
 pebbles-macros.workspace = true
 
 [features]
-# WebGL2 fallback for the web build (no effect on native). On by default; a lean
-# WebGPU-only web bundle uses `pebbles = { …, default-features = false }`.
+# WebGL2 fallback for the web build (no effect on native). On by default; a leaner web
+# bundle without the fallback uses `pebbles = { …, default-features = false }`.
 default = ["webgl"]
 webgl = ["pebbles-shell/webgl"]
 # Forward the shell's optional integrations so apps can opt in via the umbrella,

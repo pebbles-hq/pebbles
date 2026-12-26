@@ -250,13 +250,19 @@ impl RenderObject for RenderTextField {
         // text / style / wrap-width change shapes. One shape per keystroke, zero otherwise
         // (the P5 editor contract). Colors are painted, never part of the key.
         let spec = TextStyleSpec::for_field(&self.style);
+        // A single-line placeholder that doesn't fit ends in "…" instead of being cut mid-glyph.
+        let ellipsize = !self.multiline
+            && self.text.is_empty()
+            && self.preedit.is_empty()
+            && constraints.has_bounded_width();
         let params = LayoutParams {
-            width: max_advance,
-            wrap: max_advance.is_some(),
+            width: if ellipsize { Some(constraints.max_width as f32) } else { max_advance },
+            wrap: !ellipsize && max_advance.is_some(),
             align: None,
-            max_lines: None,
-            ellipsis: false,
+            max_lines: if ellipsize { Some(1) } else { None },
+            ellipsis: ellipsize,
             strut: None,
+            min_width: None,
         };
         let req = TextRequest { text: display, style: &spec, spans: &[], params };
         let key = cx.text.text_key(&req);
@@ -278,7 +284,7 @@ impl RenderObject for RenderTextField {
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
-        self.publish_ime_caret(offset);
+        self.publish_ime_caret(cx.window_offset(offset));
         if let Some(table) = &self.table {
             let table = table.clone();
             self.paint_lines(cx, offset, &table);
@@ -338,6 +344,19 @@ impl RenderObject for RenderTextField {
             );
             cx.scene.fill(Fill::NonZero, Affine::IDENTITY, self.style.caret_color, None, &rect);
         }
+    }
+
+    /// A text field repaints alone (caret blink, typing) without re-recording its
+    /// surroundings.
+    fn is_repaint_boundary(&self) -> bool {
+        true
+    }
+
+    /// A focused field publishes its caret in WINDOW coordinates while painting (the OS
+    /// IME candidate window): it must paint every frame so a move of any ancestor (a
+    /// scroll) re-publishes it, so no enclosing layer may be replayed.
+    fn paint_is_volatile(&self) -> bool {
+        self.focused
     }
 
     fn debug_name(&self) -> &'static str {

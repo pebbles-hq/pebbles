@@ -92,10 +92,16 @@ pub struct App {
     /// keyboard). Off by default; no effect off wasm (read only in the wasm runner).
     #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     web_ime: bool,
+    perf_overlay: bool,
     /// Main-window icon (RGBA8 + dimensions), applied at window creation. `None` = OS default.
     /// Mirrors the secondary-window `WindowSpec::icon`. Windows taskbar/titlebar + Linux;
     /// macOS takes its icon from the `.app` bundle, not this call.
     icon: Option<pebbles_widgets::window::WindowIcon>,
+    /// Desktop app id (reverse-DNS, e.g. `org.example.Counter`): the Wayland `app_id` and
+    /// X11 `WM_CLASS`, which docks match against the installed `.desktop` file. `None`
+    /// falls back to `$PEBBLES_APP_ID` (set by `pebbles bundle` launchers), then winit's
+    /// default (the executable name).
+    app_id: Option<String>,
 }
 
 impl App {
@@ -117,8 +123,20 @@ impl App {
             menu: None,
             text_direction: TextDirection::Ltr,
             web_ime: false,
+            perf_overlay: false,
             icon: None,
+            app_id: None,
         }
+    }
+
+    /// The desktop app id (reverse-DNS, e.g. `org.example.Counter`) — on Linux the
+    /// Wayland `app_id` and X11 `WM_CLASS`, so the dock/taskbar matches the window to the
+    /// `<app_id>.desktop` file (GTK's `application_id` / Flutter Linux's `APPLICATION_ID`).
+    /// No effect on other platforms. Defaults to `$PEBBLES_APP_ID`, which the
+    /// `pebbles bundle` launcher sets from `pebbles.toml`.
+    pub fn app_id(mut self, id: impl Into<String>) -> Self {
+        self.app_id = Some(id.into());
+        self
     }
 
     pub fn title(mut self, title: impl Into<String>) -> Self {
@@ -212,6 +230,17 @@ impl App {
     /// wasm.
     pub fn web_ime(mut self, on: bool) -> Self {
         self.web_ime = on;
+        self
+    }
+
+    /// Draw the on-screen **performance overlay** in every window (Flutter's
+    /// `PerformanceOverlay`): a 240×96 panel at the top-right with the last 120 frame times as
+    /// bars (renderer CPU time, plus GPU time with `PEBBLES_GPU_TIMING=1`), a 16.7 ms line, and a
+    /// line of counters (draw calls, masks rasterized, Tier A/B/C draws, damage %, retained
+    /// ops). Off by default; `PEBBLES_PERF_OVERLAY=1` turns it on without a code change. It is
+    /// never part of a capture or golden.
+    pub fn perf_overlay(mut self, on: bool) -> Self {
+        self.perf_overlay = on;
         self
     }
 

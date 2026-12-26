@@ -55,6 +55,8 @@ pub struct OffscreenRenderer {
     last_stats: FrameStats,
     /// `set_glyph_hint_inputs`: (scale-factor override, hint override).
     hint_inputs: (Option<f64>, Option<bool>),
+    /// `set_text_antialiasing` (default grayscale: deterministic captures).
+    text_aa: (crate::TextAntialiasing, Option<crate::SubpixelOrder>),
     /// Test-only: issue a bad `write_texture` inside the error scopes.
     #[cfg(test)]
     inject_validation_error: bool,
@@ -90,6 +92,7 @@ impl OffscreenRenderer {
             targets: FrameTargets::new(),
             last_stats: FrameStats::default(),
             hint_inputs: (None, None),
+            text_aa: (crate::TextAntialiasing::Grayscale, None),
             #[cfg(test)]
             inject_validation_error: false,
         })
@@ -125,6 +128,14 @@ impl OffscreenRenderer {
         self.targets = FrameTargets::new();
     }
 
+    /// Track damage across renders like a window surface does (M30, DR-25): each render
+    /// redraws only what changed since the previous one of the same size, and
+    /// [`last_frame_stats`](Self::last_frame_stats) reports `damage_px` / `full_redraws`.
+    /// The read-back pixels are the same either way. `PEBBLES_GPU_DAMAGE=0` keeps it off.
+    pub fn set_damage_tracking(&mut self, on: bool) {
+        self.targets = if on { FrameTargets::new().with_damage_tracking() } else { FrameTargets::new() };
+    }
+
     /// `min(MAX_DIM, RendererLimits::max_texture_dim)`.
     pub fn max_size(&self) -> u32 {
         Self::MAX_DIM.min(self.renderer.limits().max_texture_dim)
@@ -157,6 +168,21 @@ impl OffscreenRenderer {
     /// `None` restores the defaults (R27).
     pub fn set_glyph_hint_inputs(&mut self, scale_factor: Option<f64>, hint: Option<bool>) {
         self.hint_inputs = (scale_factor, hint);
+    }
+
+    /// Text antialiasing for later renders (default `Grayscale`). The capture target is
+    /// opaque, so `Subpixel` draws LCD text when [`supports_subpixel_text`](Self::supports_subpixel_text).
+    pub fn set_text_antialiasing(
+        &mut self,
+        aa: crate::TextAntialiasing,
+        order: Option<crate::SubpixelOrder>,
+    ) {
+        self.text_aa = (aa, order);
+    }
+
+    /// Whether the device can draw subpixel (LCD) text (dual-source blending).
+    pub fn supports_subpixel_text(&self) -> bool {
+        self.renderer.supports_subpixel_text()
     }
 
     /// Debug-only, count-only cache sizes (10 §9.2, M05): the renderer's plus this target's.
@@ -213,7 +239,8 @@ impl OffscreenRenderer {
         let params = FrameParams::new(base_color)
             .with_root_transform(kurbo::Affine::scale(scale))
             .with_scale_factor(self.hint_inputs.0.unwrap_or(scale))
-            .with_glyph_hint(self.hint_inputs.1);
+            .with_glyph_hint(self.hint_inputs.1)
+            .with_text_antialiasing(self.text_aa.0, self.text_aa.1);
         let rendered = self.renderer.render(target, scene, &params);
         #[cfg(test)]
         if self.inject_validation_error {

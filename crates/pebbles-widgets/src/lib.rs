@@ -1,6 +1,6 @@
 //! # pebbles-widgets
 //!
-//! The catalog layer — the Flutter-style widgets and shadcn-style components
+//! The catalog layer — the Flutter-inspired widgets and components
 //! developers actually compose. The runtime that builds and reconciles them lives
 //! in [`pebbles_core`] (re-exported through the `pebbles` umbrella's prelude).
 //!
@@ -15,7 +15,7 @@
 //! Five groups, each a directory:
 //!
 //! * [`widgets`] — the Flutter-style primitives (each backed by a render object)
-//! * [`components`] — the shadcn-style catalog, by role (input / display /
+//! * [`components`] — the component catalog, by role (input / display /
 //!   layout / navigation)
 //! * `design` — the look: theme tokens, the style system, modifiers, fonts,
 //!   text direction
@@ -40,7 +40,7 @@ mod services;
 #[cfg(feature = "image-view")]
 pub use components::display::image_view;
 pub use design::{fonts, modifiers, style, text_direction, theme};
-pub use platform::{native_menu, window};
+pub use platform::{native_menu, window, window_chrome};
 pub use services::{dialog, global_menu, overlay, sheet, toast};
 
 pub use dialog::{AlertDialog, Dialog, DialogId, alert_dialog, close_dialog, dialog};
@@ -51,8 +51,9 @@ pub use global_menu::{
     show_here as show_global_menu_here,
 };
 pub use window::{
-    MonitorInfo, Window, WindowId, close_window, focus_window, minimize_window, monitors, set_monitors,
-    set_window_maximized, set_window_position, set_window_resizable, set_window_title, window,
+    ExitResponse, MonitorInfo, Window, WindowId, close_window, confirm_exit, focus_window, minimize_window,
+    monitors, on_exit_requested, set_monitors, set_window_maximized, set_window_position,
+    set_window_resizable, set_window_title, window,
 };
 // `window::set_window_size` (OS resize) is intentionally NOT re-exported at the crate
 // root to avoid colliding with `overlay::set_window_size` (popover sizing); reach it as
@@ -61,7 +62,7 @@ pub use window::{
 pub use image_view::ImageView;
 pub use modifiers::ModifierExt;
 pub use native_menu::{MenuBar, NativeEntry, NativeMenu, menu, menu_bar};
-pub use overlay::{OverlayHost, hide_overlay, hide_passive, show_overlay, show_passive};
+pub use overlay::{OverlayHost, hide_overlay, hide_passive, show_overlay, show_passive, show_passive_flip};
 pub use sheet::{Sheet, SheetId, close_sheet, sheet};
 pub use side::Side;
 pub use style::{Style, StyleExt, style, styled, styles};
@@ -69,7 +70,9 @@ pub use style::{Style, StyleExt, style, styled, styles};
 pub use style::{image_from_bytes, image_from_path};
 pub use text_direction::{set_text_direction, text_direction};
 pub use theme::{
-    Colors, DesignLanguage, Theme, design, set_design, set_theme, theme, theme_override, toggle_theme,
+    Brightness, Colors, ControlMetrics, ControlSize, DesignLanguage, SizeScale, Theme, ThemeMode,
+    action_cursor, design, platform_brightness, set_design, set_theme, set_theme_mode, theme, theme_mode,
+    theme_override, toggle_theme,
 };
 pub use toast::{Toast, ToastId, ToastVariant, dismiss_toast, toast};
 pub use widgets::{
@@ -79,14 +82,15 @@ pub use widgets::{
     LimitedBox, ListView, Opacity, OverflowBox, Padding, Positioned, RepaintBoundary, RichText, Row,
     ScrollController, ScrollEvent, ScrollExt, ScrollMetrics, ScrollNotification, ScrollbarPolicy,
     ScrollbarStyle, SelectionGroup, Semantics, SemanticsBoundary, SemanticsExt, SemanticsProps,
-    SemanticsRole, SingleChildScrollView, SizedBox, Spinner, Stack, Text, TextSpan, Transform, View, Wrap,
-    align, animated_container, animated_default_text_style, animated_grid, animated_list, aspect_ratio,
-    block_semantics, canvas, center, clip_rrect, colored_box, column, constrained_box, container,
-    default_text_style, editable, exclude_semantics, expanded, fitted_box, flexible, focus_scope,
-    fractionally_sized_box, gap_h, gap_w, gesture_detector, intrinsic_height, intrinsic_width, keyed,
-    limited_box, list_view, merge_semantics, opacity, overflow_box, padding, positioned, repaint_boundary,
-    row, scroll_view, selection_group, semantics, sized_box, spacer, span, spinner, stack, text, text_rich,
-    text_signal, transform, use_scroll_controller, use_scroll_restoration, widget_span, wrap,
+    SemanticsRole, Shrinkable, SingleChildScrollView, SizedBox, Spinner, Stack, Text, TextSpan, Transform,
+    View, Wrap, align, animated_container, animated_default_text_style, animated_grid, animated_list,
+    aspect_ratio, block_semantics, canvas, center, clip_rrect, colored_box, column, constrained_box,
+    container, default_text_style, describe_semantics, editable, exclude_semantics, expanded, fitted_box,
+    flexible, focus_scope, fractionally_sized_box, gap_h, gap_w, gesture_detector, intrinsic_height,
+    intrinsic_width, keyed, limited_box, list_view, merge_semantics, opacity, overflow_box, padding,
+    positioned, repaint_boundary, row, scroll_view, selection_group, semantics, shrinkable, sized_box,
+    spacer, span, spinner, stack, text, text_rich, text_signal, transform, use_scroll_controller,
+    use_scroll_restoration, widget_span, wrap,
 };
 pub use widgets::{
     AnimatedAlign, AnimatedCrossFade, AnimatedOpacity, AnimatedPadding, AnimatedPositioned, AnimatedRotation,
@@ -106,9 +110,12 @@ pub use widgets::{StreamBuilder, stream_builder};
 pub use widgets::{error_boundary, for_each, suspense};
 // drag & drop / pointer control (Flutter's Draggable / DragTarget / Ignore/AbsorbPointer
 // / ReorderableListView / InteractiveViewer)
+pub use widgets::file_drop;
 pub use widgets::{
-    DragTarget, Draggable, InteractiveViewer, PointerControl, ReorderableListView, absorb_pointer,
-    drag_target, draggable, ignore_pointer, interactive_viewer, long_press_draggable, reorderable_list_view,
+    DragTarget, Draggable, FileDropTarget, InteractiveViewer, PointerControl, ReorderableListView,
+    absorb_pointer, cancel_drag, census_drag_targets, drag_in_progress, drag_pointer, drag_pointer_tracked,
+    drag_target, draggable, end_drag, file_drop_target, ignore_pointer, interactive_viewer,
+    long_press_draggable, reorderable_list_view, start_drag, update_drag,
 };
 // painting & effects (siblings of clip_rrect / opacity)
 pub use widgets::{
@@ -119,9 +126,9 @@ pub use widgets::{
 // PopScope / SystemChrome). The `set_*` metrics are driven by the mobile shell.
 pub use widgets::{
     Breakpoint, MediaQueryData, Orientation, OrientationBuilder, PopScope, SafeArea, SystemUiOverlayStyle,
-    back_is_blocked, breakpoint, dispatch_back, drop_window_metrics, media_query, orientation_builder,
-    pop_scope, safe_area, set_device_pixel_ratio, set_safe_area_padding, set_system_ui_overlay_style,
-    set_text_scale, set_view_insets, system_ui_overlay_style,
+    back_is_blocked, breakpoint, device_pixel_ratio, dispatch_back, drop_window_metrics, media_query,
+    orientation_builder, pop_scope, safe_area, set_device_pixel_ratio, set_safe_area_padding,
+    set_system_ui_overlay_style, set_text_scale, set_view_insets, system_ui_overlay_style,
 };
 // layout (the long-tail Flutter layout widgets)
 pub use widgets::{

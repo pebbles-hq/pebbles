@@ -35,16 +35,16 @@ impl RenderObject for RenderFractionallySizedBox {
         // axis; a negative one clamps to 0 rather than inverting the constraints.
         let wf = self.width_factor.filter(|f| f.is_finite()).map(|f| f.max(0.0));
         let hf = self.height_factor.filter(|f| f.is_finite()).map(|f| f.max(0.0));
-        // Tighten the set axes to the requested fraction, pass the other axis
-        // through, then enforce the result back inside the incoming constraints
-        // (Flutter's `tightFor(width:, height:).enforce(constraints)`).
+        // Tighten the set axes to the requested fraction and pass the other axis through, NOT enforced back
+        // into the incoming constraints: Flutter's `RenderFractionallySizedOverflowBox._getInnerConstraints`
+        // (and CSS `width: 72%`). Enforcing made a tight parent (a progress track) override the fraction, so the
+        // fill always covered the whole bar.
         let child_constraints = BoxConstraints {
             min_width: wf.map(|f| constraints.max_width * f).unwrap_or(constraints.min_width),
             max_width: wf.map(|f| constraints.max_width * f).unwrap_or(constraints.max_width),
             min_height: hf.map(|f| constraints.max_height * f).unwrap_or(constraints.min_height),
             max_height: hf.map(|f| constraints.max_height * f).unwrap_or(constraints.max_height),
-        }
-        .enforce(constraints);
+        };
         let child_size = cx.layout_child(child, child_constraints);
         // The box itself fills the incoming constraints; the child is positioned
         // inside it per the alignment (Flutter: `size = constraints.constrainSize`).

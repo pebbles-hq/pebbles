@@ -13,21 +13,46 @@ struct PassState {
     /// Address of the bound pipeline (identity only, never dereferenced).
     pipeline: Option<*const wgpu::RenderPipeline>,
     pipeline_switches: u32,
+    /// M33: addresses of the bound vertex (slot 0) and index buffers (identity only).
+    vertex: Option<*const wgpu::Buffer>,
+    index: Option<*const wgpu::Buffer>,
     /// Device px of the target's (0, 0).
     origin: (u32, u32),
     /// Target size (scissors clamp to it).
     size: (u32, u32),
+    /// M30: a partial frame — every scissor is intersected with this device rect.
+    damage: Option<ScissorRect>,
 }
 
 impl PassState {
     /// Bind `pipeline`, counting a switch when it differs from the bound one (10 §9.1).
     fn set_pipeline(&mut self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
         let id: *const wgpu::RenderPipeline = pipeline;
+        // M33: rebinding the bound pipeline is skipped (the driver re-emits its state).
         if self.pipeline != Some(id) {
             self.pipeline = Some(id);
             self.pipeline_switches += 1;
+            pass.set_pipeline(pipeline);
         }
-        pass.set_pipeline(pipeline);
+    }
+
+    /// M33: bind `buffer` (whole) as vertex buffer 0 unless it already is; vertex and index
+    /// bindings persist across pipeline changes.
+    fn set_vertex_buffer(&mut self, pass: &mut wgpu::RenderPass<'_>, buffer: &wgpu::Buffer) {
+        let id: *const wgpu::Buffer = buffer;
+        if self.vertex != Some(id) {
+            self.vertex = Some(id);
+            pass.set_vertex_buffer(0, buffer.slice(..));
+        }
+    }
+
+    /// M33: bind `buffer` (whole, `u32`) as the index buffer unless it already is.
+    fn set_index_buffer(&mut self, pass: &mut wgpu::RenderPass<'_>, buffer: &wgpu::Buffer) {
+        let id: *const wgpu::Buffer = buffer;
+        if self.index != Some(id) {
+            self.index = Some(id);
+            pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+        }
     }
 
     fn new() -> Self {
@@ -36,14 +61,26 @@ impl PassState {
             scissor_changes: 0,
             pipeline: None,
             pipeline_switches: 0,
+            vertex: None,
+            index: None,
             origin: (0, 0),
             size: (u32::MAX, u32::MAX),
+            damage: None,
         }
     }
 
     /// Set the scissor in the current target's space (device px − target origin, clamped to
     /// the target size); false when it is empty there (the draw must be skipped, 09 §3.6).
     fn set_scissor(&mut self, pass: &mut wgpu::RenderPass<'_>, scissor: ScissorRect) -> bool {
+        let scissor = match self.damage {
+            Some(d) => ScissorRect {
+                x0: scissor.x0.max(d.x0),
+                y0: scissor.y0.max(d.y0),
+                x1: scissor.x1.min(d.x1),
+                y1: scissor.y1.min(d.y1),
+            },
+            None => scissor,
+        };
         let (ox, oy) = self.origin;
         let (w, h) = self.size;
         let x0 = scissor.x0.saturating_sub(ox).min(w);
@@ -90,7 +127,14 @@ pub(crate) fn resolve_frame(
             renderer.image_cache.ensure_bind_group(device, layout, &req.key, req.sampler, samplers, stats);
         }
         // An image that cannot be drawn becomes a zero-area quad so ranges stay valid.
-        renderer.image_instances.push(if drawable { req.quad } else { bytemuck::Zeroable::zeroed() });
+        let mut quad = req.quad;
+        // The texture's own last level (a downscaled or single-level texture has fewer than
+        // prepare assumed): `sample_portable` loads levels up to it only (DR-21).
+        #[allow(clippy::cast_precision_loss)] // ≤ 31
+        if quad.layer_kind[1] != 3 {
+            quad.color[1] = quad.color[1].min(renderer.image_cache.top_level(&req.key) as f32);
+        }
+        renderer.image_instances.push(if drawable { quad } else { bytemuck::Zeroable::zeroed() });
     }
     // R61: GPU-texture quads follow the uploaded images; an unknown or unregistered id becomes
     // a zero-area quad and is counted.
@@ -163,6 +207,11 @@ pub(crate) fn ensure_plan_pipelines(
         }
         let key = PipelineKey { kind, color_format: format, sample_count: 1, blend: 0, variant: 0 };
         renderer.pipelines.ensure(device, &renderer.shaders, &renderer.layouts, key, stats);
+        if kind == PipelineKind::Glyph && renderer.frame_lcd.is_some() {
+            let variant = super::pipelines::descs::GLYPH_LCD_VARIANT;
+            let key = PipelineKey { variant, ..key };
+            renderer.pipelines.ensure(device, &renderer.shaders, &renderer.layouts, key, stats);
+        }
     }
 }
 
@@ -202,6 +251,7 @@ pub(crate) fn encode(
     range: std::ops::Range<usize>,
     target: SegmentTarget,
     layers: &[Option<super::layers::LayerTarget>],
+    damage: Option<ScissorRect>,
 ) {
     // Group 0: Globals slot 0 + the NONE clips; rebound when a cmd's SDF or mask clip changes
     // (09 §2.4, L08).
@@ -224,9 +274,22 @@ pub(crate) fn encode(
     let sb = renderer.seg_base;
     use crate::prepare::segments::{GLYPHS, IMAGES, INDICES, MESHES, SHADOWS, SHAPES};
     let key = |kind, variant| PipelineKey { kind, color_format: format, sample_count, blend: 0, variant };
+    // LCD frames draw every glyph command with the dual-source pipeline: it reduces to
+    // source-over for the grayscale and color kinds (runs in offscreen layers stay grayscale).
+    let glyph_variant =
+        if renderer.frame_lcd.is_some() { super::pipelines::descs::GLYPH_LCD_VARIANT } else { 0 };
     let mut state = PassState::new();
     state.origin = target.origin;
     state.size = target.size;
+    // M30: confine the whole pass to the damage, including draws that keep the pass scissor.
+    state.damage = damage;
+    if damage.is_some() {
+        let (ox, oy) = state.origin;
+        let full = ScissorRect { x0: ox, y0: oy, x1: ox + state.size.0, y1: oy + state.size.1 };
+        if !state.set_scissor(pass, full) {
+            return;
+        }
+    }
 
     let mut runs = composites.iter().filter(|c| range.contains(&c.run.cmds.start)).peekable();
     // Debug groups (S52): one per maximal run of same-kind draws; balanced within the pass.
@@ -278,8 +341,8 @@ pub(crate) fn encode(
                     continue;
                 };
                 state.set_pipeline(pass, pipeline);
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                state.set_vertex_buffer(pass, vb);
+                state.set_index_buffer(pass, ib);
                 if !state.set_scissor(pass, clip.scissor) {
                     continue;
                 }
@@ -296,7 +359,7 @@ pub(crate) fn encode(
                     continue;
                 };
                 state.set_pipeline(pass, pipeline);
-                pass.set_vertex_buffer(0, vb.slice(..));
+                state.set_vertex_buffer(pass, vb);
                 if !state.set_scissor(pass, clip.scissor) {
                     continue;
                 }
@@ -312,17 +375,18 @@ pub(crate) fn encode(
                     continue;
                 };
                 state.set_pipeline(pass, pipeline);
-                pass.set_vertex_buffer(0, vb.slice(..));
+                state.set_vertex_buffer(pass, vb);
                 if !state.set_scissor(pass, clip.scissor) {
                     continue;
                 }
                 bind_clip(pass, *clip, stats);
+                pass.set_bind_group(1, &renderer.shadow_profile.bind_group, &[]);
                 pass.draw(0..4, sb.rebase(SHADOWS, instances));
                 stats.draw_calls += 1;
             }
             DrawCmd::Glyphs { glyphs, clip } => {
                 let (Some(pipeline), Some(vb), Some(bg)) = (
-                    renderer.pipelines.get_ensured(key(PipelineKind::Glyph, 0)),
+                    renderer.pipelines.get_ensured(key(PipelineKind::Glyph, glyph_variant)),
                     renderer.arenas.glyphs.buffer(),
                     renderer.glyph_atlas.bind_group(),
                 ) else {
@@ -335,7 +399,7 @@ pub(crate) fn encode(
                 state.set_pipeline(pass, pipeline);
                 pass.set_bind_group(1, bg, &[]);
                 stats.bind_group_switches += 1;
-                pass.set_vertex_buffer(0, vb.slice(..));
+                state.set_vertex_buffer(pass, vb);
                 pass.draw(0..4, sb.rebase(GLYPHS, glyphs));
                 stats.draw_calls += 1;
             }
@@ -355,7 +419,7 @@ pub(crate) fn encode(
                 state.set_pipeline(pass, pipeline);
                 pass.set_bind_group(1, bg, &[]);
                 stats.bind_group_switches += 1;
-                pass.set_vertex_buffer(0, vb.slice(..));
+                state.set_vertex_buffer(pass, vb);
                 pass.draw(0..4, sb.rebase(IMAGES, images));
                 stats.draw_calls += 1;
             }
@@ -375,7 +439,7 @@ pub(crate) fn encode(
                 state.set_pipeline(pass, pipeline);
                 pass.set_bind_group(1, bg, &[]);
                 stats.bind_group_switches += 1;
-                pass.set_vertex_buffer(0, vb.slice(..));
+                state.set_vertex_buffer(pass, vb);
                 let i = sb.gpu_instance(*image);
                 pass.draw(0..4, i..i + 1);
                 stats.draw_calls += 1;
@@ -433,7 +497,7 @@ pub(crate) fn encode(
                 state.set_pipeline(pass, pipeline);
                 pass.set_bind_group(1, bg, &[offset]);
                 stats.bind_group_switches += 1;
-                pass.set_vertex_buffer(0, vb.slice(..));
+                state.set_vertex_buffer(pass, vb);
                 pass.draw(0..4, range);
                 stats.draw_calls += 1;
             }
@@ -456,7 +520,7 @@ pub(crate) fn encode(
                 state.set_pipeline(pass, pipeline);
                 pass.set_bind_group(1, bg, &[]);
                 stats.bind_group_switches += 1;
-                pass.set_vertex_buffer(0, vb.slice(..));
+                state.set_vertex_buffer(pass, vb);
                 pass.draw(sb.rebase(MESHES, vertices), 0..1);
                 stats.draw_calls += 1;
             }

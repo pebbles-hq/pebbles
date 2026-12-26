@@ -10,20 +10,20 @@
 
 use std::rc::Rc;
 
-use pebbles_foundation::{Alignment, CrossAxisAlignment, MainAxisSize};
+use pebbles_foundation::{Alignment, CrossAxisAlignment, EdgeInsets, MainAxisSize};
 use pebbles_render::text_edit as edit;
 use pebbles_render::{Cursor, IconData, IconKind, PointerEvent, TextFieldStyle, tabler};
 
 use super::{ButtonVariant, icon_button};
 use crate::components::icon;
-use crate::theme::{mix, theme};
+use crate::theme::{hover_border, mix, theme};
 use crate::widgets::{
     Container, Expanded, GestureDetector, Opacity, column, editable, gap_h, gap_w, row, text,
 };
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{
     KeyInput, Motion, Signal, action_event, animated, clipboard, component_props, create_cleanup,
-    create_focus, create_loop_while, create_signal, keyboard,
+    create_focus, create_signal, keyboard,
 };
 
 type StrFmt = Rc<dyn Fn(&str) -> String>;
@@ -169,6 +169,7 @@ pub struct TextField {
     error: Option<String>,
     disabled: bool,
     autofocus: bool,
+    focus_request: Option<Signal<bool>>,
     read_only: bool,
     bare: bool,
     on_changed: Option<StrCb>,
@@ -177,7 +178,9 @@ pub struct TextField {
     on_tap: Option<Rc<dyn Fn()>>,
     on_focus_change: Option<Rc<dyn Fn(bool)>>,
     on_nav: Option<Rc<dyn Fn(KeyInput) -> bool>>,
+    on_key_event: Option<pebbles_core::focus::RawKeyHandler>,
     style: Option<crate::style::Style>,
+    size: crate::theme::ControlSize,
 }
 
 /// A single-line text input.
@@ -220,6 +223,13 @@ impl TextField {
     /// Fixed width (else it fills its parent).
     pub fn width(mut self, w: f64) -> Self {
         self.width = Some(w);
+        self
+    }
+    /// The control size (shared [`ControlSize`](crate::theme::ControlSize) scale): a
+    /// single-line field is exactly as tall as a button of the same size, with
+    /// that size's font.
+    pub fn size(mut self, size: crate::theme::ControlSize) -> Self {
+        self.size = size;
         self
     }
     /// Merge a [`Style`](crate::Style) onto the field box (bg / border / radius /
@@ -315,6 +325,14 @@ impl TextField {
         self.autofocus = true;
         self
     }
+    /// Take keyboard focus whenever `pending` is `true` (at mount or later), even while
+    /// another widget holds it, then reset it to `false` — Flutter's
+    /// `FocusNode.requestFocus()` from outside the field (VS Code's Ctrl+Shift+F focusing
+    /// the search box whether or not the view was already open). Set it to request.
+    pub fn focus_request(mut self, pending: Signal<bool>) -> Self {
+        self.focus_request = Some(pending);
+        self
+    }
     /// Initial selection (byte offsets into the value), applied when the field
     /// mounts — e.g. a rename field selecting the file stem so typing replaces
     /// it. Ignored (caret at the end) if the offsets are out of range or not on
@@ -358,6 +376,17 @@ impl TextField {
         self.on_nav = Some(Rc::new(f));
         self
     }
+    /// Raw key handler while the field is focused (Flutter's `Focus.onKeyEvent`): sees
+    /// every key event with its modifiers before it becomes an editing intent, so a
+    /// host can bind chords like Ctrl+Alt+Enter or Alt+C. Return
+    /// [`KeyEventResult::Handled`](pebbles_core::KeyEventResult) to consume.
+    pub fn on_key_event(
+        mut self,
+        f: impl Fn(&pebbles_core::KeyEvent) -> pebbles_core::KeyEventResult + 'static,
+    ) -> Self {
+        self.on_key_event = Some(Rc::new(f));
+        self
+    }
 }
 
 struct Props {
@@ -379,6 +408,7 @@ struct Props {
     error: Option<String>,
     disabled: bool,
     autofocus: bool,
+    focus_request: Option<Signal<bool>>,
     read_only: bool,
     bare: bool,
     select_range: Option<(usize, usize)>,
@@ -388,7 +418,9 @@ struct Props {
     on_tap: Option<Rc<dyn Fn()>>,
     on_focus_change: Option<Rc<dyn Fn(bool)>>,
     on_nav: Option<Rc<dyn Fn(KeyInput) -> bool>>,
+    on_key_event: Option<pebbles_core::focus::RawKeyHandler>,
     style: Option<crate::style::Style>,
+    size: crate::theme::ControlSize,
 }
 
 impl IntoWidget for TextField {
@@ -414,6 +446,7 @@ impl IntoWidget for TextField {
                 error: self.error,
                 disabled: self.disabled,
                 autofocus: self.autofocus,
+                focus_request: self.focus_request,
                 read_only: self.read_only,
                 bare: self.bare,
                 select_range: self.select_range,
@@ -423,7 +456,9 @@ impl IntoWidget for TextField {
                 on_tap: self.on_tap,
                 on_focus_change: self.on_focus_change,
                 on_nav: self.on_nav,
+                on_key_event: self.on_key_event,
                 style: self.style,
+                size: self.size,
             },
         )
         .into_widget()
@@ -811,12 +846,11 @@ fn render_field(p: &Props) -> AnyWidget {
     create_cleanup(move || edit::clear(ed.id));
     let focused = !disabled && focus.is_focused();
 
-    // Caret blink: a 0.5s loop phase, ticking ONLY while focused — an idle field must
-    // never keep the frame loop alive (an unconditional loop here redrew the whole
-    // app at full rate whenever any TextField was merely on screen). The caret shows
-    // for the first half of each cycle after the last edit (solid while composing).
-    let blink_loop = create_loop_while(focused, 0.5);
-    let blink_stamp = create_signal(0.0_f64);
+    // Caret blink: a timer toggling every 500 ms (Flutter's half-period) ONLY while
+    // focused, restarted solid on every edit/move. A timer, not an animation loop: the
+    // loop it replaced re-rendered this field and drew a frame at the display rate for
+    // as long as the field held focus.
+    let blink = pebbles_core::create_blink(focused, 0.5);
 
     // Type-driven defaults — the kind's filter, icon, placeholder, format and
     // built-in affordances. Each is overridden by an explicit builder call.
@@ -833,6 +867,15 @@ fn render_field(p: &Props) -> AnyWidget {
     // focusable (so it can be selected + copied); it just drops every mutating key.
     if !disabled {
         focus.register(Rc::new(|| {}), p.on_focus_change.clone(), p.autofocus);
+        if let Some(pending) = p.focus_request
+            && pending.get()
+        {
+            pending.set(false);
+            focus.request_focus();
+        }
+        if let Some(h) = &p.on_key_event {
+            focus.on_key_event(h.clone());
+        }
         let on_changed = p.on_changed.clone();
         let on_submit = p.on_submit.clone();
         let on_editing = p.on_editing_complete.clone();
@@ -841,12 +884,30 @@ fn render_field(p: &Props) -> AnyWidget {
         let format = eff_format.clone();
         let on_nav = p.on_nav.clone();
         let read_only = p.read_only;
-        focus.register_editor(Rc::new(move |k: KeyInput| {
+        focus.register_editor_bubbling(Rc::new(move |k: KeyInput| {
+            // Code-editor / workbench commands (find, palette, format, ...) aren't text-field
+            // intents: decline them so they bubble to the app's shortcuts (Flutter
+            // Shortcuts/Actions semantics) instead of being silently swallowed.
+            if matches!(
+                k,
+                KeyInput::Indent
+                    | KeyInput::Outdent
+                    | KeyInput::SelectNextOccurrence
+                    | KeyInput::ToggleComment
+                    | KeyInput::TriggerCompletion
+                    | KeyInput::GoToDefinition
+                    | KeyInput::Format
+                    | KeyInput::Find
+                    | KeyInput::Replace
+                    | KeyInput::CommandPalette
+            ) {
+                return false;
+            }
             // A consumer (list navigation) gets first refusal on each key.
             if let Some(nav) = &on_nav
                 && nav(k.clone())
             {
-                return;
+                return true;
             }
             // Read-only: allow only selection/copy keys; ignore anything that mutates.
             if read_only
@@ -855,11 +916,11 @@ fn render_field(p: &Props) -> AnyWidget {
                     KeyInput::Move { .. } | KeyInput::SelectAll | KeyInput::Copy | KeyInput::Escape
                 )
             {
-                return;
+                return true;
             }
             let (changed, submit) = ed.apply(k, filter.as_deref(), max_length, format.as_deref());
             if changed {
-                blink_stamp.set(blink_loop.peek());
+                blink.restart();
                 if let Some(cb) = &on_changed {
                     cb(&ed.value.peek());
                 }
@@ -872,16 +933,18 @@ fn render_field(p: &Props) -> AnyWidget {
                     cb(&ed.value.peek());
                 }
             }
+            true
         }));
     }
 
     let fg = if disabled { c.muted_foreground } else { c.foreground };
+    let sm = p.size.metrics();
     let style = TextFieldStyle {
-        font_size: 14.0,
+        font_size: sm.font,
         weight: 400.0,
         line_height: 1.3,
         color: fg,
-        placeholder_color: c.muted_foreground,
+        placeholder_color: c.placeholder(),
         caret_color: c.foreground,
         selection_color: {
             let [r, g, b, _] = c.primary.components;
@@ -893,7 +956,7 @@ fn render_field(p: &Props) -> AnyWidget {
     let (sel_a, sel_f) = (snap_boundary(&val, ed.anchor.get()), snap_boundary(&val, ed.focus.get()));
     let caret_visible = if focused && !p.read_only {
         if ed.preedit.peek().is_empty() {
-            (blink_loop.get() - blink_stamp.get()).rem_euclid(1.0) < 0.5
+            blink.visible()
         } else {
             true // solid while composing
         }
@@ -921,7 +984,8 @@ fn render_field(p: &Props) -> AnyWidget {
             InputKind::Password => Some(
                 icon_button(if visible.get() { IconKind::EyeOff } else { IconKind::Eye })
                     .variant(ButtonVariant::Ghost)
-                    .size(16.0)
+                    .icon_size(sm.icon)
+                    .padding(0.0)
                     .on_pressed(move || visible.update(|v| *v = !*v))
                     .into_widget(),
             ),
@@ -930,7 +994,8 @@ fn render_field(p: &Props) -> AnyWidget {
                 Some(
                     icon_button(IconKind::Close)
                         .variant(ButtonVariant::Ghost)
-                        .size(15.0)
+                        .icon_size((sm.icon - 1.0).max(8.0))
+                        .padding(0.0)
                         .on_pressed(move || {
                             ed.value.set(String::new());
                             ed.anchor.set(0);
@@ -950,7 +1015,7 @@ fn render_field(p: &Props) -> AnyWidget {
     let content: AnyWidget = if (eff_leading.is_some() || eff_trailing.is_some()) && !p.multiline {
         let mut kids: Vec<AnyWidget> = Vec::new();
         if let Some(lead) = eff_leading {
-            kids.push(icon(lead).size(16.0).color(c.muted_foreground).into_widget());
+            kids.push(icon(lead).size(sm.icon).color(c.muted_foreground).into_widget());
             kids.push(gap_w(8.0).into_widget());
         }
         kids.push(Expanded::new(inner).into_widget());
@@ -965,14 +1030,18 @@ fn render_field(p: &Props) -> AnyWidget {
 
     let lead_off = if eff_leading.is_some() { 24.0 } else { 0.0 };
     // Bare (SelectableText) has no padding, so the content starts at the gesture origin.
+    // The border (BASE_BORDER) takes layout space inside the box, so the content starts at border + padding.
+    const BASE_BORDER: f64 = 1.0;
     let (cl, ct) = if p.bare {
         (0.0, 0.0)
     } else if p.multiline {
-        (11.0, 11.0)
+        let pad = theme().pad_all(10.0);
+        (pad.left + BASE_BORDER, pad.top + BASE_BORDER)
     } else {
-        (13.0 + lead_off, 10.0)
+        (sm.padding_x + BASE_BORDER + lead_off, 10.0)
     };
 
+    let hovered = create_signal(false);
     let field: AnyWidget = if p.bare {
         // Plain selectable text: no border / background / padding.
         match p.width {
@@ -982,9 +1051,15 @@ fn render_field(p: &Props) -> AnyWidget {
     } else {
         // Border: destructive when in error, else input→ring cross-fade on focus.
         let fr = animated(if focused { 1.0 } else { 0.0 }, 0.14);
-        let (border_color, border_w) =
-            if has_error { (c.destructive, 1.5) } else { (mix(c.input, c.ring, fr as f32), 1.0 + fr) };
-        let bg = if disabled { c.muted } else { c.background };
+        let (border_color, border_w) = if has_error {
+            (c.destructive, 1.5)
+        } else {
+            (
+                mix(hover_border(hovered.get() && !disabled, c.input, c.foreground), c.ring, fr as f32),
+                1.0 + fr,
+            )
+        };
+        let bg = if disabled { c.muted } else { c.input_background };
         // Height + padding follow the design language: compact fields are short &
         // tight, material roomy — and the single-line height matches every other
         // control (buttons, selects) so a form row is uniform.
@@ -992,18 +1067,27 @@ fn render_field(p: &Props) -> AnyWidget {
         let (height, padding, align) = if p.multiline {
             (p.lines as f64 * 20.0 + 20.0 * th.density, th.pad_all(10.0), Alignment::TOP_LEFT)
         } else {
-            (th.control_height, th.pad(12.0, 0.0), Alignment::CENTER_LEFT)
+            (sm.height, EdgeInsets::symmetric(sm.padding_x, 0.0), Alignment::CENTER_LEFT)
         };
         // The field box's presentation as a base Style; the user's `.style(..)` merges
         // on top (bg / border / radius / shadow overrides), user wins.
         let base = crate::style::style()
             .background(bg)
-            .border(pebbles_render::Border::new(border_color, border_w))
+            .border(pebbles_render::Border::new(border_color, BASE_BORDER))
             .radius_all(th.radius);
         let merged = base.merge(p.style.clone().unwrap_or_default());
         let deco = merged.decoration().unwrap_or_default();
+        // Focus and error thicken the border as a foreground ring over the base one, so the content never moves.
+        let ring = deco.border.filter(|b| b.is_uniform() && border_w > BASE_BORDER + 1e-3).map(|b| {
+            pebbles_render::BoxDecoration::new()
+                .radius(deco.radius)
+                .border(pebbles_render::Border::new(b.top.color, b.top.width + border_w - BASE_BORDER))
+        });
         let mut field =
             Container::new().decoration(deco).padding(padding).height(height).alignment(align).child(content);
+        if let Some(ring) = ring {
+            field = field.foreground_decoration(ring);
+        }
         if let Some(w) = merged.width.or(p.width) {
             field = field.width(w);
         }
@@ -1014,16 +1098,21 @@ fn render_field(p: &Props) -> AnyWidget {
     let field_box: AnyWidget = if disabled {
         GestureDetector::new(Opacity::new(0.6, field)).cursor(Cursor::NotAllowed).into_widget()
     } else {
-        let on_tap = p.on_tap.clone();
-        GestureDetector::new(field)
-            .cursor(Cursor::Text)
-            .on_pan_start(action_event(move |e: PointerEvent| {
+        let mut gd = GestureDetector::new(field);
+        if let Some(cb) = p.on_tap.clone() {
+            gd = gd.on_tap(move || cb());
+        }
+        gd.cursor(Cursor::Text)
+            .on_hover_enter(move || hovered.set(true))
+            .on_hover_exit(move || hovered.set(false))
+            // The press focuses and places the caret (Shift extends); the field's
+            // tap callback runs on release, as a tap. A drag past the gesture
+            // layer's pan slop then extends the selection from the press point —
+            // a click with a hand wobble never does.
+            .on_pointer_down(action_event(move |e: PointerEvent| {
                 focus.request_focus();
                 place_caret(ed, e, cl, ct, keyboard::shift_held());
-                blink_stamp.set(blink_loop.peek());
-                if let Some(cb) = &on_tap {
-                    cb();
-                }
+                blink.restart();
             }))
             .on_pan_update(action_event(move |e: PointerEvent| {
                 let (tx, ty) = (e.position.x - cl, e.position.y - ct);
@@ -1032,7 +1121,7 @@ fn render_field(p: &Props) -> AnyWidget {
                 if let Some((a, f)) = edit::extend_to(ed.id, pa, pf, tx, ty) {
                     ed.anchor.set(a);
                     ed.focus.set(f);
-                    blink_stamp.set(blink_loop.peek());
+                    blink.restart();
                 }
             }))
             .on_double_tap(action_event(move |e: PointerEvent| {
@@ -1040,7 +1129,7 @@ fn render_field(p: &Props) -> AnyWidget {
                 if let Some((a, f)) = edit::word_at(ed.id, tx, ty) {
                     ed.anchor.set(a);
                     ed.focus.set(f);
-                    blink_stamp.set(blink_loop.peek());
+                    blink.restart();
                 }
             }))
             .into_widget()

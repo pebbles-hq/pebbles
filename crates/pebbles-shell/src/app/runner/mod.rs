@@ -12,10 +12,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
-use crate::gpu::{HostInit, RenderContext, RenderSurface, Renderer, Scene, new_context};
+use frame::{FrameOutcome, FramePacket, FrameSink, Handover, Pacer, RenderState, ResizeSync};
+use gpu::{HostInit, RenderContext, RenderSurface, Scene, new_context};
 use kurbo::Affine;
-use pebbles_core::{IntoWidget, KeyInput, Motion, Ui};
-use pebbles_foundation::{Color, Offset, Size, TextDirection};
+use pebbles_core::{IntoWidget, KeyInput, Ui};
+use pebbles_foundation::{Color, Offset, TextDirection};
 use pebbles_widgets::{MenuBar, View};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
@@ -29,13 +30,24 @@ use pebbles_render::{Cursor, SystemFonts, TextEnv};
 
 use super::App;
 
+mod frame;
 mod input;
+mod lifecycle;
+mod redraw;
 mod render;
+#[cfg(not(target_family = "wasm"))]
+mod render_thread;
+mod run_stats;
 mod soak_csv;
+// The GPU host: a thin, runner-private adapter over pebbles-gpu (X02).
+mod gpu;
 mod storm;
 mod windows;
 
-use input::{editor_chord_intent, to_command, to_shortcut_key, to_winit_cursor, wheel_with_overlay};
+use input::{
+    cursor_update, file_drop_event, log_wheel, pointer_button, route_key_press, scroll_signal, to_key_event,
+    to_shortcut_key, to_winit_cursor, wheel_with_overlay,
+};
 
 /// Max interval between two primary clicks to count as a double-tap.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -123,9 +135,35 @@ pub(crate) enum PebblesUserEvent {
     RouteChanged,
     /// (web) An async GPU recovery could not rebuild the context or surface (08 §6.6).
     GpuRecoveryFailed { window: Arc<Window>, error: String },
+    /// (native) The render thread finished a packet (08 §17.3 step 5).
+    #[cfg(not(target_family = "wasm"))]
+    FrameDone { key: frame::WindowKey, frame_id: u64, outcome: FrameOutcome },
+    /// (native) The render thread lost its device (08 §17.6): one `reason=…: message` line per
+    /// lost device. Recover with `ReplaceGpu`.
+    #[cfg(not(target_family = "wasm"))]
+    GpuDeviceLost { lost: Vec<String> },
+    /// (native) The render thread could not adopt a window's surface (08 §17.5): a failed
+    /// surface creation, so a full reset with the §6.7 backoff.
+    #[cfg(not(target_family = "wasm"))]
+    SurfaceAdoptFailed { key: frame::WindowKey, error: String },
     /// (native) A GPU device was lost — wake and recover (08 §6.8).
     #[cfg_attr(target_family = "wasm", allow(dead_code))] // sent only by the native wgpu waker
     GpuLost,
+    /// (native) A `pebbles_core::task` background result is ready (M35): draw so `pump` delivers it.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))] // sent only by the native task waker
+    TaskDone,
+    /// (Linux/BSD) The desktop portal reported the light/dark preference (startup or change).
+    #[cfg_attr(
+        not(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        )),
+        allow(dead_code)
+    )]
+    PlatformBrightness(Option<pebbles_widgets::theme::Brightness>),
     /// (web) WebGL context lost on the canvas (08 P04): drop the GPU, wait for the restore.
     GpuContextLost,
     /// (web) WebGL context restored on the canvas (08 P04): rebuild the GPU stack.
@@ -135,9 +173,14 @@ pub(crate) enum PebblesUserEvent {
 /// The live window + its GPU surface.
 struct ActiveWindow {
     window: Arc<Window>,
-    surface: RenderSurface<'static>,
+    /// In-flight pacing (08 §17.3).
+    pacer: Pacer,
+    /// +1 per packet.
+    frame_id: u64,
+    /// Live-resize sync (08 §17.4).
+    resize_sync: ResizeSync,
     /// Not visible: render nothing until a visibility event (08 §5.4).
-    occluded: bool,
+    occlusion: frame::Occlusion,
 }
 
 /// A secondary OS window opened via [`window`](fn@pebbles_widgets::window). It has its
@@ -147,16 +190,32 @@ struct ActiveWindow {
 struct WindowRuntime {
     id: u64,
     window: Arc<Window>,
-    surface: RenderSurface<'static>,
+    /// In-flight pacing (08 §17.3).
+    pacer: Pacer,
+    /// +1 per packet.
+    frame_id: u64,
+    /// Live-resize sync (08 §17.4).
+    resize_sync: ResizeSync,
     ui: Ui,
-    background: Color,
+    /// Explicit clear colour, or `None` = the theme's background, re-read every frame.
+    background: Option<Color>,
     cursor: Offset,
     armed_tap: Option<u64>,
-    pan_target: Option<u64>,
+    pan: pebbles_core::pan::PanGesture,
     current_cursor: Cursor,
     on_close: Option<Rc<dyn Fn()>>,
-    /// Hidden by the window system (08 §5.7, P12): render nothing, request no frames.
-    occluded: bool,
+    /// Held pointer buttons and the captured `on_pointer_move` target (raw listeners).
+    buttons: u8,
+    move_target: Option<u64>,
+    /// Multi-click tracking (double / triple tap), as on the main window.
+    click_count: u8,
+    last_click: Option<Instant>,
+    last_tap_target: Option<u64>,
+    secondary_down_handled: bool,
+    /// Hidden (08 §5.7, P12): render nothing, request no frames.
+    occlusion: frame::Occlusion,
+    /// When this window last drew (clock seconds): the scroll springs' time step.
+    last_frame_t: Option<f64>,
 }
 
 /// The winit application handler. Holds all persistent runtime state.
@@ -166,6 +225,8 @@ pub(super) struct Runner {
     first_present_logged: bool,
     // configuration
     title: String,
+    /// Resolved desktop app id (see [`App::app_id`]); applied to every window.
+    app_id: Option<String>,
     background: Color,
     size: (u32, u32),
     min_size: Option<(u32, u32)>,
@@ -197,12 +258,17 @@ pub(super) struct Runner {
     native_menu: Option<crate::native_menu::NativeMenus>,
 
     // gpu
-    /// The GPU context. `Option` because on web it is briefly moved OUT into
-    /// the async surface-creation task and handed back via [`PebblesUserEvent`]; on
-    /// desktop it is always `Some` (the surface is built synchronously in `resumed`).
-    /// Access with `self.context.as_ref()/as_mut().unwrap()` — it is only `None`
-    /// during that async gap, when no frame renders (see the `active`-None guard).
-    context: Option<RenderContext>,
+    /// Where frames go (08 §17): inline, the render state with the GPU context, renderers and
+    /// every window's surface. `None` before the GPU is up (on web, during the async
+    /// surface-creation gap, when no frame renders) and while a recovery rebuilds it.
+    sink: Option<FrameSink>,
+    /// Closed windows the render thread has not released yet (08 §17.5): dropped after it stops.
+    retired_windows: Vec<Arc<Window>>,
+    /// (threaded) The lost-device lines the render thread reported, logged by the next reset.
+    #[cfg(not(target_family = "wasm"))]
+    lost_lines: Vec<String>,
+    /// Live-resize frames that were not presented within `RESIZE_SYNC_TIMEOUT` (08 §17.4).
+    resize_sync_timeouts: u64,
     /// The shell-wide platform policy (display handle + env-resolved GPU settings), built
     /// once on the first `resumed` and reused by every recovery.
     host_init: Option<HostInit>,
@@ -216,7 +282,9 @@ pub(super) struct Runner {
     /// (web) Whether the opt-in hidden-input IME bridge is on (`App::web_ime`).
     #[cfg(target_family = "wasm")]
     web_ime: bool,
-    renderers: Vec<Option<Renderer>>,
+    /// The performance overlay is drawn in every window (`App::perf_overlay` or
+    /// `PEBBLES_PERF_OVERLAY=1`, S57).
+    perf_overlay: bool,
     /// No GPU reset starts before this instant (1 s after each started or failed reset;
     /// P19 swaps in the backoff).
     gpu_retry_at: Option<Instant>,
@@ -231,6 +299,8 @@ pub(super) struct Runner {
     /// (web) The window whose surface a failed async recovery released; the retry uses it.
     #[cfg(target_family = "wasm")]
     recovery_window: Option<Arc<Window>>,
+    /// Inside a `RedrawRequested` that also draws starved windows (`redraw`).
+    serving_starved: bool,
     /// (web) The WebGL context is lost: render and recover nothing until it is restored (P04).
     #[cfg(target_family = "wasm")]
     gpu_suspended: bool,
@@ -247,6 +317,9 @@ pub(super) struct Runner {
     scene: Scene,
     frame: Scene,
     mounted: bool,
+    /// The last desktop-portal brightness (Linux/BSD), kept so a report that arrives before
+    /// the tree is mounted still seeds the theme. `None` = no report yet.
+    portal_brightness: Option<Option<pebbles_widgets::theme::Brightness>>,
 
     // input
     cursor: Offset,
@@ -273,8 +346,17 @@ pub(super) struct Runner {
     lp_target: Option<u64>,
     /// Whether a long press has been recognized (past the threshold).
     lp_active: bool,
-    /// The drag (pan) target armed at pointer-down; receives move/end until release.
-    pan_target: Option<u64>,
+    /// The primary press's pan candidate: it becomes a pan (start/update/end) only
+    /// once the pointer travels past the slop (see [`pebbles_core::pan`]).
+    pan: pebbles_core::pan::PanGesture,
+    /// The slop for the next primary press — mouse by default, touch while a
+    /// touch contact drives the pointer pipeline.
+    press_slop: f64,
+    /// Held mouse buttons as a `PointerEvent::buttons` bit set.
+    buttons: u8,
+    /// The `on_pointer_move` listener captured at the first button press; fed every
+    /// move until the last button is released.
+    move_target: Option<u64>,
     /// Monotonic clock start — the time base for animations.
     clock: Instant,
     /// Elapsed seconds at the previous frame, for the per-frame scroll-spring `dt`.
@@ -295,9 +377,13 @@ pub(super) struct Runner {
     storm: Option<storm::InputStorm>,
     /// Dev-only secondary-window churn (`PEBBLES_WINDOW_CHURN=1`, S16); `None` normally.
     churn: Option<storm::WindowChurn>,
+    /// Dev-only main-window resize storm (`PEBBLES_RESIZE_STORM=1`, S15); `None` normally.
+    resize_storm: Option<storm::ResizeStorm>,
     /// `PEBBLES_SOAK_CSV` sampler (11 §2.9) and the rendered-frame counter.
     soak: Option<soak_csv::SoakCsv>,
     soak_frames: u64,
+    /// `PEBBLES_FRAME_STATS` run summary (`[pebbles run]` lines, scripted desktop runs).
+    run_stats: run_stats::RunStats,
 }
 
 /// 10 §12.1: once per process, on the first successful present (both backends).
@@ -325,6 +411,10 @@ impl Runner {
             started_at: Instant::now(),
             first_present_logged: false,
             title: app.title,
+            app_id: app
+                .app_id
+                .or_else(|| std::env::var("PEBBLES_APP_ID").ok())
+                .filter(|s| !s.trim().is_empty()),
             background: app.background,
             size: app.size,
             min_size: app.min_size,
@@ -341,14 +431,18 @@ impl Runner {
             inspect_rect: None,
             #[cfg(all(feature = "native-menus", any(target_os = "macos", target_os = "windows")))]
             native_menu: None,
-            context: None,
+            sink: None,
+            retired_windows: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            lost_lines: Vec::new(),
+            resize_sync_timeouts: 0,
             host_init: None,
             proxy: None,
             #[cfg(target_family = "wasm")]
             gpu_pending: false,
             #[cfg(target_family = "wasm")]
             web_ime: app.web_ime,
-            renderers: Vec::new(),
+            perf_overlay: app.perf_overlay || perf_overlay_from_env(),
             gpu_retry_at: None,
             gpu_reset_failures: 0,
             gpu_reset_unconfirmed: false,
@@ -356,6 +450,7 @@ impl Runner {
             gpu_generation: 1,
             #[cfg(target_family = "wasm")]
             recovery_window: None,
+            serving_starved: false,
             #[cfg(target_family = "wasm")]
             gpu_suspended: false,
             #[cfg(target_family = "wasm")]
@@ -369,6 +464,7 @@ impl Runner {
             scene: Scene::new(),
             frame: Scene::new(),
             mounted: false,
+            portal_brightness: None,
             cursor: Offset::ZERO,
             last_click: None,
             last_tap_target: None,
@@ -383,7 +479,10 @@ impl Runner {
             armed_tap: None,
             lp_target: None,
             lp_active: false,
-            pan_target: None,
+            pan: pebbles_core::pan::PanGesture::default(),
+            press_slop: pebbles_core::pan::MOUSE_PAN_SLOP,
+            buttons: 0,
+            move_target: None,
             clock: Instant::now(),
             last_frame_t: 0.0,
             windows: HashMap::new(),
@@ -392,14 +491,16 @@ impl Runner {
             last_objects: 0,
             storm: storm::InputStorm::from_env(),
             churn: storm::WindowChurn::from_env(),
+            resize_storm: storm::ResizeStorm::from_env(),
             soak: soak_csv::SoakCsv::from_env(),
             soak_frames: 0,
+            run_stats: run_stats::RunStats::default(),
         }
     }
 
     fn request_redraw(&self) {
         if let Some(active) = self.active.as_ref() {
-            active.window.request_redraw();
+            redraw::request(&active.window);
         }
     }
 
@@ -407,6 +508,29 @@ impl Runner {
     /// surface back into the loop. Called once by [`App::run`](super::App::run)
     /// before `spawn_app` (web), or before `run_app` for the device-lost waker (native wgpu).
     pub(super) fn set_proxy(&mut self, proxy: EventLoopProxy<PebblesUserEvent>) {
+        // M35: a finished background task (`pebbles_core::task::spawn`) wakes the loop through
+        // the proxy, so in-flight work (image loads) no longer keeps an idle window drawing.
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let waker = proxy.clone();
+            pebbles_core::task::set_waker(Some(Arc::new(move || {
+                let _ = waker.send_event(PebblesUserEvent::TaskDone);
+            })));
+        }
+        // winit never reads the desktop color scheme on Linux/BSD: follow the XDG portal.
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        ))]
+        {
+            let waker = proxy.clone();
+            crate::portal_theme::spawn(move |b| {
+                let _ = waker.send_event(PebblesUserEvent::PlatformBrightness(b));
+            });
+        }
         self.proxy = Some(proxy);
     }
 
@@ -437,6 +561,7 @@ impl Runner {
         {
             attrs = attrs.with_window_icon(Some(i));
         }
+        attrs = with_app_id(attrs, self.app_id.as_deref());
         // Desktop: create hidden so the AccessKit adapter can attach before the
         // window is shown (it panics if the window is already visible).
         #[cfg(not(target_family = "wasm"))]
@@ -455,7 +580,7 @@ impl Runner {
 
     /// Install the GPU state for the first window and mount the widget tree — the
     /// tail shared by the synchronous desktop path (`resumed`) and the async web
-    /// path ([`user_event`](Self::user_event)). `self.context` must be `Some` here.
+    /// path ([`user_event`](Self::user_event)). `self.sink` must be `Some` here.
     fn on_gpu_ready(&mut self, window: Arc<Window>, surface: RenderSurface<'static>) {
         #[cfg(target_family = "wasm")]
         {
@@ -481,10 +606,12 @@ impl Runner {
                 }
             }
         }
-        // Ensure a renderer exists for this surface's device.
-        self.renderers.resize_with(self.context.as_ref().unwrap().device_count(), || None);
-        let idx = surface.device_index();
-        self.renderers[idx].get_or_insert_with(|| self.context.as_ref().unwrap().new_renderer(idx).unwrap());
+        // Adopt the surface and make sure its device has a renderer.
+        if let Some(state) = self.render_state_mut() {
+            let idx = surface.device_index();
+            state.adopt(window.id(), surface);
+            state.renderer(idx);
+        }
 
         // Mount the widget tree once, wrapped in the root View.
         if !self.mounted {
@@ -493,16 +620,35 @@ impl Runner {
             pebbles_widgets::dialog::init(); // and the global modal-dialog signal
             pebbles_widgets::sheet::init(); // and the global sheet/drawer signal
             pebbles_widgets::theme::init(); // and the global reactive theme signal
+            // ThemeMode::System: seed the platform light/dark preference (None ⇒ light).
+            // The portal's answer (Linux/BSD) wins over winit's, which is `None` there.
+            let platform = self.portal_brightness.unwrap_or_else(|| platform_brightness(window.theme()));
+            pebbles_widgets::theme::set_platform_brightness(platform);
             pebbles_widgets::text_direction::init(); // D2: the reactive direction signal
             pebbles_widgets::set_text_direction(self.text_direction); // apply the app's direction
             install_clipboard(); // wire the system clipboard for Ctrl+C/X/V
             let root = self.pending_root.take().expect("root widget");
+            // The first build sees the real window metrics (no rebuild of every
+            // `media_query()` reader on the first frame).
+            self.ui.make_current();
+            let scale = window.scale_factor();
+            let phys = window.inner_size();
+            if let Some(l) = lifecycle::logical_size((phys.width, phys.height), scale) {
+                pebbles_widgets::overlay::set_window_size(l.width, l.height);
+                pebbles_widgets::set_device_pixel_ratio(scale);
+            }
             self.ui.mount_root(View::new(self.background, root).into_widget());
             self.mounted = true;
         }
 
-        window.request_redraw();
-        self.active = Some(ActiveWindow { window, surface, occluded: false });
+        redraw::request(&window);
+        self.active = Some(ActiveWindow {
+            window,
+            pacer: Pacer::default(),
+            frame_id: 0,
+            resize_sync: ResizeSync::default(),
+            occlusion: frame::Occlusion::default(),
+        });
 
         // B3: build + attach the native menu bar now that the window exists.
         #[cfg(all(feature = "native-menus", any(target_os = "macos", target_os = "windows")))]
@@ -550,15 +696,78 @@ impl Runner {
         button: MouseButton,
         state: ElementState,
     ) -> bool {
+        // Blur first: a primary press clears focus, then the widget under the pointer
+        // re-grabs it in its own press handler — its raw `on_button_down` included (a
+        // terminal grid focuses itself there). Blurring after the raw listener ran
+        // silently undid that focus. A press on a scrollbar keeps focus where it is.
+        if button == MouseButton::Left && state == ElementState::Pressed && !self.ui.over_scrollbar(cursor) {
+            pebbles_core::focus::set_focus(None);
+        }
+        // Any press dismisses a tooltip / hover card (Flutter's Tooltip hides on the
+        // global pointer-down route; VS Code / GTK hide the hover on mouse down).
+        if state == ElementState::Pressed && pebbles_widgets::overlay::passive_is_open() {
+            pebbles_widgets::hide_passive();
+        }
+        // Listener-style raw button events (any button) + pointer-move capture.
+        let raw = pointer_button(button).is_some_and(|b| {
+            let bit = pebbles_render::PointerEvent::bit(b);
+            if state == ElementState::Pressed {
+                if self.buttons == 0 {
+                    self.move_target = self.ui.pointer_move_target_at(cursor);
+                }
+                self.buttons |= bit;
+                self.ui.dispatch_button_down(cursor, b, self.buttons)
+            } else {
+                self.buttons &= !bit;
+                if self.buttons == 0 {
+                    self.move_target = None;
+                }
+                self.ui.dispatch_button_up(cursor, b, self.buttons)
+            }
+        });
+        self.dispatch_gesture(cursor, button, state) || raw
+    }
+
+    /// Forget the in-flight press (pan, tap, long-press, held buttons) without
+    /// delivering anything: the window manager took it over (client-side title-bar
+    /// move/resize) and will not report the release.
+    pub(super) fn forget_press(&mut self) {
+        self.pan.reset();
+        self.armed_tap = None;
+        self.lp_target = None;
+        self.lp_active = false;
+        self.press_deadline = None;
+        self.buttons = 0;
+        self.move_target = None;
+    }
+
+    /// Publish the main window's maximised / full-screen / minimised / focused state
+    /// for app-drawn title bars (`window::window_state(MAIN_WINDOW)`).
+    pub(super) fn publish_main_state(&mut self) {
+        if let Some(a) = self.active.as_ref() {
+            let w = &a.window;
+            pebbles_widgets::window::set_window_state(
+                pebbles_widgets::window::MAIN_WINDOW,
+                pebbles_widgets::window::WindowState {
+                    maximized: w.is_maximized(),
+                    fullscreen: w.fullscreen().is_some(),
+                    minimized: w.is_minimized().unwrap_or(false),
+                    focused: w.has_focus(),
+                },
+            );
+        }
+    }
+
+    /// The gesture half of [`dispatch_pointer`](Self::dispatch_pointer).
+    fn dispatch_gesture(&mut self, cursor: Offset, button: MouseButton, state: ElementState) -> bool {
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) if self.ui.begin_scrollbar_drag(cursor) => {
                 // Grabbed a scrollbar — it captures the pointer until release.
                 true
             }
             (MouseButton::Left, ElementState::Pressed) => {
-                // Blur first: a press clears focus, then the widget under the
-                // pointer (button/field) re-grabs it in its own press handler.
-                pebbles_core::focus::set_focus(None);
+                // (Focus was already cleared in `dispatch_pointer`, before the raw
+                // button listeners.)
                 // Arm the tap (for tap vs. cancel) and the long-press.
                 self.armed_tap = self.ui.tap_target_at(cursor);
                 self.lp_target = self.ui.long_press_target_at(cursor);
@@ -569,18 +778,18 @@ impl Runner {
                 }
                 // A drag-scroll viewport claims the drag first (A4); a pan-hungry
                 // descendant under the pointer wins instead.
+                // The pan stays a candidate until the pointer moves past the slop
+                // (Flutter's gesture arena): a click with a hand wobble is a tap.
                 let claimed = self.ui.begin_content_drag(cursor);
-                self.pan_target = if claimed { None } else { self.ui.pan_target_at(cursor) };
-                let panned = self.pan_target.is_some_and(|t| self.ui.dispatch_pan_start(t, cursor));
-                self.ui.dispatch_pointer_down(cursor) || panned || claimed
+                let target = if claimed { None } else { self.ui.pan_target_at(cursor) };
+                self.pan.press(target, cursor, self.press_slop);
+                self.ui.dispatch_pointer_down(cursor) || claimed
             }
             (MouseButton::Left, ElementState::Released) => {
                 // End any scrollbar / content drag.
                 self.ui.end_scrollbar_drag();
                 let drag_ended = self.ui.end_content_drag(cursor);
-                if let Some(t) = self.pan_target.take() {
-                    self.ui.dispatch_pan_end(t, cursor);
-                }
+                self.pan.release(&mut self.ui, cursor);
                 // Resolve the long-press gesture.
                 if self.lp_active {
                     if let Some(t) = self.lp_target.take() {
@@ -645,26 +854,58 @@ impl Runner {
         }
     }
 
-    /// Route an unclaimed key press to scroll the view under the pointer.
-    fn scroll_key(&mut self, event: &KeyEvent) -> bool {
-        let cursor = self.cursor;
-        match event.logical_key.as_ref() {
-            Key::Named(NamedKey::PageDown) => self.ui.scroll_page(cursor, 1.0),
-            Key::Named(NamedKey::PageUp) => self.ui.scroll_page(cursor, -1.0),
-            Key::Named(NamedKey::Home) => self.ui.scroll_to_end(cursor, false),
-            Key::Named(NamedKey::End) => self.ui.scroll_to_end(cursor, true),
-            Key::Named(NamedKey::ArrowDown) => self.ui.scroll_line(cursor, 1.0),
-            Key::Named(NamedKey::ArrowUp) => self.ui.scroll_line(cursor, -1.0),
-            Key::Named(NamedKey::Space) => {
-                self.ui.scroll_page(cursor, if self.shift_down { -1.0 } else { 1.0 })
+    /// Feed a held-pointer move into the active content drag (A4 drag-scroll) or
+    /// the pan candidate. Once the pointer crosses the pan slop the press is a
+    /// drag: the armed tap is cancelled, so the release won't click.
+    fn pan_move(&mut self, cursor: Offset) -> bool {
+        let content = self.ui.content_drag_active();
+        let step = self.pan.moved(&mut self.ui, cursor);
+        let mut moved = step.handled;
+        if step.crossed_slop
+            && let Some(a) = self.armed_tap.take()
+        {
+            moved |= self.ui.dispatch_tap_cancel(a);
+        }
+        if content {
+            moved |= self.ui.update_content_drag(cursor);
+        }
+        moved
+    }
+
+    /// Point the OS cursor at what the widget under the pointer asks for, unless a
+    /// drag holds the pointer (see [`input::cursor_update`]).
+    fn sync_cursor(&mut self) {
+        let captured = self.pan.active_target().is_some()
+            || self.ui.content_drag_active()
+            || self.ui.scrollbar_dragging();
+        if let Some(want) = cursor_update(self.current_cursor, self.ui.cursor_at(self.cursor), captured) {
+            self.current_cursor = want;
+            if let Some(active) = self.active.as_ref() {
+                active.window.set_cursor(to_winit_cursor(want));
             }
-            _ => false,
         }
     }
 }
 
 impl Runner {
     /// Soak CSV (11 §2.9): count a rendered frame; every `EVERY_FRAMES` append a row.
+    /// A lifecycle event on the main window (shared rules with secondary windows: [`lifecycle`]).
+    fn main_lifecycle(&mut self, event: lifecycle::Lifecycle) {
+        let Some(active) = self.active.as_mut() else {
+            if matches!(event, lifecycle::Lifecycle::Resized(..) | lifecycle::Lifecycle::ScaleFactorChanged) {
+                pebbles_widgets::overlay::hide_overlay();
+            }
+            return;
+        };
+        let fx = lifecycle::apply(&mut active.occlusion, &mut active.resize_sync, active.frame_id, event);
+        if fx.hide_overlay {
+            pebbles_widgets::overlay::hide_overlay();
+        }
+        if fx.redraw {
+            redraw::request(&active.window);
+        }
+    }
+
     pub(super) fn soak_frame(&mut self) {
         if self.soak.is_none() {
             return;
@@ -677,9 +918,14 @@ impl Runner {
 
     /// Append one soak row now.
     fn soak_sample(&mut self) {
-        let device = self.active.as_ref().map_or(0, |a| a.surface.device_index());
-        let gpu = self.context.as_ref().and_then(|c| c.allocator_report(device));
-        let census = self.renderers.get(device).and_then(Option::as_ref).and_then(crate::gpu::census_values);
+        let state = self.render_state();
+        let device = match (state, self.active.as_ref()) {
+            (Some(state), Some(a)) => state.device_of(a.window.id()),
+            _ => 0,
+        };
+        let gpu = state.and_then(|s| s.ctx.allocator_report(device));
+        let census =
+            state.and_then(|s| s.renderers.get(device)).and_then(Option::as_ref).and_then(gpu::census_values);
         #[cfg(debug_assertions)]
         let ui = Some([
             self.ui.element_count(),
@@ -708,13 +954,28 @@ impl Runner {
 
 impl ApplicationHandler<PebblesUserEvent> for Runner {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // The app is quitting: every secondary window closes with it, running its
+        // `on_close` (apps save window state there) and tearing its tree down.
+        self.close_all_secondaries();
         if self.soak.is_some() {
             self.soak_sample();
         }
+        // 08 §17.7: stop the render thread (it drops every surface) before any window goes (T2).
+        self.sink = None;
+        self.retired_windows.clear();
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.active.is_some() {
+        // G26: a resume with the window still alive (after a suspend) repaints every window.
+        if lifecycle::on_resumed(self.active.is_some()) == lifecycle::Resume::RepaintAll {
+            if let Some(active) = self.active.as_mut() {
+                active.occlusion.shown(active.frame_id);
+                redraw::request(&active.window);
+            }
+            for w in self.windows.values_mut() {
+                w.occlusion.shown(w.frame_id);
+                redraw::request(&w.window);
+            }
             return;
         }
         // (web) A surface request is already in flight from a prior `resumed` —
@@ -725,6 +986,26 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
         }
 
         let window = self.create_window(event_loop);
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        ))]
+        crate::os_drag::window_created(&window);
+        // Which window system winit picked (Wayland vs X11/XWayland on Linux): the desktop smoke
+        // lanes assert it, and bug reports need it next to the `GPU:` line.
+        {
+            use raw_window_handle::HasWindowHandle as _;
+            if let Ok(handle) = window.window_handle() {
+                pebbles_foundation::log::logf(
+                    pebbles_foundation::log::Level::Info,
+                    pebbles_foundation::log::Cat::General,
+                    format_args!("window system: {}", window_system_name(&handle.as_raw())),
+                );
+            }
+        }
         window.set_ime_allowed(true); // enable IME composition (CJK, dead keys, etc.)
         self.a11y = Some(crate::a11y::Bridge::new(event_loop, &window));
         #[cfg(not(target_family = "wasm"))]
@@ -750,20 +1031,20 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 self.host_init = Some(init);
             }
             let init = self.host_init.get_or_insert_with(|| HostInit::new(event_loop));
-            self.context = Some(pollster::block_on(new_context(init)));
-            let surface =
-                match pollster::block_on(self.context.as_mut().unwrap().create_surface(window.clone(), w, h))
-                {
-                    Ok(s) => s,
-                    Err(e) => {
-                        // The #1 first-run failure on Linux/Windows: no compatible GPU/driver.
-                        // Exit with a readable message pointing at `pebbles doctor`, not a
-                        // one-word `expect` panic + backtrace.
-                        eprintln!("{}", crate::gpu::startup_failure_text(&e));
-                        std::process::exit(1);
-                    }
-                };
+            let mut context = pollster::block_on(new_context(init));
+            let surface = match pollster::block_on(context.create_surface(window.clone(), w, h)) {
+                Ok(s) => s,
+                Err(e) => {
+                    // The #1 first-run failure on Linux/Windows: no compatible GPU/driver.
+                    // Exit with a readable message pointing at `pebbles doctor`, not a
+                    // one-word `expect` panic + backtrace.
+                    eprintln!("{}", gpu::startup_failure_text(&e));
+                    std::process::exit(1);
+                }
+            };
+            self.sink = Some(FrameSink::Inline(RenderState::new(context)));
             self.on_gpu_ready(window, surface);
+            self.thread_sink_if_configured();
         }
 
         // Web: the GPU device request is async and MUST NOT block the browser main
@@ -777,16 +1058,23 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
             let proxy = self.proxy.clone().expect("event loop proxy set in App::run");
             wasm_bindgen_futures::spawn_local(async move {
                 let mut context = new_context(&init).await;
-                // A failure here is almost always "no WebGPU adapter" — spell out the
-                // fix rather than panicking with a cryptic `NoCompatibleDevice`, since
-                // this is THE first-run web blocker. console_error_panic_hook surfaces it.
-                let surface = context.create_surface(window.clone(), w, h).await.expect(
-                    "Pebbles could not get a WebGPU device. Enable WebGPU in your browser: \
-                         chrome://flags → \"Unsafe WebGPU Support\" (on Linux also \"Vulkan\"), then \
-                         relaunch and check chrome://gpu. Firefox: about:config dom.webgpu.enabled. \
-                         Pebbles is WebGPU-only — see PLATFORMS.md",
-                );
-                let _ = proxy.send_event(PebblesUserEvent::SurfaceReady { context, surface, window });
+                // 08 P05: neither WebGPU nor WebGL2 could start. No panic: log it and say so on
+                // the page. No event is sent, so `gpu_pending` stays set and nothing retries.
+                match context.create_surface(window.clone(), w, h).await {
+                    Ok(surface) => {
+                        let _ = proxy.send_event(PebblesUserEvent::SurfaceReady { context, surface, window });
+                    }
+                    Err(e) => {
+                        pebbles_core::log::error(
+                            pebbles_core::log::Cat::Gpu,
+                            format!("GPU init failed: {e}"),
+                        );
+                        crate::web_gpu::show_gpu_error(&format!(
+                            "This app needs WebGPU or WebGL2, and neither could start.\n{}",
+                            gpu::error_text(&e)
+                        ));
+                    }
+                }
             });
         }
     }
@@ -794,9 +1082,10 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
     /// Deliver an off-stack event. Today the only one is web GPU bring-up finishing
     /// (see [`PebblesUserEvent`]); desktop never sends one.
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PebblesUserEvent) {
+        let _block = BlockWatch::new("user event");
         match event {
             PebblesUserEvent::SurfaceReady { context, surface, window } => {
-                self.context = Some(context);
+                self.sink = Some(FrameSink::Inline(RenderState::new(context)));
                 self.on_gpu_ready(window, surface);
                 // After an async recovery (not the first bring-up): bump the generation, log.
                 #[cfg(target_family = "wasm")]
@@ -831,8 +1120,7 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 #[cfg(target_family = "wasm")]
                 if !self.gpu_suspended {
                     self.gpu_suspended = true;
-                    self.renderers.clear();
-                    self.context = None;
+                    self.sink = None;
                     if let Some(window) = self.active.take().map(|a| a.window) {
                         self.recovery_window = Some(window);
                     }
@@ -862,10 +1150,57 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                     }
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
+            PebblesUserEvent::FrameDone { key, frame_id, outcome } => self.frame_done(key, frame_id, outcome),
+            #[cfg(not(target_family = "wasm"))]
+            PebblesUserEvent::SurfaceAdoptFailed { key, error } => {
+                gpu_log(
+                    pebbles_foundation::log::Level::Error,
+                    &format!("could not adopt the surface of {key:?}: {error}"),
+                );
+                // 08 §5.5 `Lost` row: recreation failed → full reset (`about_to_wait` schedules it).
+                self.gpu_reset_requested = true;
+            }
+            #[cfg(not(target_family = "wasm"))]
+            PebblesUserEvent::GpuDeviceLost { lost } => {
+                self.lost_lines = lost;
+                self.gpu_reset_requested = true;
+                self.request_redraw();
+                for w in self.windows.values() {
+                    redraw::request(&w.window);
+                }
+            }
+            PebblesUserEvent::PlatformBrightness(b) => {
+                self.portal_brightness = Some(b);
+                if self.mounted {
+                    self.ui.make_current();
+                    pebbles_widgets::theme::set_platform_brightness(b);
+                    self.request_redraw();
+                    for w in self.windows.values() {
+                        redraw::request(&w.window);
+                    }
+                }
+            }
+            PebblesUserEvent::TaskDone => {
+                // A background result is ready: deliver it NOW, off-frame. Its `on_done`
+                // writes signals (→ `frame_requested`, a redraw in `about_to_wait`) only if
+                // something changed; a poll that changed nothing (a file watcher tick, a
+                // fingerprint that matched) must not present a frame — an idle window draws
+                // nothing (Flutter schedules a frame only for a dirty element).
+                if self.mounted {
+                    self.ui.make_current();
+                    if pebbles_core::task::pump() {
+                        pebbles_core::reactive::trace_wake("a polled (non-waking) task is pending");
+                        self.request_redraw();
+                    }
+                } else {
+                    self.request_redraw();
+                }
+            }
             PebblesUserEvent::GpuLost => {
                 self.request_redraw();
                 for w in self.windows.values() {
-                    w.window.request_redraw();
+                    redraw::request(&w.window);
                 }
             }
             PebblesUserEvent::RouteChanged => {
@@ -879,6 +1214,28 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, window_id: WindowId, event: WindowEvent) {
+        let _block = BlockWatch::new(window_event_name(&event));
+        // A `RedrawRequested` already served on another window's turn is skipped; on Windows,
+        // windows starved of their own turn are drawn after it (see `redraw`).
+        if matches!(event, WindowEvent::RedrawRequested) && !self.serving_starved {
+            if !redraw::begin(window_id) {
+                return;
+            }
+            if redraw::SERVE_STARVED {
+                self.serving_starved = true;
+                self.window_event(event_loop, window_id, event);
+                for id in redraw::drain_starved(window_id) {
+                    let main = self.active.as_ref().is_some_and(|a| a.window.id() == id);
+                    if !main && !self.windows.contains_key(&id) {
+                        redraw::forget(id);
+                        continue;
+                    }
+                    self.window_event(event_loop, id, WindowEvent::RedrawRequested);
+                }
+                self.serving_starved = false;
+                return;
+            }
+        }
         // Route events for a secondary window to its own handler.
         if self.windows.contains_key(&window_id) {
             self.secondary_event(window_id, event);
@@ -894,33 +1251,46 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
         {
             a11y.process_event(&win, &event);
         }
+        if input::is_user_input(&event)
+            && let Some(active) = self.active.as_mut()
+        {
+            active.pacer.note_input();
+        }
+        if let Some(repaint) = file_drop_event(&event, self.cursor) {
+            if repaint {
+                self.request_redraw();
+            }
+            return;
+        }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-
-            WindowEvent::Resized(size) => {
-                // A resize invalidates any popover's anchored position — dismiss it.
-                pebbles_widgets::overlay::hide_overlay();
-                if let Some(active) = self.active.as_mut()
-                    && size.width > 0
-                    && size.height > 0
-                {
-                    active.occluded = false;
-                    self.context.as_mut().unwrap().resize_surface(
-                        &mut active.surface,
-                        size.width,
-                        size.height,
-                    );
-                    active.window.request_redraw();
+            // Title-bar close / Alt+F4 / WM close: the app's exit handler may veto or
+            // defer (then answers with `window::confirm_exit`). No handler: exit.
+            WindowEvent::CloseRequested => {
+                if pebbles_widgets::window::close_requested(pebbles_widgets::window::MAIN_WINDOW) {
+                    event_loop.exit();
+                } else {
+                    // The handler may have opened a dialog / confirmed synchronously.
+                    self.pump_windows(event_loop);
+                    self.request_redraw();
                 }
             }
 
+            WindowEvent::Resized(size) => {
+                self.main_lifecycle(lifecycle::Lifecycle::Resized(size.width, size.height));
+                self.publish_main_state();
+            }
+
             WindowEvent::CursorMoved { position, .. } => {
+                let prev = self.cursor;
                 if let Some(active) = self.active.as_ref() {
                     let scale = active.window.scale_factor();
                     let PhysicalPosition { x, y } = position;
                     self.cursor = Offset::new(x / scale, y / scale);
                 }
                 let cursor = self.cursor;
+                if pebbles_widgets::file_drop::move_to(cursor) {
+                    self.request_redraw();
+                }
                 // F2: in inspect mode, outline the deepest render object under the cursor.
                 if self.inspect_mode {
                     let chain = pebbles_render::inspect_at(self.ui.render_tree(), cursor);
@@ -938,14 +1308,14 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 if self.ui.dispatch_hover(cursor) {
                     self.request_redraw();
                 }
+                // Listener-style captured move (any held button).
+                if let Some(t) = self.move_target
+                    && self.ui.dispatch_pointer_move(t, cursor, prev, self.buttons)
+                {
+                    self.request_redraw();
+                }
                 // Feed movement into an active content drag (A4 drag-scroll) or pan.
-                let moved = if self.ui.content_drag_active() {
-                    self.ui.update_content_drag(cursor)
-                } else if let Some(t) = self.pan_target {
-                    self.ui.dispatch_pan_update(t, cursor)
-                } else {
-                    false
-                };
+                let moved = self.pan_move(cursor);
                 if moved {
                     self.request_redraw();
                 }
@@ -956,26 +1326,27 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 {
                     self.request_redraw();
                 }
-                // Update the OS cursor to match the widget under the pointer.
-                let want = self.ui.cursor_at(cursor).unwrap_or(Cursor::Default);
-                if want != self.current_cursor {
-                    self.current_cursor = want;
-                    if let Some(active) = self.active.as_ref() {
-                        active.window.set_cursor(to_winit_cursor(want));
-                    }
-                }
+                // Update the OS cursor to match the widget under the pointer (held
+                // while a drag captures the pointer).
+                self.sync_cursor();
             }
 
-            WindowEvent::MouseWheel { delta, .. } => {
-                let dy = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -(y as f64) * LINE_SCROLL,
-                    MouseScrollDelta::PixelDelta(p) => {
-                        let scale = self.active.as_ref().map_or(1.0, |a| a.window.scale_factor());
-                        -p.y / scale
-                    }
-                };
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                let scale = self.active.as_ref().map_or(1.0, |a| a.window.scale_factor());
+                let signal = scroll_signal(delta, scale, self.cursor);
+                log_wheel(&delta, phase, scale, &signal);
+                let dy = signal.delta.y;
                 let cursor = self.cursor;
-                let scrolled = wheel_with_overlay(&mut self.ui, cursor, dy);
+                // Pointer signal first (Flutter Listener.onPointerSignal): a consuming
+                // handler keeps the scroll views under it still.
+                if self.ui.dispatch_pointer_signal(cursor, signal) {
+                    if pebbles_render::scroll_debug() {
+                        eprintln!("[scroll]   consumed by an on_pointer_signal handler");
+                    }
+                    self.request_redraw();
+                    return;
+                }
+                let scrolled = wheel_with_overlay(&mut self.ui, cursor, signal.delta);
                 if pebbles_core::log::dev_mode() {
                     pebbles_core::log::trace(
                         pebbles_core::log::Cat::Input,
@@ -1014,6 +1385,10 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 if handled {
                     self.request_redraw();
                 }
+                // A release ends pointer capture: catch the icon up with what is under it.
+                if state == ElementState::Released {
+                    self.sync_cursor();
+                }
             }
 
             // Touch (Android/iOS): map the primary finger onto the SAME pointer
@@ -1030,18 +1405,15 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 self.cursor = cursor;
                 match touch.phase {
                     TouchPhase::Started => {
-                        if self.dispatch_pointer(cursor, MouseButton::Left, ElementState::Pressed) {
+                        self.press_slop = pebbles_core::pan::TOUCH_PAN_SLOP;
+                        let down = self.dispatch_pointer(cursor, MouseButton::Left, ElementState::Pressed);
+                        self.press_slop = pebbles_core::pan::MOUSE_PAN_SLOP;
+                        if down {
                             self.request_redraw();
                         }
                     }
                     TouchPhase::Moved => {
-                        let moved = if self.ui.content_drag_active() {
-                            self.ui.update_content_drag(cursor)
-                        } else if let Some(t) = self.pan_target {
-                            self.ui.dispatch_pan_update(t, cursor)
-                        } else {
-                            false
-                        };
+                        let moved = self.pan_move(cursor);
                         if moved {
                             self.request_redraw();
                         }
@@ -1081,13 +1453,22 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 if self.web_ime && pebbles_core::focus::focused_is_editor() {
                     return;
                 }
+                let mods = pebbles_core::Mods {
+                    shift: self.shift_down,
+                    ctrl: self.ctrl_down,
+                    alt: self.alt_down,
+                    meta: self.meta_down,
+                };
+                // A release only reaches the focused widget's raw handler (Flutter's
+                // KeyUpEvent) — intents, shortcuts and activation act on presses.
+                if event.state == ElementState::Released {
+                    let raw = to_key_event(&event, mods);
+                    if self.ui.dispatch_key_event(&raw) == pebbles_core::KeyEventResult::Handled {
+                        self.request_redraw();
+                    }
+                    return;
+                }
                 if event.state == ElementState::Pressed {
-                    let mods = pebbles_core::Mods {
-                        shift: self.shift_down,
-                        ctrl: self.ctrl_down,
-                        alt: self.alt_down,
-                        meta: self.meta_down,
-                    };
                     // F2: Mod+Shift+I toggles the widget inspector (devtools v1).
                     if (self.ctrl_down || self.meta_down)
                         && self.shift_down
@@ -1114,97 +1495,21 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                         pebbles_core::log::dump("Mod+Shift+D render-tree capture");
                         return;
                     }
-                    // Shift+Alt+F: format the focused code editor via its format provider.
-                    if to_shortcut_key(&event).and_then(|sk| editor_chord_intent(mods, sk, false))
-                        == Some(KeyInput::Format)
-                        && self.ui.dispatch_key(KeyInput::Format)
-                    {
-                        self.request_redraw();
-                        return;
-                    }
-                    // Escape, topmost-first. Transient overlays (menus, popovers,
-                    // dropdowns, context menus, the date/time pickers) float ABOVE
-                    // modals, so close the topmost one before touching any modal —
-                    // otherwise Escape would close the sheet/dialog underneath and
-                    // orphan the menu above it.
-                    if event.logical_key == Key::Named(NamedKey::Escape) {
-                        if pebbles_widgets::overlay::is_open() {
-                            pebbles_widgets::overlay::hide_overlay();
-                            self.request_redraw();
-                            return;
-                        }
-                        // Otherwise close only the TOPMOST modal (dialog vs sheet by
-                        // open order). While any modal is open, consume Escape so it
-                        // can't reach the page behind — even if the top modal is
-                        // non-dismissible (then this is a no-op but still consumes).
-                        if pebbles_widgets::dialog::is_open() || pebbles_widgets::sheet::is_open() {
-                            pebbles_widgets::overlay::dismiss_topmost_modal();
-                            self.request_redraw();
-                            return;
-                        }
-                    }
-                    // B2 precedence: focused editor → shortcuts → Tab → activation.
-                    // The editing-command modifier is Ctrl everywhere, plus ⌘ (Super) on
-                    // macOS — otherwise ⌘C/⌘V/⌘X/⌘Z fall through to `Insert` and type a
-                    // literal "c"/"v"/… The shortcut layer above already accepts ctrl||meta;
-                    // this brings the editor call site in line.
-                    let cmd = self.ctrl_down || (cfg!(target_os = "macos") && self.meta_down);
-                    let intent = to_command(&event, cmd, self.shift_down);
-                    // Track WHICH stage claimed the key, for the dev trace.
-                    let mut stage = "unhandled";
-                    let mut handled = if intent.is_some_and(|ki| self.ui.dispatch_key(ki)) {
-                        stage = "editor";
-                        true
-                    } else if to_shortcut_key(&event)
-                        .is_some_and(|sk| pebbles_core::shortcuts::dispatch(self.ui.window_id(), mods, sk))
-                    {
-                        stage = "shortcut";
-                        true
-                    } else if event.logical_key == Key::Named(NamedKey::Tab) {
-                        // A focused code editor consumes Tab/Shift+Tab for indent/outdent;
-                        // anywhere else (incl. single-line text fields) Tab traverses focus.
-                        match editor_chord_intent(
-                            mods,
-                            pebbles_core::ShortcutKey::Tab,
-                            pebbles_core::focus::focused_wants_tab(),
-                        ) {
-                            Some(ki) => {
-                                stage = "editor-indent";
-                                self.ui.dispatch_key(ki)
-                            }
-                            None => {
-                                stage = "focus-move";
-                                self.ui.focus_move(!self.shift_down)
-                            }
-                        }
-                    } else if matches!(
-                        event.logical_key.as_ref(),
-                        Key::Named(NamedKey::Enter | NamedKey::Space) | Key::Character(" ")
-                    ) && self.ui.dispatch_activate()
-                    {
-                        stage = "activate";
-                        true
-                    } else {
-                        false
-                    };
-                    // If nothing else claimed the key, use it to scroll the view
-                    // under the pointer (PageUp/Down, Home/End, arrows, Space).
-                    if !handled {
-                        handled = self.scroll_key(&event);
-                        if handled {
-                            stage = "scroll";
-                        }
-                    }
+                    // One precedence for every window (see `input::route_key_press`).
+                    let cursor = self.cursor;
+                    let stage = route_key_press(&mut self.ui, &event, mods, cursor);
+                    let handled = stage.is_some();
                     if pebbles_core::log::dev_mode() {
                         pebbles_core::log::debug(
                             pebbles_core::log::Cat::Input,
                             format!(
-                                "key {:?} mods(c={} s={} a={} m={}) → {stage}",
+                                "key {:?} mods(c={} s={} a={} m={}) → {}",
                                 event.logical_key,
                                 self.ctrl_down as u8,
                                 self.shift_down as u8,
                                 self.alt_down as u8,
                                 self.meta_down as u8,
+                                stage.unwrap_or("unhandled"),
                             ),
                         );
                     }
@@ -1228,45 +1533,38 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 }
             }
 
-            // DPI changed (e.g. dragging across mixed-DPI monitors). Anchored popovers shift,
-            // and the swapchain must track the new physical size — resize to the window's current
-            // inner size and repaint. Layout picks up the new scale via `window.scale_factor()`.
-            // (winit follows this with a `Resized` in most cases, but handling it here avoids a
-            // blurry/mis-scaled frame in the ones where it doesn't.)
+            // DPI changed (e.g. dragging across mixed-DPI monitors): anchored popovers shift, the
+            // swapchain tracks the new physical size (winit applies its suggested size: the same
+            // logical size at the new scale), layout reads `window.scale_factor()` and glyphs are
+            // re-rasterized at the new device size (their atlas keys carry it). P12.
             WindowEvent::ScaleFactorChanged { .. } => {
-                pebbles_widgets::overlay::hide_overlay();
-                if let Some(active) = self.active.as_mut() {
-                    active.occluded = false;
-                    let size = active.window.inner_size();
-                    if size.width > 0 && size.height > 0 {
-                        self.context.as_mut().unwrap().resize_surface(
-                            &mut active.surface,
-                            size.width,
-                            size.height,
-                        );
-                    }
-                    active.window.request_redraw();
+                self.main_lifecycle(lifecycle::Lifecycle::ScaleFactorChanged)
+            }
+
+            // The OS light/dark setting changed (ThemeMode::System follows it).
+            WindowEvent::ThemeChanged(t) => {
+                pebbles_widgets::theme::set_platform_brightness(platform_brightness(Some(t)));
+                if let Some(active) = self.active.as_ref() {
+                    redraw::request(&active.window);
                 }
             }
 
-            WindowEvent::RedrawRequested => self.render(),
+            WindowEvent::RedrawRequested => {
+                let started = Instant::now();
+                if self.render() && render::frame_stats_enabled() {
+                    self.run_stats.ui_frame(started.elapsed().as_secs_f64() * 1e3);
+                }
+                // Dev resize storm: next to the input storm, paced by main-window redraws.
+                if let (Some(rs), Some(a)) = (self.resize_storm.as_mut(), self.active.as_ref()) {
+                    rs.tick(&a.window);
+                }
+            }
 
             // 08 §5.4: stop rendering while hidden; redraw when visible again.
-            WindowEvent::Occluded(occluded) => {
-                if let Some(active) = self.active.as_mut() {
-                    active.occluded = occluded;
-                    if !occluded {
-                        active.window.request_redraw();
-                    }
-                }
-            }
-            WindowEvent::Focused(true) => {
-                if let Some(active) = self.active.as_mut()
-                    && active.occluded
-                {
-                    active.occluded = false;
-                    active.window.request_redraw();
-                }
+            WindowEvent::Occluded(occluded) => self.main_lifecycle(lifecycle::Lifecycle::Occluded(occluded)),
+            WindowEvent::Focused(focused) => {
+                self.main_lifecycle(lifecycle::Lifecycle::Focused(focused));
+                self.publish_main_state();
             }
 
             _ => {}
@@ -1274,6 +1572,15 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let _block = BlockWatch::new("about to wait");
+        // Deliver a finished OS file drop (one batch per drop, after all its `DroppedFile`s).
+        self.ui.make_current();
+        if pebbles_widgets::file_drop::flush() {
+            self.request_redraw();
+            for w in self.windows.values() {
+                redraw::request(&w.window);
+            }
+        }
         // (web) Raise/lower the hidden IME input to match whether a text editor is
         // focused (soft keyboard + composition appear exactly when editing).
         #[cfg(target_family = "wasm")]
@@ -1289,7 +1596,7 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
             if fired {
                 self.request_redraw();
                 for w in self.windows.values() {
-                    w.window.request_redraw();
+                    redraw::request(&w.window);
                 }
             }
         }
@@ -1300,7 +1607,7 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
             if crate::hotkeys::drain() {
                 self.request_redraw();
                 for w in self.windows.values() {
-                    w.window.request_redraw();
+                    redraw::request(&w.window);
                 }
             }
         }
@@ -1331,7 +1638,7 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
         if pebbles_core::reactive::frame_requested() {
             self.request_redraw();
             for w in self.windows.values() {
-                w.window.request_redraw();
+                redraw::request(&w.window);
             }
         }
         // Sleep until the next OS event instead of winit 0.30's DEFAULT `Poll`, which
@@ -1340,22 +1647,62 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
         // re-requests frames while animations/scroll springs/background tasks are
         // live, and a pending long-press overrides this with `WaitUntil` below.
         event_loop.set_control_flow(ControlFlow::Wait);
-        // A poisoned GPU (or a pending retry): wake when the retry is due, then redraw so
-        // `recover_gpu_if_poisoned` runs — an idle `Wait` loop would sit on a dead device.
-        if self.gpu_reset_requested || self.context.as_ref().is_some_and(|c| c.needs_reset()) {
-            match self.gpu_retry_at {
-                Some(t) if t > Instant::now() => wake_by(event_loop, t),
-                _ => {
+        // The background system-font scan: an idle app renders no frame, so nothing would
+        // poll it and text shaped before it landed (CJK, emoji fallbacks) stayed tofu until
+        // the next input. Redraw once it finishes; check back every 50 ms while it runs.
+        match self.text.font_scan_state() {
+            Some(true) => {
+                self.request_redraw();
+                for w in self.windows.values() {
+                    redraw::request(&w.window);
+                }
+            }
+            Some(false) => wake_by(event_loop, Instant::now() + Duration::from_millis(50)),
+            None => {}
+        }
+        // A poisoned GPU (or a pending retry): wake when the retry is due, then rebuild on that
+        // turn (P11, G22). Native rebuilds here, not from a frame: an idle or hidden window builds
+        // no frame, and a redraw-driven recovery behind a lock screen spun the loop forever.
+        let poisoned = self.gpu_reset_requested || self.render_state().is_some_and(|s| s.ctx.needs_reset());
+        match lifecycle::gpu_wake(poisoned, self.gpu_retry_at, Instant::now()) {
+            lifecycle::GpuWake::Idle => {}
+            lifecycle::GpuWake::WakeAt(t) => wake_by(event_loop, t),
+            lifecycle::GpuWake::RecoverNow => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.recover_gpu_if_poisoned();
+                    if let Some(t) = self.gpu_retry_at.filter(|_| self.gpu_reset_requested) {
+                        wake_by(event_loop, t);
+                    }
+                }
+                #[cfg(target_family = "wasm")]
+                {
                     // (web) A failed async recovery left no active window to redraw.
-                    #[cfg(target_family = "wasm")]
                     if self.active.is_none() && !self.gpu_pending {
                         self.recover_gpu_if_poisoned();
                     }
                     self.request_redraw();
                     for w in self.windows.values() {
-                        w.window.request_redraw();
+                        redraw::request(&w.window);
                     }
                 }
+            }
+        }
+        // 08 §5.4: an `Occluded` acquire the window system never confirmed gets one probe frame
+        // per `OCCLUDED_PROBE` (a window must never stay blank with nothing left to wake it).
+        let now = Instant::now();
+        if let Some(active) = self.active.as_mut() {
+            if active.occlusion.probe_due(now) {
+                redraw::request(&active.window);
+            } else if let Some(t) = active.occlusion.probe_at() {
+                wake_by(event_loop, t);
+            }
+        }
+        for w in self.windows.values_mut() {
+            if w.occlusion.probe_due(now) {
+                redraw::request(&w.window);
+            } else if let Some(t) = w.occlusion.probe_at() {
+                wake_by(event_loop, t);
             }
         }
         // Recognize a long press once held past the deadline: fires on_long_press +
@@ -1379,14 +1726,24 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
         // create_timeout callbacks) is due — a fully still mouse must still show
         // the tooltip. No pending timers means plain `Wait` above.
         let now_secs = self.clock.elapsed().as_secs_f64();
+        // Timers don't keep frames coming (they aren't animations): when one is due,
+        // draw exactly one frame (whose `animation::tick` fires it); otherwise sleep.
         if let Some(at) = pebbles_core::animation::next_deadline(now_secs) {
-            let remaining = (at - now_secs).max(0.0);
-            wake_by(event_loop, Instant::now() + Duration::from_secs_f64(remaining));
+            if at <= now_secs {
+                self.request_redraw();
+            } else {
+                wake_by(event_loop, Instant::now() + Duration::from_secs_f64(at - now_secs));
+            }
         }
         // Dev monkey-tester: hammer the UI with synthetic input and keep the loop hot.
         if self.storm.is_some() && self.mounted {
             self.storm_tick();
-            wake_by(event_loop, Instant::now() + Duration::from_millis(10));
+            wake_by(event_loop, Instant::now() + storm::STORM_PERIOD);
+        }
+        // `[pebbles run]` summary (PEBBLES_FRAME_STATS): once a second, idle or not.
+        self.run_stats_tick();
+        if render::frame_stats_enabled() {
+            wake_by(event_loop, Instant::now() + Duration::from_secs(1));
         }
         // Dev window churn: one tick per 16 ms until its cycles are done.
         if self.churn.as_ref().is_some_and(storm::WindowChurn::running) && self.mounted {
@@ -1394,6 +1751,11 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
             wake_by(event_loop, Instant::now() + storm::WindowChurn::TICK);
         }
     }
+}
+
+/// `PEBBLES_PERF_OVERLAY`: any non-empty, non-"0" value turns the overlay on (S57).
+fn perf_overlay_from_env() -> bool {
+    std::env::var("PEBBLES_PERF_OVERLAY").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Wake no later than `t`, keeping an earlier deadline already set this turn (a GPU retry, a
@@ -1432,4 +1794,107 @@ fn place_ime(window: &Window, caret: kurbo::Rect, scale: f64) {
     window.set_ime_cursor_area(pos, size);
     #[cfg(target_family = "wasm")]
     crate::web_ime::place(caret);
+}
+
+/// winit's window theme → the widget layer's platform brightness. winit 0.30 reports `None` on
+/// X11, and on Wayland only an app-set override (it never reads the desktop's color-scheme and
+/// emits no `ThemeChanged` there), so on Linux/BSD the shell reads the XDG desktop portal
+/// instead (`portal_theme`); macOS, Windows and the web report the real setting here.
+fn platform_brightness(t: Option<winit::window::Theme>) -> Option<pebbles_widgets::theme::Brightness> {
+    use pebbles_widgets::theme::Brightness;
+    t.map(|t| match t {
+        winit::window::Theme::Light => Brightness::Light,
+        winit::window::Theme::Dark => Brightness::Dark,
+    })
+}
+
+/// A short name for the window system behind a window handle (`window system: …` log line).
+fn window_system_name(handle: &raw_window_handle::RawWindowHandle) -> &'static str {
+    use raw_window_handle::RawWindowHandle as H;
+    match handle {
+        H::Wayland(_) => "wayland",
+        H::Xlib(_) | H::Xcb(_) => "x11",
+        H::Win32(_) | H::WinRt(_) => "windows",
+        H::AppKit(_) | H::UiKit(_) => "apple",
+        H::Web(_) | H::WebCanvas(_) | H::WebOffscreenCanvas(_) => "web",
+        H::AndroidNdk(_) => "android",
+        _ => "other",
+    }
+}
+
+/// Apply the desktop app id: Wayland `app_id` and X11 `WM_CLASS` (instance and class both
+/// set to the id, as GTK does), so docks match windows to `<app_id>.desktop`. A no-op
+/// elsewhere (macOS/Windows identify apps by bundle / AUMID instead).
+pub(super) fn with_app_id(attrs: WindowAttributes, id: Option<&str>) -> WindowAttributes {
+    #[cfg(all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android")),
+        not(target_family = "wasm")
+    ))]
+    if let Some(id) = id {
+        let attrs = winit::platform::x11::WindowAttributesExtX11::with_name(attrs, id, id);
+        return winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, id, id);
+    }
+    let _ = id;
+    attrs
+}
+
+/// Dev diagnostics (`PEBBLES_DEV=1`): warn when one event-loop callback holds the UI thread
+/// longer than [`BLOCK_BUDGET`] — input and frames queue behind it (a jank source a frame
+/// timer alone doesn't show, e.g. synchronous IO in an input handler).
+struct BlockWatch {
+    what: &'static str,
+    budget: Duration,
+    t0: Option<Instant>,
+    /// The freeze watchdog's mark for this callback (a no-op unless the app started it).
+    _mark: crate::watchdog::Guard,
+}
+
+/// The longest a single callback may hold the UI thread before a dev warning.
+const BLOCK_BUDGET: Duration = Duration::from_millis(8);
+/// A whole frame's budget at 60 Hz.
+const FRAME_BUDGET: Duration = Duration::from_micros(16_700);
+
+impl BlockWatch {
+    fn new(what: &'static str) -> Self {
+        // A frame gets the whole 60 Hz frame budget; any other callback 8 ms.
+        let budget = if what == "a frame" { FRAME_BUDGET } else { BLOCK_BUDGET };
+        BlockWatch {
+            what,
+            budget,
+            t0: pebbles_core::log::dev_mode().then(Instant::now),
+            _mark: crate::watchdog::enter(what),
+        }
+    }
+}
+
+impl Drop for BlockWatch {
+    fn drop(&mut self) {
+        if let Some(t0) = self.t0 {
+            let took = t0.elapsed();
+            if took > self.budget {
+                pebbles_core::log::warn(
+                    pebbles_core::log::Cat::Frame,
+                    format!(
+                        "UI thread blocked {:.1} ms in {} (budget {} ms; PEBBLES_REBUILD_PROFILE=1 names slow components)",
+                        took.as_secs_f64() * 1e3,
+                        self.what,
+                        self.budget.as_millis()
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn window_event_name(e: &WindowEvent) -> &'static str {
+    match e {
+        WindowEvent::RedrawRequested => "a frame",
+        WindowEvent::KeyboardInput { .. } => "a key event",
+        WindowEvent::CursorMoved { .. } => "a pointer move",
+        WindowEvent::MouseInput { .. } => "a mouse button",
+        WindowEvent::MouseWheel { .. } => "a wheel event",
+        WindowEvent::Resized(_) => "a resize",
+        _ => "a window event",
+    }
 }

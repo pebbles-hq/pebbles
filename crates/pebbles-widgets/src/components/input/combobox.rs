@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconKind, PointerEvent};
+use pebbles_render::{Border, BorderRadius, BoxDecoration, IconKind, PointerEvent};
 
 use super::list_nav::list_nav;
 use super::menu::{ActionRowProps, action_row};
@@ -31,7 +31,7 @@ fn trigger_box(label: String, filled: bool, width: f64, user: Option<crate::styl
     let c = theme().colors;
     let fg = if filled { c.foreground } else { c.muted_foreground };
     let deco = crate::style::style()
-        .background(c.background)
+        .background(c.input_background)
         .border(Border::new(c.input, theme().border_width))
         .radius_all(theme().radius)
         .merge(user.unwrap_or_default())
@@ -134,6 +134,7 @@ fn render_search_menu(p: &MenuProps) -> AnyWidget {
                 action_row(ActionRowProps {
                     label,
                     icon: None,
+                    image: None,
                     shortcut: None,
                     leading_check: Some(sel),
                     reserve_gutter: true,
@@ -280,9 +281,9 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
     let trigger_rect = create_signal_with(|| Rc::new(Cell::new(None::<(f64, f64, f64, f64)>))).peek();
     let mut trigger = trigger_box(label, has_value, width, p.style.clone());
     // Focus ring when the trigger holds keyboard focus.
-    if node.is_focused() {
+    if node.is_focus_visible() {
         trigger = Container::new()
-            .decoration(
+            .foreground_decoration(
                 BoxDecoration::new()
                     .border(Border::new(theme().colors.ring, 2.0))
                     .radius(BorderRadius::all(theme().radius)),
@@ -356,10 +357,11 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
         _ => false,
     }));
 
-    let control =
-        GestureDetector::new(trigger).cursor(Cursor::Pointer).on_tap(action_event(move |e: PointerEvent| {
+    let control = GestureDetector::new(trigger).cursor(crate::design::theme::action_cursor()).on_tap(
+        action_event(move |e: PointerEvent| {
             open_menu(e.global.x - e.position.x, e.global.y - e.position.y);
-        }));
+        }),
+    );
 
     // Accessibility: a combo box announcing its name + current value (mirrors Select).
     let labelled = crate::widgets::semantics(pebbles_render::SemanticsRole::ComboBox, name.clone(), control)
@@ -488,7 +490,7 @@ fn render_multi(p: &MultiProps) -> AnyWidget {
 
     let menu_options = options.clone();
     GestureDetector::new(trigger)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_tap(action_event(move |e: PointerEvent| {
             let trigger_left = e.global.x - e.position.x;
             let trigger_top = e.global.y - e.position.y;

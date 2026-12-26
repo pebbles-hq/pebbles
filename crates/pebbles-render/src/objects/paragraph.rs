@@ -322,18 +322,40 @@ impl RenderParagraph {
         p
     }
 
+    /// Whether the last layout truncated the text with "…" (`max_lines` / no-wrap ellipsis).
+    pub fn is_elided(&self) -> bool {
+        self.cached.as_ref().is_some_and(|l| l.is_elided())
+    }
+
+    /// The text as painted after the last layout: the elided line's text ("…" included)
+    /// when truncated, else the full text.
+    pub fn displayed_text(&self) -> String {
+        let Some(l) = self.cached.as_ref() else { return self.text.clone() };
+        match l.elided.as_ref() {
+            Some(e) => {
+                let start = l.shaped.paras[e.para].range.start;
+                format!("{}{}", &l.shaped.text[..start], e.text)
+            }
+            None => self.text.clone(),
+        }
+    }
+
     /// The layout request for this paragraph at `width` (03 §3.5.1: a width only when soft
     /// wrap is on and the box is bounded).
-    fn params(&self, text: &mut TextEnv, width: Option<f32>) -> LayoutParams {
+    fn params(&self, text: &mut TextEnv, width: Option<f32>, min_width: f32) -> LayoutParams {
         let rtl = crate::direction::text_direction() == TextDirection::Rtl;
-        let width = if self.style.soft_wrap { width } else { None };
+        // Ellipsis keeps the box width even without soft wrap (Flutter lays out at maxWidth
+        // when `overflow: ellipsis`; CSS `white-space: nowrap; text-overflow: ellipsis`).
+        let width = if self.style.soft_wrap || self.style.ellipsis { width } else { None };
         LayoutParams {
             width,
-            wrap: width.is_some(),
+            wrap: self.style.soft_wrap && width.is_some(),
             align: Some(to_cosmic_align(self.style.align, rtl)),
             max_lines: self.style.max_lines,
             ellipsis: self.style.ellipsis,
             strut: self.style.strut.as_ref().map(|s| text.strut_metrics(s)),
+            // PB1: the box is CSS fit-content; the parent's minimum widens it (and aligned text moves with it).
+            min_width: Some(min_width),
         }
     }
 
@@ -415,7 +437,9 @@ impl RenderObject for RenderParagraph {
                 })
                 .collect();
         }
-        let params = self.params(cx.text, width);
+        let min_width =
+            if constraints.min_width.is_finite() { constraints.min_width.max(0.0) as f32 } else { 0.0 };
+        let params = self.params(cx.text, width, min_width);
         let (layout, key) = self.layout_with(cx.text, params);
         let size = Size::new(f64::from(layout.width()), f64::from(layout.height()));
         for (i, &child) in children.iter().enumerate() {
@@ -496,11 +520,29 @@ impl RenderObject for RenderParagraph {
             // The widest unbreakable run (Flutter's `getMinIntrinsicWidth` notion) from the ONE
             // unbounded layout's advances — memoized on the shape, never a reshape.
             Axis::Horizontal => {
-                let params = self.params(cx.text, None);
+                // Ellipsis text clips, so (CSS `overflow: hidden`) it has no min-content floor.
+                if cx.min_content && self.style.ellipsis && cx.clips {
+                    return Some(0.0);
+                }
+                let params = self.params(cx.text, None, 0.0);
                 let (layout, _) = self.layout_with(cx.text, params);
-                Some(f64::from(cx.text.intrinsic_widths(&layout).0))
+                let (min, max) = cx.text.intrinsic_widths(&layout);
+                if cx.max_content {
+                    // A hair more than the sum of the advances: at exactly that width, rounding wraps the last word.
+                    return Some(f64::from(max) + 0.01);
+                }
+                // One-line ellipsis text inside a container contributes its whole line (a multi-line one wraps).
+                let one_line = !self.style.soft_wrap || self.style.max_lines == Some(1);
+                Some(f64::from(if cx.min_content && self.style.ellipsis && one_line { max } else { min }))
             }
-            // The height when wrapped at `cross_extent` (max_lines ignored: quirk Q-3).
+            // The height when wrapped at `cross_extent` (max_lines ignored: quirk Q-3, but not for max-content: the height it
+            // really takes at that width).
+            Axis::Vertical if cx.max_content => {
+                let width = cross_extent.is_finite().then_some(cross_extent.max(0.0) as f32);
+                let params = self.params(cx.text, width, 0.0);
+                let (layout, _) = self.layout_with(cx.text, params);
+                Some(f64::from(layout.height()))
+            }
             Axis::Vertical => {
                 let rtl = crate::direction::text_direction() == TextDirection::Rtl;
                 let width = cross_extent.is_finite().then_some(cross_extent.max(0.0) as f32);
@@ -511,6 +553,7 @@ impl RenderObject for RenderParagraph {
                     max_lines: None,
                     ellipsis: false,
                     strut: self.style.strut.as_ref().map(|s| cx.text.strut_metrics(s)),
+                    min_width: None,
                 };
                 let (layout, _) = self.layout_with(cx.text, params);
                 Some(f64::from(layout.height()))

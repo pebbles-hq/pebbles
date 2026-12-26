@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use pebbles_core::IntoCallback;
 use pebbles_foundation::{Color, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize, palette};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconData, IconKind};
+use pebbles_render::{Border, BorderRadius, BoxDecoration, IconData, IconKind};
 
 use crate::theme::{mix, theme};
 use crate::widgets::{
@@ -357,7 +357,7 @@ fn render_nav_item(w: &NavItem) -> AnyWidget {
     let collapsed = consume_context::<NavCollapsed>().map(|x| x.0).unwrap_or(false);
     let hovered = create_signal(false);
     let node = create_focus();
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
     let bg = if w.selected {
         c.accent
     } else if hovered.get() {
@@ -390,14 +390,16 @@ fn render_nav_item(w: &NavItem) -> AnyWidget {
         row(cells).into_widget()
     };
 
-    let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius));
-    if focused {
-        deco = deco.border(Border::new(c.ring, 2.0));
-    }
-    let container = Container::new()
+    let deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius));
+    let mut container = Container::new()
         .decoration(deco)
         .padding(theme().pad(if collapsed { 0.0 } else { 10.0 }, 9.0))
         .child(inner);
+    if focused {
+        container = container.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+        );
+    }
 
     // Register keyboard activation (Enter/Space while focused), reusing on_select.
     let activation: Rc<dyn Fn()> = match &w.on_select {
@@ -407,7 +409,7 @@ fn render_nav_item(w: &NavItem) -> AnyWidget {
     node.register(activation, None, false);
 
     let mut gesture = GestureDetector::new(container)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || hovered.set(false))
         .on_pointer_down(move || node.request_focus());
@@ -604,7 +606,7 @@ fn render_collapse_toggle(t: &CollapseToggle) -> AnyWidget {
             .padding(theme().pad_all(7.0))
             .child(icon(glyph).size(18.0).color(c.muted_foreground)),
     )
-    .cursor(Cursor::Pointer)
+    .cursor(crate::design::theme::action_cursor())
     .on_hover_enter(move || hovered.set(true))
     .on_hover_exit(move || hovered.set(false));
     if let Some(cb) = t.on_change.clone() {
@@ -656,7 +658,7 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
     let c = theme().colors;
     let hovered = create_signal(false);
     let node = create_focus();
-    let focused = node.is_focused();
+    let focused = node.is_focus_visible();
     let fg = if w.selected {
         c.primary
     } else if hovered.get() {
@@ -672,11 +674,14 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
     .cross_axis_alignment(CrossAxisAlignment::Center)
     .main_axis_size(MainAxisSize::Min);
 
-    let mut deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let mut container =
+        Container::new().decoration(deco).padding(theme().pad(16.0, 8.0)).child(center(content));
     if focused {
-        deco = deco.border(Border::new(c.ring, 2.0));
+        container = container.foreground_decoration(
+            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+        );
     }
-    let container = Container::new().decoration(deco).padding(theme().pad(16.0, 8.0)).child(center(content));
 
     // Register keyboard activation (Enter/Space while focused), reusing on_select.
     let activation: Rc<dyn Fn()> = match &w.on_select {
@@ -686,7 +691,7 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
     node.register(activation, None, false);
 
     let mut gesture = GestureDetector::new(container)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || hovered.set(false))
         .on_pointer_down(move || node.request_focus());

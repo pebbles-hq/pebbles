@@ -74,8 +74,13 @@ pub fn set_safe_area_padding(padding: EdgeInsets) {
 }
 
 /// Report the device pixel ratio (physical px per logical px).
+/// Unchanged values notify nothing, so the shell can report it every frame.
 pub fn set_device_pixel_ratio(dpr: f64) {
-    metrics_signal().update(|m| m.device_pixel_ratio = dpr.max(0.1));
+    let dpr = dpr.max(0.1);
+    let metrics = metrics_signal();
+    if metrics.peek().device_pixel_ratio != dpr {
+        metrics.update(|m| m.device_pixel_ratio = dpr);
+    }
 }
 
 /// Report the user text-scale factor.
@@ -85,9 +90,9 @@ pub fn set_text_scale(scale: f64) {
 
 /// Forget a closed window's metrics (the shell calls this on window close).
 pub fn drop_window_metrics(window: u32) {
-    METRICS.with(|cell| {
-        cell.borrow_mut().remove(&window);
-    });
+    if let Some(sig) = METRICS.with(|cell| cell.borrow_mut().remove(&window)) {
+        pebbles_core::reactive::dispose_root_signal(sig);
+    }
 }
 
 /// Portrait (taller than wide) or landscape (wider than tall).
@@ -181,6 +186,13 @@ pub fn media_query() -> MediaQueryData {
         device_pixel_ratio: m.device_pixel_ratio,
         text_scale: m.text_scale,
     }
+}
+
+/// The current window's device pixel ratio — **reactive in the ratio only** (Flutter's
+/// `MediaQuery.devicePixelRatioOf`): unlike [`media_query`], a resize does not re-render
+/// the reader. For per-item rasterisation (icons in every list row).
+pub fn device_pixel_ratio() -> f64 {
+    metrics_signal().get().device_pixel_ratio
 }
 
 // ===========================================================================

@@ -42,6 +42,10 @@ pub enum SemanticsFlag {
     /// Drop the semantics of everything painted BEFORE this node's subtree in the same
     /// parent (earlier siblings / lower layers) — a modal barrier.
     Block,
+    /// Attach the owning boundary's description (a tooltip message) to the FIRST
+    /// semantics node of the subtree — the trigger — or, when the subtree has none,
+    /// emit a node of its own. Flutter's `Semantics(tooltip: ..)` from `Tooltip`.
+    Describe,
 }
 
 /// A node in the render tree: it computes its own [`Size`] under a set of
@@ -127,6 +131,32 @@ pub trait RenderObject: Any {
     /// back `MergeSemantics` / `ExcludeSemantics` / `BlockSemantics`.
     fn semantics_flag(&self) -> Option<SemanticsFlag> {
         None
+    }
+
+    /// The description a [`SemanticsFlag::Describe`] boundary attaches (default `None`).
+    fn semantics_description(&self) -> Option<&str> {
+        None
+    }
+
+    /// Flutter `isRepaintBoundary`: this node's subtree is recorded into a retained
+    /// layer that is re-appended unchanged (same op list) until something inside it is
+    /// invalidated - a paint/layout mark, a layout pass reaching it, a mutable access.
+    fn is_repaint_boundary(&self) -> bool {
+        false
+    }
+
+    /// Like [`is_repaint_boundary`](Self::is_repaint_boundary), but only while the node has
+    /// children: decorated containers (cards, panels) retain their content, leaf boxes stay
+    /// inline.
+    fn is_container_repaint_boundary(&self) -> bool {
+        false
+    }
+
+    /// Whether what this object paints can change without any invalidation reaching the
+    /// render tree (e.g. a paint closure reading app state). Enclosing repaint boundaries
+    /// then re-record every frame instead of keeping a stale layer.
+    fn paint_is_volatile(&self) -> bool {
+        false
     }
 
     /// A human-readable name for diagnostics and tree dumps.

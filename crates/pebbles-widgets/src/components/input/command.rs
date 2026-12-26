@@ -77,6 +77,7 @@ pub struct Command {
     empty: String,
     width: f64,
     modal: bool,
+    top: Option<f64>,
 }
 
 /// An inline command list over `groups`.
@@ -118,11 +119,25 @@ impl Command {
         self.width = w;
         self
     }
+    /// Anchor the opened palette `px` below the window top (see [`Dialog::top`]) so
+    /// the input stays put while the filtered list shrinks; centred by default.
+    ///
+    /// [`Dialog::top`]: crate::dialog::Dialog::top
+    pub fn top(mut self, px: f64) -> Self {
+        self.top = Some(px);
+        self
+    }
     /// Open the palette variant as a dismissible modal. No-op / meaningless for the
     /// inline [`command`] builder (use it in the tree instead).
     pub fn open(self) {
         let width = self.width;
-        dialog(self.into_widget()).width(width).open();
+        let top = self.top;
+        let d = dialog(self.into_widget()).width(width);
+        match top {
+            Some(px) => d.top(px),
+            None => d,
+        }
+        .open();
     }
 }
 
@@ -172,16 +187,24 @@ fn render_command(p: &Props) -> AnyWidget {
         }
     }
     nav.clamp(actions.len());
+    // VS Code: the palette always highlights a row (the first match after each
+    // query change), so Enter runs it without arrowing first.
+    if nav.active().is_none() && !actions.is_empty() {
+        nav.set_active(Some(0));
+    }
     let active = nav.active();
 
     let run = {
         let actions = actions.clone();
         let dismiss = dismiss.clone();
         move |row: usize| {
+            // Close the palette FIRST (VS Code hides the quick input, then runs the
+            // command): a command that opens its own picker / dialog ("Run Task",
+            // "Change Language Mode") was closed by the palette's dismiss right after.
+            dismiss();
             if let Some(Some(a)) = actions.get(row) {
                 a();
             }
-            dismiss();
         }
     };
     let nav_handler = {
@@ -196,7 +219,10 @@ fn render_command(p: &Props) -> AnyWidget {
         .width(inner)
         .autofocus()
         .on_nav(nav_handler)
-        .on_changed(move |s| query.set(s.to_string()));
+        .on_changed(move |s| {
+            nav.set_active(None);
+            query.set(s.to_string());
+        });
 
     // Build the grouped list, assigning each visible item a running row index so
     // its highlight tracks `active`.
@@ -230,6 +256,7 @@ fn render_command(p: &Props) -> AnyWidget {
             body.push(action_row(ActionRowProps {
                 label: it.label.clone(),
                 icon: it.icon,
+                image: None,
                 shortcut: it.shortcut.clone(),
                 leading_check: None,
                 reserve_gutter: true,

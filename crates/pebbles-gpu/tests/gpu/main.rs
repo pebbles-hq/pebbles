@@ -10,11 +10,13 @@ pub(crate) use pebbles_gpu::{FrameParams, FrameTargets, GpuContext, GpuInit, Ren
 mod atlas_gpu;
 mod blend;
 mod blend_ref;
+mod butt_cap;
 mod capture;
 mod clip;
 mod clips;
 mod color;
 mod custom;
+mod damage;
 mod effects;
 mod fragments;
 mod frame_targets_gpu;
@@ -61,6 +63,14 @@ pub(crate) fn setup(name: &str) -> Option<(wgpu::Device, wgpu::Queue, Renderer)>
     let queue = gpu.queue().clone();
     let renderer = Renderer::new(gpu, id);
     Some((device, queue, renderer))
+}
+
+/// Whether the headless adapter supports texture view formats (not on GL, DR-05).
+pub(crate) fn view_formats_supported() -> bool {
+    let mut ctx = pollster::block_on(GpuContext::new(&GpuInit::headless()));
+    pollster::block_on(ctx.request_device(None)).ok().and_then(|id| ctx.device(id)).is_some_and(|gpu| {
+        gpu.adapter().get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS)
+    })
 }
 
 /// `setup` with explicit budgets (M01 tests force tiny atlases).

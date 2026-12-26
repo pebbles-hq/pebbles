@@ -9,7 +9,7 @@ use std::rc::Rc;
 use pebbles_foundation::{Alignment, Color, EdgeInsets, MainAxisSize};
 use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData};
 
-use crate::theme::{mix, theme};
+use crate::theme::{ControlMetrics, ControlSize, mix, theme};
 use crate::widgets::{Align, Container, GestureDetector, Opacity, center, gap_w, row, spinner, text};
 use pebbles_core::animated;
 use pebbles_core::component::{Element, component_props};
@@ -32,14 +32,10 @@ pub enum ButtonVariant {
     Link,
 }
 
-/// The size of a [`Button`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum ButtonSize {
-    Sm,
-    #[default]
-    Md,
-    Lg,
-}
+/// The size of a [`Button`] / [`IconButton`] — the shared [`ControlSize`]
+/// scale (xs / sm / md / lg / custom). At the same size every control has the
+/// same height, so text and icon buttons line up.
+pub type ButtonSize = ControlSize;
 
 /// A clickable action button.
 #[derive(Default)]
@@ -55,6 +51,7 @@ pub struct Button {
     radius: Option<f64>,
     padding: Option<EdgeInsets>,
     shadow: Option<BoxShadow>,
+    state_fill: Option<(Color, Color)>,
     full_width: bool,
     disabled: bool,
     loading: bool,
@@ -132,6 +129,12 @@ impl Button {
     /// Cast a drop shadow under the button (elevation).
     pub fn shadow(mut self, shadow: BoxShadow) -> Self {
         self.shadow = Some(shadow);
+        self
+    }
+    /// Ghost / Link only: the fill shown on hover and on press, replacing the theme accent. Each is
+    /// used with its own alpha (a translucent foreground tint reads the same over any backdrop).
+    pub fn state_fill(mut self, hover: Color, pressed: Color) -> Self {
+        self.state_fill = Some((hover, pressed));
         self
     }
     pub fn full_width(mut self) -> Self {
@@ -275,28 +278,21 @@ impl Button {
         (self.color.or(bg), self.text_color.unwrap_or(fg), border)
     }
 
+    fn metrics(&self) -> ControlMetrics {
+        self.size.metrics()
+    }
+
+    /// Horizontal padding from the size scale; the height is fixed by the size
+    /// (the label is centered vertically), so no vertical padding is needed.
     fn resolved_padding(&self) -> EdgeInsets {
         if let Some(p) = self.padding {
             return p;
         }
-        // Interior padding follows the design language's control density; the size
-        // just scales it (Md = the base). For the Tailwind base these reproduce the
-        // original 12/6 · 16/9 · 22/12 padding; Compact tightens, Material widens.
-        let th = theme();
-        let (sx, sy) = match self.size {
-            ButtonSize::Sm => (0.75, 0.72),
-            ButtonSize::Md => (1.0, 1.0),
-            ButtonSize::Lg => (1.36, 1.33),
-        };
-        EdgeInsets::symmetric(th.control_pad_x * sx, th.control_pad_y * sy)
+        EdgeInsets::symmetric(self.metrics().padding_x, 0.0)
     }
 
     fn font_size(&self) -> f32 {
-        match self.size {
-            ButtonSize::Sm => 13.0,
-            ButtonSize::Md => 14.0,
-            ButtonSize::Lg => 15.0,
-        }
+        self.metrics().font
     }
 }
 
@@ -312,6 +308,7 @@ fn interactive_bg(
     variant: ButtonVariant,
     base_bg: Option<Color>,
     override_color: bool,
+    state_fill: Option<(Color, Color)>,
     hv: f64,
     pr: f64,
 ) -> Option<Color> {
@@ -334,9 +331,13 @@ fn interactive_bg(
         if level < 0.004 {
             None
         } else {
-            let acc = mix(c.accent, c.foreground, 0.10 * pr as f32);
-            let [r, g, b, _] = acc.components;
-            Some(Color::new([r, g, b, level as f32]))
+            // The target keeps its own alpha: the fade scales it, it never replaces it.
+            let acc = match state_fill {
+                Some((h, p)) => mix(h, p, pr as f32),
+                None => mix(c.accent, c.foreground, 0.10 * pr as f32),
+            };
+            let [r, g, b, a] = acc.components;
+            Some(Color::new([r, g, b, a * level as f32]))
         }
     }
 }
@@ -351,8 +352,8 @@ fn render_button(b: &Button) -> Element {
     let inert = b.disabled || b.loading;
     let hv = if inert { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if inert { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
-    let focused = !inert && node.is_focused();
-    let bg = interactive_bg(b.variant, base_bg, b.color.is_some(), hv, pr);
+    let focused = !inert && node.is_focus_visible();
+    let bg = interactive_bg(b.variant, base_bg, b.color.is_some(), b.state_fill, hv, pr);
 
     let content: AnyWidget = match b.content.clone() {
         Some(child) => child,
@@ -361,7 +362,7 @@ fn render_button(b: &Button) -> Element {
             if b.leading.is_none() && b.trailing.is_none() {
                 label.into_widget()
             } else {
-                let isz = b.font_size() as f64 + 2.0;
+                let isz = b.metrics().icon;
                 let mut kids: Vec<AnyWidget> = Vec::new();
                 if let Some(kind) = b.leading {
                     kids.push(icon(kind).size(isz).color(fg).into_widget());
@@ -382,7 +383,7 @@ fn render_button(b: &Button) -> Element {
     };
     // While loading, prepend a spinner (keeps the label so the button doesn't jump).
     let content: AnyWidget = if b.loading {
-        let sp = spinner(b.font_size() as f64 + 3.0).color(fg);
+        let sp = spinner(b.metrics().icon).color(fg);
         row(pebbles_core::children![sp, gap_w(8.0), content]).main_axis_size(MainAxisSize::Min).into_widget()
     } else {
         content
@@ -406,23 +407,43 @@ fn render_button(b: &Button) -> Element {
         && matches!(b.variant, ButtonVariant::Primary | ButtonVariant::Secondary | ButtonVariant::Destructive)
         && let Some(sh) = th.elevation_shadow(th.elevation)
     {
-        // Filled buttons lift only under Material; Compact/Tailwind keep buttons
+        // Filled buttons lift only under Material; Default/Tailwind keep buttons
         // flat (surfaces like cards still use the elevation token more broadly).
         decoration = decoration.shadow(sh);
     }
     if let Some(bg) = bg {
         decoration = decoration.color(bg);
     }
+    // The input border (shadcn's `border-input`): the hairline `border` all but vanishes on a dark panel.
     if border {
-        decoration = decoration.border(Border::new(th.colors.border, th.border_width));
+        decoration = decoration.border(Border::new(th.colors.input, th.border_width));
     }
-    // Focus ring.
-    if focused {
-        decoration = decoration.border(Border::new(th.colors.ring, 2.0));
-    }
+    // Focus ring: a foreground decoration, so a border that takes layout space never moves the label on focus.
+    let ring = focused.then(|| {
+        BoxDecoration::new()
+            .radius(BorderRadius::all(b.radius.unwrap_or(th.radius)))
+            .border(Border::new(th.colors.ring, 2.0))
+    });
     // The button shrink-wraps its content (+ padding) — shadcn-style. `full_width`
     // opts into filling the parent (handled above via `center`).
-    let container = Container::new().decoration(decoration).padding(b.resolved_padding()).child(inner);
+    // Uniform height: every button of a size is exactly `metrics.height` tall
+    // (a custom `.padding(..)` or `.child(..)` keeps it as a minimum instead,
+    // so bigger content still fits).
+    let m = b.metrics();
+    let mut container = Container::new().decoration(decoration).padding(b.resolved_padding()).child(inner);
+    if let Some(ring) = ring {
+        container = container.foreground_decoration(ring);
+    }
+    if b.padding.is_none() && b.content.is_none() {
+        container = container.height(m.height);
+    } else {
+        container = container.constraints(pebbles_render::BoxConstraints {
+            min_width: 0.0,
+            max_width: f64::INFINITY,
+            min_height: m.height,
+            max_height: f64::INFINITY,
+        });
+    }
 
     // Accessibility wrapper — applied at every exit so disabled/loading buttons are
     // announced too (with their disabled state).
@@ -454,7 +475,7 @@ fn render_button(b: &Button) -> Element {
     let hi_exit = b.on_highlight_changed.clone();
 
     let mut gesture = GestureDetector::new(container)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || {
             if pressed.peek()
@@ -551,10 +572,14 @@ fn render_button(b: &Button) -> Element {
     a11y(gesture.into_widget(), inert)
 }
 
-/// A square icon-only button with hover + pressed feedback.
+/// A square icon-only button with hover + pressed feedback. At a given
+/// [`ControlSize`] it is `height × height` — the same height as a text
+/// [`Button`] of that size.
 pub struct IconButton {
     kind: IconData,
-    icon_size: f64,
+    size: ControlSize,
+    icon_size: Option<f64>,
+    padding: Option<f64>,
     variant: ButtonVariant,
     on_pressed: Option<Callback>,
     disabled: bool,
@@ -565,7 +590,9 @@ pub struct IconButton {
 pub fn icon_button(kind: impl Into<IconData>) -> IconButton {
     IconButton {
         kind: kind.into(),
-        icon_size: 18.0,
+        size: ControlSize::Md,
+        icon_size: None,
+        padding: None,
         variant: ButtonVariant::Ghost,
         on_pressed: None,
         disabled: false,
@@ -578,8 +605,22 @@ impl IconButton {
         self.variant = variant;
         self
     }
-    pub fn size(mut self, size: f64) -> Self {
-        self.icon_size = size;
+    /// The control size (same scale as [`Button::size`]); the button is a
+    /// `height`-square with the size's icon centered.
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
+        self
+    }
+    /// Override just the glyph size (the box stays the size's square, growing
+    /// only if the glyph would not fit).
+    pub fn icon_size(mut self, icon_size: f64) -> Self {
+        self.icon_size = Some(icon_size);
+        self
+    }
+    /// Shrink-wrap the icon with this inset on every side instead of the size's
+    /// square box. Compact hosts (a chip's ✕) use this.
+    pub fn padding(mut self, padding: f64) -> Self {
+        self.padding = Some(padding);
         self
     }
     pub fn on_pressed(mut self, cb: impl IntoCallback) -> Self {
@@ -612,34 +653,43 @@ fn render_icon_button(b: &IconButton) -> Element {
     let pressed = create_signal(false);
     let node = create_focus();
     let th = theme();
-    let (base_bg, border) = match b.variant {
-        ButtonVariant::Primary => (Some(th.colors.primary), false),
-        ButtonVariant::Secondary => (Some(th.colors.secondary), false),
-        ButtonVariant::Outline => (Some(th.colors.background), true),
-        ButtonVariant::Destructive => (Some(th.colors.destructive), false),
-        _ => (None, false),
+    // The icon takes the variant's on-color, like a labelled button's text.
+    let (base_bg, fg, border) = match b.variant {
+        ButtonVariant::Primary => (Some(th.colors.primary), th.colors.primary_foreground, false),
+        ButtonVariant::Secondary => (Some(th.colors.secondary), th.colors.secondary_foreground, false),
+        ButtonVariant::Outline => (Some(th.colors.background), th.colors.foreground, true),
+        ButtonVariant::Destructive => (Some(th.colors.destructive), th.colors.destructive_foreground, false),
+        _ => (None, th.colors.foreground, false),
     };
     let hv = if b.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if b.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
-    let focused = !b.disabled && node.is_focused();
-    let bg = interactive_bg(b.variant, base_bg, false, hv, pr);
-    let fg = th.colors.foreground;
+    let focused = !b.disabled && node.is_focus_visible();
+    let bg = interactive_bg(b.variant, base_bg, false, None, hv, pr);
 
     let mut decoration = BoxDecoration::new().radius(BorderRadius::all(th.radius));
     if let Some(bg) = bg {
         decoration = decoration.color(bg);
     }
     if border {
-        decoration = decoration.border(Border::new(th.colors.border, 1.0));
+        decoration = decoration.border(Border::new(th.colors.input, 1.0));
     }
-    // Focus ring.
-    if focused {
-        decoration = decoration.border(Border::new(th.colors.ring, 2.0));
+    // Focus ring: foreground, so the border's layout space never changes on focus.
+    let ring = focused.then(|| {
+        BoxDecoration::new().radius(BorderRadius::all(th.radius)).border(Border::new(th.colors.ring, 2.0))
+    });
+    let m = b.size.metrics();
+    let isz = b.icon_size.unwrap_or(m.icon);
+    let glyph = icon(b.kind).size(isz).color(fg);
+    let mut container = match b.padding {
+        Some(pad) => Container::new().decoration(decoration).padding(EdgeInsets::all(pad)).child(glyph),
+        None => {
+            let side = m.height.max(isz);
+            Container::new().decoration(decoration).width(side).height(side).child(center(glyph))
+        }
+    };
+    if let Some(ring) = ring {
+        container = container.foreground_decoration(ring);
     }
-    let container = Container::new()
-        .decoration(decoration)
-        .padding(EdgeInsets::all(8.0))
-        .child(icon(b.kind).size(b.icon_size).color(fg));
 
     // Accessibility wrapper — applied at every exit so a disabled button is announced
     // too (with its disabled state).
@@ -664,7 +714,7 @@ fn render_icon_button(b: &IconButton) -> Element {
     node.register(activation, None, false);
 
     let mut gesture = GestureDetector::new(container)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || {
             hovered.set(false);
@@ -681,4 +731,25 @@ fn render_icon_button(b: &IconButton) -> Element {
     // Icon buttons consume right-clicks by default (no global menu over them).
     gesture = gesture.on_secondary_tap(|| {});
     a11y(gesture.into_widget(), false)
+}
+
+#[cfg(test)]
+mod ghost_fill_tests {
+    use super::*;
+
+    #[test]
+    fn ghost_state_fill_keeps_its_own_alpha() {
+        let (h, p) = (Color::new([0.2, 0.4, 0.6, 0.08]), Color::new([0.2, 0.4, 0.6, 0.14]));
+        let a = |hv, pr| {
+            interactive_bg(ButtonVariant::Ghost, None, false, Some((h, p)), hv, pr).map(|c| c.components[3])
+        };
+        assert_eq!(a(0.0, 0.0), None);
+        assert!((a(1.0, 0.0).unwrap() - 0.08).abs() < 1e-6, "hover keeps the fill's alpha");
+        assert!((a(1.0, 1.0).unwrap() - 0.14).abs() < 1e-6, "pressed uses the pressed fill's alpha");
+        assert!((a(0.5, 0.0).unwrap() - 0.04).abs() < 1e-6, "the fade scales the alpha");
+        // A translucent theme accent is no longer forced opaque.
+        let acc = theme().colors.accent.components[3];
+        let g = interactive_bg(ButtonVariant::Ghost, None, false, None, 1.0, 0.0).unwrap().components[3];
+        assert!((g - acc).abs() < 1e-6, "accent alpha {acc} kept, got {g}");
+    }
 }

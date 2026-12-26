@@ -182,7 +182,7 @@ fn render_pressable(p: &Pressable) -> Element {
 
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if p.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
-    let focused = !p.disabled && node.is_focused();
+    let focused = !p.disabled && node.is_focus_visible();
 
     // The tint: an accent-colored overlay whose alpha rises on hover/press.
     let tint = p.hover_tint.unwrap_or(c.accent);
@@ -193,10 +193,15 @@ fn render_pressable(p: &Pressable) -> Element {
         InkShape::Rectangle => decoration.radius(BorderRadius::all(radius)),
         InkShape::Circle => decoration.shape(BoxShape::Circle),
     };
+    let mut container = Container::new().decoration(decoration).child(p.child.clone());
     if focused {
-        decoration = decoration.border(Border::new(c.ring, 2.0));
+        // A foreground ring never moves the child (PB2).
+        let ring = BoxDecoration::new().border(Border::new(c.ring, 2.0));
+        container = container.foreground_decoration(match p.shape {
+            InkShape::Rectangle => ring.radius(BorderRadius::all(radius)),
+            InkShape::Circle => ring.shape(BoxShape::Circle),
+        });
     }
-    let container = Container::new().decoration(decoration).child(p.child.clone());
 
     let a11y = |w: AnyWidget, disabled: bool| {
         crate::widgets::semantics(crate::widgets::SemanticsRole::Button, p.label.clone(), w)
@@ -224,7 +229,7 @@ fn render_pressable(p: &Pressable) -> Element {
     let (hover_in, hover_out) = (on_hover.clone(), on_hover);
 
     let mut gesture = GestureDetector::new(container)
-        .cursor(Cursor::Pointer)
+        .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || {
             hovered.set(true);
             if let Some(h) = &hover_in {

@@ -46,6 +46,17 @@ impl Ui {
         button: PointerButton,
         pick: impl Fn(&RenderPointerListener) -> &[pebbles_render::TapCallback],
     ) -> bool {
+        self.fire_pointer_with(point, button, PointerEvent::bit(button), pick)
+    }
+
+    /// [`fire_pointer`](Self::fire_pointer) with an explicit held-`buttons` set.
+    fn fire_pointer_with(
+        &mut self,
+        point: Offset,
+        button: PointerButton,
+        buttons: u8,
+        pick: impl Fn(&RenderPointerListener) -> &[pebbles_render::TapCallback],
+    ) -> bool {
         let hits = self.render.hit_test(point); // ordered root -> leaf
         for &rid in hits.iter().rev() {
             let invokes = self
@@ -56,7 +67,8 @@ impl Ui {
                 .unwrap_or_default();
             if !invokes.is_empty() {
                 let local = point - self.render.absolute_offset(rid);
-                let event = PointerEvent { position: local, global: point, button, delta: Offset::ZERO };
+                let event =
+                    PointerEvent { position: local, global: point, button, delta: Offset::ZERO, buttons };
                 for invoke in invokes {
                     self.run_invoke(invoke, event);
                 }
@@ -103,12 +115,100 @@ impl Ui {
 
     /// Primary button pressed down at `point`.
     pub fn dispatch_pointer_down(&mut self, point: Offset) -> bool {
+        crate::focus::note_pointer_press();
         self.fire_pointer(point, PointerButton::Primary, |l| &l.on_pointer_down)
     }
 
     /// Primary button released at `point`.
     pub fn dispatch_pointer_up(&mut self, point: Offset) -> bool {
         self.fire_pointer(point, PointerButton::Primary, |l| &l.on_pointer_up)
+    }
+
+    /// Any button pressed at `point` (Flutter `Listener.onPointerDown`): fires the topmost
+    /// `on_button_down` listener with `button` and the held set `buttons` (including it).
+    pub fn dispatch_button_down(&mut self, point: Offset, button: PointerButton, buttons: u8) -> bool {
+        self.fire_pointer_with(point, button, buttons, |l| &l.on_button_down)
+    }
+
+    /// Any button released at `point` (Flutter `Listener.onPointerUp`); `buttons` is the
+    /// set still held after the release.
+    pub fn dispatch_button_up(&mut self, point: Offset, button: PointerButton, buttons: u8) -> bool {
+        self.fire_pointer_with(point, button, buttons, |l| &l.on_button_up)
+    }
+
+    /// The source id of the topmost `on_pointer_move` listener under `point` — the
+    /// shell captures it at the first button press and feeds it every move until the
+    /// last button is released ([`dispatch_pointer_move`](Self::dispatch_pointer_move)).
+    pub fn pointer_move_target_at(&self, point: Offset) -> Option<u64> {
+        let hits = self.render.hit_test(point);
+        hits.iter().rev().find_map(|&rid| {
+            let l = self.render.object_ref(rid).downcast_ref::<RenderPointerListener>()?;
+            if l.on_pointer_move.is_empty() { None } else { self.render.source_of(rid) }
+        })
+    }
+
+    /// The pointer moved to `point` with `buttons` held: fire `on_pointer_move` on the
+    /// captured listener `source` (position in its local space, `delta` since `prev`).
+    pub fn dispatch_pointer_move(&mut self, source: u64, point: Offset, prev: Offset, buttons: u8) -> bool {
+        let Some(rid) = self.render.find_by_source(source) else { return false };
+        let invokes = self
+            .render
+            .object_ref(rid)
+            .downcast_ref::<RenderPointerListener>()
+            .map(|l| Self::invokes_of(l, |l| &l.on_pointer_move))
+            .unwrap_or_default();
+        if invokes.is_empty() {
+            return false;
+        }
+        let button = if buttons & PointerEvent::PRIMARY_BUTTON != 0 {
+            PointerButton::Primary
+        } else if buttons & PointerEvent::SECONDARY_BUTTON != 0 {
+            PointerButton::Secondary
+        } else {
+            PointerButton::Middle
+        };
+        let local = point - self.render.absolute_offset(rid);
+        let event = PointerEvent { position: local, global: point, button, delta: point - prev, buttons };
+        for invoke in invokes {
+            self.run_invoke(invoke, event);
+        }
+        true
+    }
+
+    /// A wheel / trackpad scroll at `point` (Flutter's pointer signal): offered to every
+    /// `on_pointer_signal` listener under the pointer, innermost first, until one returns
+    /// `true` (consumed). `event.position` is rewritten into each listener's local space.
+    /// Returns whether it was consumed — the shell then skips scrolling scroll views.
+    pub fn dispatch_pointer_signal(
+        &mut self,
+        point: Offset,
+        event: pebbles_render::PointerScrollEvent,
+    ) -> bool {
+        let hits = self.wheel_hits(point);
+        for &rid in hits.iter().rev() {
+            let handlers: Vec<pebbles_render::PointerSignalCallback> = self
+                .render
+                .object_ref(rid)
+                .downcast_ref::<RenderPointerListener>()
+                .map(|l| l.on_pointer_signal.clone())
+                .unwrap_or_default();
+            if handlers.is_empty() {
+                continue;
+            }
+            let local = pebbles_render::PointerScrollEvent {
+                position: point - self.render.absolute_offset(rid),
+                global: point,
+                ..event
+            };
+            let mut consumed = false;
+            for h in handlers {
+                consumed |= h(local);
+            }
+            if consumed {
+                return true;
+            }
+        }
+        false
     }
 
     /// The source id of the topmost primary-tap-family listener under `point` (tap
@@ -147,7 +247,13 @@ impl Ui {
             return false;
         }
         let local = point - self.render.absolute_offset(rid);
-        let event = PointerEvent { position: local, global: point, button, delta: Offset::ZERO };
+        let event = PointerEvent {
+            position: local,
+            global: point,
+            button,
+            delta: Offset::ZERO,
+            buttons: PointerEvent::bit(button),
+        };
         for invoke in invokes {
             self.run_invoke(invoke, event);
         }
@@ -405,7 +511,13 @@ impl Ui {
             return false;
         }
         let local = point - self.render.absolute_offset(rid);
-        let event = PointerEvent { position: local, global: point, button: PointerButton::Primary, delta };
+        let event = PointerEvent {
+            position: local,
+            global: point,
+            button: PointerButton::Primary,
+            delta,
+            buttons: PointerEvent::PRIMARY_BUTTON,
+        };
         for invoke in invokes {
             self.run_invoke(invoke, event);
         }
@@ -447,81 +559,89 @@ impl Ui {
     }
 
     /// Update hover state for the pointer at `point`, firing enter/exit callbacks as
-    /// the topmost hover-listener changes. Identity is by element id (stable across
+    /// the set of hover-listeners under it changes (every one on the hit path). Identity is by element id (stable across
     /// rebuilds); exit actions are stored on enter so they fire reliably even after
     /// the widget restyles itself. A pointer staying over the same widget is a no-op.
     pub fn dispatch_hover(&mut self, point: Offset) -> bool {
         let hits = self.render.hit_test(point);
-        // (render id, enter, move, exit) invoke lists — a local one-shot tuple, clearer inline
-        // than a named type for a single find_map.
+        // Every hover listener on the hit path, innermost first: (source, enter, exit, move).
+        // Flutter's MouseTracker delivers enter/exit to each MouseRegion under the pointer,
+        // not only the innermost, so an ancestor (a tooltip) still sees a hoverable child.
         #[allow(clippy::type_complexity)]
-        let found: Option<(u64, Vec<Invoke>, Vec<Invoke>, Vec<Invoke>)> =
-            hits.iter().rev().find_map(|&rid| {
-                let listener = self.render.object_ref(rid).downcast_ref::<RenderPointerListener>()?;
-                if !listener.wants_hover() {
-                    return None;
-                }
-                let source = self.render.source_of(rid)?;
-                let enters = Self::invokes_of(listener, |l| &l.on_enter);
-                let exits = Self::invokes_of(listener, |l| &l.on_exit);
-                let moves = Self::invokes_of(listener, |l| &l.on_move);
-                Some((source, enters, exits, moves))
-            });
+        let mut found: Vec<(u64, Vec<Invoke>, Vec<Invoke>, Vec<Invoke>, Offset)> = Vec::new();
+        for &rid in hits.iter().rev() {
+            let Some(listener) = self.render.object_ref(rid).downcast_ref::<RenderPointerListener>() else {
+                continue;
+            };
+            if !listener.wants_hover() {
+                continue;
+            }
+            let Some(source) = self.render.source_of(rid) else { continue };
+            if found.iter().any(|f| f.0 == source) {
+                continue;
+            }
+            let enters = Self::invokes_of(listener, |l| &l.on_enter);
+            let exits = Self::invokes_of(listener, |l| &l.on_exit);
+            let moves = Self::invokes_of(listener, |l| &l.on_move);
+            found.push((source, enters, exits, moves, self.render.absolute_offset(rid)));
+        }
 
-        let hover_event = PointerEvent {
-            position: point,
+        // Each listener gets the position in ITS local space (like every other pointer
+        // callback); exits of a region that is gone from under the pointer use its last
+        // known origin when it still exists.
+        let hover_event = |origin: Offset| PointerEvent {
+            position: point - origin,
             global: point,
             button: PointerButton::Primary,
             delta: Offset::ZERO,
+            buttons: 0,
         };
+        let mut fired = self.update_scrollbar_hover(point);
 
-        let new_key = found.as_ref().map(|(s, _, _, _)| *s);
-        let old_key = self.hovered.as_ref().map(|h| h.source);
-        let mut fired = false;
-
-        if new_key == old_key {
-            // Still over the same widget (or nothing): fire only its continuous move
-            // handlers with the current position. Enter/exit are edge-triggered below.
-            if let Some((_, _, _, moves)) = found {
-                for invoke in moves {
-                    self.run_invoke(invoke, hover_event);
-                    fired = true;
-                }
-            }
-            return fired;
-        }
-
-        if let Some(old) = self.hovered.take() {
-            // Only fire the previously-hovered widget's exit handlers if its element
-            // still exists. If it unmounted while hovered (e.g. a click swapped the
-            // panel out from under the cursor), its handler closures capture now-freed
-            // signals — invoking them would use-after-free. Keying by the stable source
-            // (not the render id) means a mere re-render that reassigned render ids
-            // still counts as "exists", so exit fires correctly.
-            if self.render.find_by_source(old.source).is_some() {
-                for invoke in old.exits {
-                    self.run_invoke(invoke, hover_event);
+        // Exits first (regions the pointer left), innermost first.
+        let old = std::mem::take(&mut self.hovered);
+        let old_sources: Vec<u64> = old.iter().map(|t| t.source).collect();
+        for target in old.into_iter().filter(|t| !found.iter().any(|f| f.0 == t.source)) {
+            // Only fire the exit handlers if the element still exists. If it unmounted while
+            // hovered (e.g. a click swapped the panel out from under the cursor), its handler
+            // closures capture now-freed signals — invoking them would use-after-free. Keying
+            // by the stable source (not the render id) means a mere re-render that reassigned
+            // render ids still counts as "exists", so exit fires correctly.
+            if let Some(rid) = self.render.find_by_source(target.source) {
+                let event = hover_event(self.render.absolute_offset(rid));
+                for invoke in target.exits {
+                    self.run_invoke(invoke, event);
                     fired = true;
                 }
             }
         }
-        if let Some((source, enters, exits, moves)) = found {
-            for invoke in enters {
-                self.run_invoke(invoke, hover_event);
-                fired = true;
+        // Then enters for newly entered regions, and moves for all of them.
+        let mut now_hovered = Vec::with_capacity(found.len());
+        for (source, enters, exits, moves, origin) in found {
+            let event = hover_event(origin);
+            if !old_sources.contains(&source) {
+                for invoke in enters {
+                    self.run_invoke(invoke, event);
+                    fired = true;
+                }
             }
-            // Seed the initial position for the newly-entered widget's move handlers.
             for invoke in moves {
-                self.run_invoke(invoke, hover_event);
+                self.run_invoke(invoke, event);
                 fired = true;
             }
-            self.hovered = Some(HoverTarget { source, exits });
+            now_hovered.push(HoverTarget { source, exits });
         }
+        self.hovered = now_hovered;
         fired
     }
 
     /// The cursor icon the topmost hover-listener under `point` requests, if any.
     pub fn cursor_at(&self, point: Offset) -> Option<pebbles_render::Cursor> {
+        // Over a scrollbar the arrow shows (the bar sits above the content), never the
+        // I-beam / hand of the text or link beneath it.
+        if self.scrollbar_at(point).is_some() {
+            return None;
+        }
         let hits = self.render.hit_test(point);
         hits.iter()
             .rev()
@@ -537,6 +657,16 @@ impl Ui {
     /// editor consumed it.
     pub fn dispatch_key(&mut self, key: crate::keyboard::KeyInput) -> bool {
         crate::focus::dispatch_key(key)
+    }
+
+    /// Offer a raw key event (down / repeat / up) to the focused widget's
+    /// [`on_key_event`](crate::focus::FocusNode::on_key_event) handler — the first stage
+    /// of key routing, before [`dispatch_key`](Self::dispatch_key).
+    pub fn dispatch_key_event(
+        &mut self,
+        event: &crate::keyboard::KeyEvent,
+    ) -> crate::keyboard::KeyEventResult {
+        crate::focus::dispatch_key_event(event)
     }
 
     /// Whether the focused node is a text editor (shell key-routing precedence).
@@ -561,10 +691,56 @@ impl Ui {
         self.scroll_pass(point, delta, Some(Axis::Vertical)) || self.scroll_pass(point, delta, None)
     }
 
+    /// Scroll the innermost HORIZONTAL scrollable under `point` by `delta` px (a
+    /// sideways wheel / trackpad swipe, or Shift+wheel). Never falls back to a vertical
+    /// viewport.
+    pub fn dispatch_scroll_horizontal(&mut self, point: Offset, delta: f64) -> bool {
+        self.scroll_pass(point, delta, Some(Axis::Horizontal))
+    }
+
+    /// A wheel / trackpad delta (`x` right, `y` down, logical px) at `point`, as the
+    /// browser and every desktop toolkit route it: Shift turns a vertical-only wheel
+    /// into a horizontal scroll; otherwise each axis goes to the innermost viewport of
+    /// that axis (vertical keeps its fallback to any axis). Returns whether anything
+    /// scrolled.
+    pub fn dispatch_wheel(&mut self, point: Offset, delta: Offset) -> bool {
+        let (dx, dy) =
+            if crate::keyboard::shift_held() && delta.x == 0.0 { (delta.y, 0.0) } else { (delta.x, delta.y) };
+        let h = dx != 0.0 && self.dispatch_scroll_horizontal(point, dx);
+        let v = dy != 0.0 && self.dispatch_scroll(point, dy);
+        h || v
+    }
+
+    /// The nodes a wheel at `point` may go to, root → leaf: the topmost wheel-relevant
+    /// node under the pointer (a pointer listener, scroll view or list) and its
+    /// ancestors — as the browser and Flutter route a wheel. `hit_test` also returns
+    /// nodes painted BEHIND the topmost content (siblings under a dialog, the editor under
+    /// a popup); those must never receive it. Non-interactive layers (an empty overlay
+    /// host, a decoration) don't pick the target, so they can't swallow the wheel.
+    fn wheel_hits(&self, point: Offset) -> Vec<RenderId> {
+        let hits = self.render.hit_test(point);
+        let relevant = |rid: RenderId| {
+            let o = self.render.object_ref(rid);
+            o.downcast_ref::<RenderPointerListener>().is_some()
+                || o.downcast_ref::<RenderScroll>().is_some()
+                || o.downcast_ref::<RenderList>().is_some()
+        };
+        let Some(&top) = hits.iter().rev().find(|&&rid| relevant(rid)) else {
+            return hits;
+        };
+        let mut chain = std::collections::HashSet::new();
+        let mut cur = Some(top);
+        while let Some(id) = cur {
+            chain.insert(id);
+            cur = self.render.parent(id);
+        }
+        hits.into_iter().filter(|id| chain.contains(id)).collect()
+    }
+
     /// One hit-test walk (leaf → root) applying `delta` to the first scrollable that
     /// matches `want` (any axis when `None`) and isn't already pinned at its edge.
     fn scroll_pass(&mut self, point: Offset, delta: f64, want: Option<Axis>) -> bool {
-        let hits = self.render.hit_test(point);
+        let hits = self.wheel_hits(point);
         for &rid in hits.iter().rev() {
             // Imperative scroll view: nudge its spring target directly.
             if let Some(s) = self.render.object_ref(rid).downcast_ref::<RenderScroll>() {
@@ -574,11 +750,20 @@ impl Ui {
                 if s.at_edge(delta) {
                     continue; // bubble to an ancestor scroll view
                 }
+                let before = (s.offset, s.target);
                 let moved = self
                     .render
                     .object_mut(rid)
                     .downcast_mut::<RenderScroll>()
                     .is_some_and(|s| s.scroll_by(delta));
+                if pebbles_render::scroll_debug()
+                    && let Some(s) = self.render.object_ref(rid).downcast_ref::<RenderScroll>()
+                {
+                    eprintln!(
+                        "[scroll] wheel {delta:+.1} -> {rid:?} {:?} offset {:.1} target {:.1} -> {:.1} max {:.1} moved={moved}",
+                        s.axis, before.0, before.1, s.target, s.max_offset
+                    );
+                }
                 if moved {
                     self.scroll_anim.insert(rid);
                     self.scroll_moved(rid);
@@ -592,6 +777,9 @@ impl Ui {
                 }
                 if list.at_edge(delta) {
                     continue;
+                }
+                if pebbles_render::scroll_debug() {
+                    eprintln!("[scroll] wheel {delta:+.1} -> list {rid:?} {:?}", list.axis);
                 }
                 return crate::scroll::dispatch(list.id, ScrollTo::By(delta));
             }
@@ -695,31 +883,111 @@ impl Ui {
         false
     }
 
-    /// Begin a scrollbar drag if `point` lands on a viewport's scrollbar strip.
-    /// Returns whether one was grabbed (the shell then routes moves to it).
-    pub fn begin_scrollbar_drag(&mut self, point: Offset) -> bool {
-        let hits = self.render.hit_test(point);
-        for &rid in hits.iter().rev() {
+    /// The innermost scroll view under `point` whose scrollbar strip contains it. The
+    /// walk goes leaf → root and skips scroll views whose bar is elsewhere, so an outer
+    /// viewport's bar is still reachable over a nested scroll view of the other axis
+    /// (an editor's vertical bar over its horizontally scrolling text).
+    fn scrollbar_at(&self, point: Offset) -> Option<RenderId> {
+        self.scrollbar_in(&self.render.hit_test(point), point)
+    }
+
+    fn scrollbar_in(&self, hits: &[RenderId], point: Offset) -> Option<RenderId> {
+        // Only viewports on the topmost hit's ancestor chain: `hits` holds every layer under
+        // the point, and a bar painted beneath another layer (a select menu over a table's
+        // scrollbar) must not take the press from it.
+        std::iter::successors(hits.last().copied(), |&id| self.render.parent(id)).find(|&rid| {
             let local = point - self.render.absolute_offset(rid);
             let size = self.render.size_of(rid);
-            if let Some(s) = self.render.object_ref(rid).downcast_ref::<RenderScroll>() {
-                if s.scrollbar_hit(local, size) {
-                    self.scrollbar_drag = Some(rid);
-                    self.update_scrollbar_drag(point);
-                    return true;
-                }
-                return false;
+            let obj = self.render.object_ref(rid);
+            if let Some(s) = obj.downcast_ref::<RenderScroll>() {
+                return s.scrollbar_hit(local, size);
             }
-            if let Some(list) = self.render.object_ref(rid).downcast_ref::<RenderList>() {
-                if list.scrollbar_hit(local, size) {
-                    self.scrollbar_drag = Some(rid);
-                    self.update_scrollbar_drag(point);
-                    return true;
-                }
-                return false;
-            }
+            obj.downcast_ref::<RenderList>().is_some_and(|l| l.scrollbar_hit(local, size))
+        })
+    }
+
+    /// Whether `point` lands on a viewport's scrollbar strip (a press there grabs the
+    /// bar rather than the content under it).
+    pub fn over_scrollbar(&self, point: Offset) -> bool {
+        self.scrollbar_at(point).is_some()
+    }
+
+    /// Begin a scrollbar drag if `point` lands on a viewport's scrollbar strip.
+    /// Returns whether one was grabbed (the shell then routes moves to it). A press on
+    /// the thumb grabs it where pressed; a press on the track centres the thumb there.
+    pub fn begin_scrollbar_drag(&mut self, point: Offset) -> bool {
+        let Some(rid) = self.scrollbar_at(point) else { return false };
+        let local = point - self.render.absolute_offset(rid);
+        let size = self.render.size_of(rid);
+        if let Some(s) = self.render.object_mut(rid).downcast_mut::<RenderScroll>() {
+            s.bar_press(local, size);
+        } else if let Some(l) = self.render.object_mut(rid).downcast_mut::<RenderList>() {
+            l.bar_press(local, size);
         }
-        false
+        self.scrollbar_drag = Some(rid);
+        self.update_scrollbar_drag(point);
+        self.render.mark_needs_paint(rid);
+        true
+    }
+
+    /// Update the scrollbar hover state for the pointer at `point` (hover colour on the
+    /// bar under it, cleared elsewhere). Returns whether anything needs a repaint.
+    pub fn update_scrollbar_hover(&mut self, point: Offset) -> bool {
+        let dragging = self.scrollbar_drag.is_some();
+        let hits = self.render.hit_test(point);
+        // The `OnHover` bar shows while the pointer is over its viewport (kept during a drag).
+        let over = if dragging {
+            self.viewport_hover
+        } else {
+            hits.iter().rev().copied().find(|&rid| {
+                self.render
+                    .object_ref(rid)
+                    .downcast_ref::<RenderScroll>()
+                    .is_some_and(|s| s.scrollbar.policy == pebbles_render::ScrollbarPolicy::OnHover)
+            })
+        };
+        let mut changed = false;
+        if over != self.viewport_hover {
+            for (rid, on) in [(self.viewport_hover, false), (over, true)] {
+                let Some(rid) = rid.filter(|r| self.render.contains(*r)) else { continue };
+                if let Some(s) = self.render.object_mut(rid).downcast_mut::<RenderScroll>() {
+                    s.viewport_hover = on;
+                }
+                self.render.mark_needs_paint(rid);
+            }
+            self.viewport_hover = over;
+            changed = true;
+        }
+        let now = if dragging { self.scrollbar_hover } else { self.scrollbar_in(&hits, point) };
+        if now == self.scrollbar_hover {
+            return changed;
+        }
+        let set = |ui: &mut Self, rid: RenderId, on: bool| {
+            if !ui.render.contains(rid) {
+                return;
+            }
+            let obj = ui.render.object_mut(rid);
+            if let Some(s) = obj.downcast_mut::<RenderScroll>() {
+                s.set_bar_hover(on);
+            } else if let Some(l) = obj.downcast_mut::<RenderList>() {
+                l.bar_hover = on;
+            }
+            ui.render.mark_needs_paint(rid);
+        };
+        if let Some(old) = self.scrollbar_hover.take() {
+            set(self, old, false);
+        }
+        if let Some(new) = now {
+            set(self, new, true);
+        }
+        self.scrollbar_hover = now;
+        true
+    }
+
+    /// Whether the pointer is over a scrollbar (the shell shows the arrow cursor there,
+    /// not the I-beam of the text under it).
+    pub fn scrollbar_hovered(&self) -> bool {
+        self.scrollbar_hover.is_some() || self.scrollbar_drag.is_some()
     }
 
     /// Update the active scrollbar drag to `point`. Returns whether it scrolled.
@@ -753,9 +1021,13 @@ impl Ui {
     pub fn end_scrollbar_drag(&mut self) {
         if let Some(rid) = self.scrollbar_drag
             && self.render.contains(rid)
-            && let Some(s) = self.render.object_mut(rid).downcast_mut::<RenderScroll>()
         {
-            s.end_scroll_activity(); // fire the closing ScrollEvent::End
+            if let Some(s) = self.render.object_mut(rid).downcast_mut::<RenderScroll>() {
+                s.end_scroll_activity(); // fire the closing ScrollEvent::End
+            } else if let Some(l) = self.render.object_mut(rid).downcast_mut::<RenderList>() {
+                l.bar_grab = None;
+            }
+            self.render.mark_needs_paint(rid); // drop the active colour
         }
         self.scrollbar_drag = None;
     }

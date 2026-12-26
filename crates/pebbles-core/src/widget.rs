@@ -169,6 +169,30 @@ macro_rules! parent_data_widget {
             }
         }
     };
+    // A parent-data widget that can carry a reconciliation key (`$field: Option<Key>`), so a
+    // keyed child of a multi-child render object keeps its element when siblings shift.
+    ($ty:ty, key = $field:ident) => {
+        impl $crate::Widget for $ty {
+            fn debug_name(&self) -> &'static str {
+                stringify!($ty)
+            }
+            fn key(&self) -> Option<$crate::key::Key> {
+                self.$field.clone()
+            }
+            fn as_any(&self) -> &dyn ::core::any::Any {
+                self
+            }
+            fn clone_box(&self) -> $crate::AnyWidget {
+                ::std::boxed::Box::new(::core::clone::Clone::clone(self))
+            }
+            fn as_parent_data(&self) -> Option<&dyn $crate::ParentDataWidget> {
+                Some(self)
+            }
+            fn as_parent_data_mut(&mut self) -> Option<&mut dyn $crate::ParentDataWidget> {
+                Some(self)
+            }
+        }
+    };
 }
 
 /// Implement [`Widget`] for a render-object widget type.

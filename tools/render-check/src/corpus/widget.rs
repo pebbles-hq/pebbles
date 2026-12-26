@@ -8,19 +8,20 @@ use pebbles_render::{BorderRadius, BoxShadow};
 use pebbles_testing::Harness;
 use pebbles_widgets::theme::{DesignLanguage, set_design};
 use pebbles_widgets::{
-    ButtonVariant, button, calendar, checkbox, chip, column, container, dialog, list_tile, popover, radio,
-    row, separator, sheet, slider, spinner, switch, table, tabs, text, text_field, toast, tooltip, wrap,
+    ButtonVariant, button, calendar, center, checkbox, chip, column, container, dialog, list_tile, popover,
+    radio, row, separator, sheet, slider, spinner, switch, table, tabs, text, text_field, toast, tooltip,
+    wrap,
 };
 
-use crate::case::{Case, Category::Screen, Slice::Screens, harness};
+use crate::case::{Case, Category::Screen, Slice::Screens, harness, harness_arg};
 
 const W: u32 = 480;
 const H: u32 = 320;
 
 pub fn cases() -> Vec<Case> {
     vec![
-        harness("widget/button_variants_compact", Screen, Screens, W, H, |h| {
-            buttons(h, DesignLanguage::Compact)
+        harness("widget/button_variants_default", Screen, Screens, W, H, |h| {
+            buttons(h, DesignLanguage::Default)
         }),
         harness("widget/button_variants_tailwind", Screen, Screens, W, H, |h| {
             buttons(h, DesignLanguage::Tailwind)
@@ -42,7 +43,40 @@ pub fn cases() -> Vec<Case> {
         harness("widget/data_table", Screen, Screens, W, H, data_table),
         harness("widget/calendar", Screen, Screens, W, H, calendar_case),
         harness("widget/card_grid", Screen, Screens, W, H, card_grid),
+        harness_arg("widget/control_sizes_xs", Screen, Screens, SW, SH, control_sizes, 0),
+        harness_arg("widget/control_sizes_sm", Screen, Screens, SW, SH, control_sizes, 1),
+        harness_arg("widget/control_sizes_md", Screen, Screens, SW, SH, control_sizes, 2),
+        harness_arg("widget/control_sizes_lg", Screen, Screens, SW, SH, control_sizes, 3),
+        harness_arg("widget/control_sizes_custom16", Screen, Screens, SW, SH, control_sizes, 4),
     ]
+}
+
+const SW: u32 = 820;
+const SH: u32 = 96;
+
+/// A mixed row of every sized control at one [`ControlSize`] (Default design):
+/// all of them must be the same height and sit level.
+fn control_sizes(h: &mut Harness, which: usize) {
+    use pebbles_widgets::{ControlSize, icon_button, pagination, select, toggle, toggle_group_labels};
+    set_design(DesignLanguage::Default);
+    let s = [ControlSize::Xs, ControlSize::Sm, ControlSize::Md, ControlSize::Lg, ControlSize::custom(16.0)]
+        [which];
+    page(
+        h,
+        row(vec![
+            button("Save").size(s).into_widget(),
+            button("Open").leading(tabler::PLUS).variant(ButtonVariant::Outline).size(s).into_widget(),
+            icon_button(tabler::SETTINGS).variant(ButtonVariant::Outline).size(s).into_widget(),
+            toggle(true, text("B")).size(s).into_widget(),
+            toggle_group_labels(["L", "C", "R"]).value(0).size(s).into_widget(),
+            text_field().placeholder("Search").width(110.0).size(s).into_widget(),
+            select(["One", "Two"]).value(0).width(100.0).size(s).into_widget(),
+            chip("Tag").size(s).into_widget(),
+            pagination(3, 9).edges(false).size(s).into_widget(),
+        ])
+        .spacing(6.0)
+        .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Center),
+    );
 }
 
 /// Mount `child` 24 px in from the top-left corner.
@@ -135,9 +169,15 @@ fn popover_open(h: &mut Harness) {
 }
 
 fn tooltip_visible(h: &mut Harness) {
-    page(h, tooltip("Hint", button("Hover")));
-    h.hover(Offset::new(50.0, 40.0));
+    // The tooltip chip lives in the passive overlay layer, so the page needs the overlay
+    // host the shell gives every app; the trigger is centred so the chip has room above it.
+    h.mount_widget(pebbles_widgets::View::new(
+        Color::WHITE,
+        pebbles_widgets::OverlayHost::wrap(center(tooltip("Hint", button("Hover"))).into_widget()),
+    ));
     h.settle();
+    h.hover(Offset::new(f64::from(W) / 2.0, f64::from(H) / 2.0));
+    h.advance(1.0); // past the 0.5 s hover delay
 }
 
 fn toast_shown(h: &mut Harness) {
@@ -168,7 +208,9 @@ fn data_table(h: &mut Harness) {
 }
 
 fn calendar_case(h: &mut Harness) {
-    page(h, calendar(|_, _, _| {}));
+    // A fixed past month: the calendar marks today from the system clock, which would change
+    // the reference every day.
+    page(h, calendar(|_, _, _| {}).month(2024, 2).selected(2024, 2, 14));
 }
 
 fn card_grid(h: &mut Harness) {

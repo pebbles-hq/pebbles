@@ -24,6 +24,7 @@ impl Ui {
                 // Run the component with reactive tracking on this element, and keep
                 // the guard alive while its child reconciles — render-time contexts
                 // (theme overrides, focus scopes) must stay visible to the subtree.
+                let prof = crate::rebuild_profile::enter();
                 let child = {
                     let guard = crate::reactive::begin_component(id);
                     let out = guarded_render(&render);
@@ -31,6 +32,11 @@ impl Ui {
                     crate::reactive::end_component(guard);
                     child
                 };
+                if prof.is_some() {
+                    let w = &self.elements[id].widget;
+                    let fid = w.as_any().downcast_ref::<crate::component::Component>().map(|c| c.site);
+                    crate::rebuild_profile::exit(prof, w.debug_name(), fid);
+                }
                 if let Some(child) = child {
                     self.elements[id].children.push(child);
                 }
@@ -124,10 +130,37 @@ impl Ui {
         match category(&*new_widget) {
             Category::Function => {
                 let (_, render) = new_widget.as_component().unwrap();
+                // Same-instance bailout (Flutter's `identical(oldWidget, newWidget)`,
+                // React's same-element bailout): a parent that hands back the very
+                // same component instance (a cloned `Component` shares its render
+                // closure, and with it its props) describes no new configuration, so
+                // the existing subtree stands and the body is NOT re-run. Re-run
+                // anyway when this element is itself dirty (its own signals fired) or
+                // when any render-time context it can see changed (a re-rendered
+                // ancestor provider). A dirty element that was moved out of
+                // `self.dirty` by `rebuild_if_dirty` is still re-rendered by that loop.
+                let same_instance = self.elements[id]
+                    .widget
+                    .as_component()
+                    .is_some_and(|(_, old_render)| Rc::ptr_eq(&old_render, &render))
+                    || matches!(
+                        (
+                            self.elements[id].widget.as_any().downcast_ref::<crate::component::Component>(),
+                            new_widget.as_any().downcast_ref::<crate::component::Component>(),
+                        ),
+                        (Some(a), Some(b)) if a.same_props(b)
+                    );
+                if same_instance
+                    && !self.dirty.contains(&id)
+                    && crate::reactive::contexts_unchanged_since_render(id)
+                {
+                    return;
+                }
                 self.elements[id].widget = new_widget;
                 let old_child = self.elements[id].children.first().copied();
                 // Keep the component guard alive across the child reconcile so the
                 // render-time contexts this component provides cover its subtree.
+                let prof = crate::rebuild_profile::enter();
                 let new_child = {
                     let guard = crate::reactive::begin_component(id);
                     let out = guarded_render(&render);
@@ -135,12 +168,20 @@ impl Ui {
                     crate::reactive::end_component(guard);
                     child
                 };
+                if prof.is_some() {
+                    let w = &self.elements[id].widget;
+                    let fid = w.as_any().downcast_ref::<crate::component::Component>().map(|c| c.site);
+                    crate::rebuild_profile::exit(prof, w.debug_name(), fid);
+                }
                 self.elements[id].children = new_child.into_iter().collect();
             }
             Category::Render => {
                 let child_widgets = new_widget.as_render_mut().unwrap().take_children();
                 if let Some(rid) = self.elements[id].render_id {
                     new_widget.as_render().unwrap().update_render_object(self.render.object_mut(rid));
+                    // Flutter's setters mark: the new configuration may change layout or
+                    // paint. (The render-tree projection no longer dirties unchanged nodes.)
+                    self.render.mark_needs_layout(rid);
                 }
                 self.elements[id].widget = new_widget;
                 self.reconcile_children(id, child_widgets);
@@ -148,6 +189,7 @@ impl Ui {
             Category::ParentData => {
                 let child_widget = new_widget.as_parent_data_mut().unwrap().take_child();
                 self.elements[id].widget = new_widget;
+                self.parent_data_updated.push(id);
                 let old_child = self.elements[id].children.first().copied();
                 let new_child = self.update_child(id, old_child, child_widget);
                 self.elements[id].children = new_child.into_iter().collect();
@@ -188,20 +230,34 @@ impl Ui {
         let mut old_by_key: std::collections::HashMap<crate::key::Key, ElementId> =
             std::collections::HashMap::new();
         let mut old_unkeyed: std::collections::VecDeque<ElementId> = std::collections::VecDeque::new();
+        // Siblings sharing a key (an app bug, e.g. two rows keyed by the same id): the
+        // first stays in the map, the rest wait here in order. Overwriting the map
+        // entry instead left the earlier element in no list at all — never reused,
+        // never unmounted — an orphan whose parent is later freed under it.
+        let mut old_dup_keys: Vec<(crate::key::Key, ElementId)> = Vec::new();
         for &old in &old_children {
             match self.elements[old].widget.key() {
-                Some(k) => {
-                    old_by_key.insert(k, old);
-                }
+                Some(k) => match old_by_key.entry(k) {
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(old);
+                    }
+                    std::collections::hash_map::Entry::Occupied(e) => {
+                        old_dup_keys.push((e.key().clone(), old))
+                    }
+                },
                 None => old_unkeyed.push_back(old),
             }
         }
         let mut result = Vec::with_capacity(new_widgets.len());
         for w in new_widgets {
             // A keyed widget reuses the old element with the SAME key (anywhere);
-            // an unkeyed one takes the next positional unkeyed old.
+            // an unkeyed one takes the next positional unkeyed old. Duplicate keys
+            // match their old duplicates in order.
             let matched = match w.key() {
-                Some(k) => old_by_key.remove(&k),
+                Some(k) => old_by_key.remove(&k).or_else(|| {
+                    let i = old_dup_keys.iter().position(|(d, _)| *d == k)?;
+                    Some(old_dup_keys.remove(i).1)
+                }),
                 None => old_unkeyed.pop_front(),
             };
             if let Some(el) = self.update_child(parent, matched, Some(w)) {
@@ -212,7 +268,7 @@ impl Ui {
         for (_k, old) in old_by_key.drain() {
             self.update_child(parent, Some(old), None);
         }
-        for old in old_unkeyed.drain(..) {
+        for old in old_unkeyed.drain(..).chain(old_dup_keys.into_iter().map(|(_, old)| old)) {
             self.update_child(parent, Some(old), None);
         }
         self.elements[parent].children = result;
@@ -238,6 +294,8 @@ impl Ui {
         let pushed = crate::reactive::push_ancestor_contexts(&ancestors);
         // Guard spans the child reconcile (render-time contexts stay visible to the
         // subtree — same discipline as `update`/`inflate`).
+        let t0 = crate::rebuild_profile::enabled().then(std::time::Instant::now);
+        let prof = crate::rebuild_profile::enter();
         let new_child = {
             let guard = crate::reactive::begin_component(id);
             let out = guarded_render(&render);
@@ -245,6 +303,12 @@ impl Ui {
             crate::reactive::end_component(guard);
             child
         };
+        if let Some(t0) = t0 {
+            let w = &self.elements[id].widget;
+            let fid = w.as_any().downcast_ref::<crate::component::Component>().map(|c| c.site);
+            crate::rebuild_profile::record(w.debug_name(), fid, t0.elapsed());
+            crate::rebuild_profile::exit(prof, w.debug_name(), fid);
+        }
         crate::reactive::pop_pushed_contexts(pushed);
         self.elements[id].children = new_child.into_iter().collect();
     }
@@ -252,12 +316,14 @@ impl Ui {
     /// This element's ancestors, OUTERMOST→innermost (root first, immediate parent
     /// last), excluding the element itself — the order [`push_ancestor_contexts`]
     /// expects.
+    /// Stops at a freed ancestor (a guard: an element must never outlive its parent).
     fn ancestor_chain(&self, id: ElementId) -> Vec<ElementId> {
         let mut chain = Vec::new();
-        let mut cur = self.elements[id].parent;
+        let mut cur = self.elements.get(id).and_then(|n| n.parent);
         while let Some(p) = cur {
+            let Some(node) = self.elements.get(p) else { break };
             chain.push(p);
-            cur = self.elements[p].parent;
+            cur = node.parent;
         }
         chain.reverse();
         chain
@@ -278,13 +344,23 @@ impl Ui {
         // ever drain them again.
         let _ = crate::reactive::take_pending_components(self.ui_id);
         self.dirty.clear();
-        self.hovered = None;
+        self.hovered.clear();
         self.scrollbar_drag = None;
+        self.scrollbar_hover = None;
+        self.viewport_hover = None;
         self.scroll_anim.clear();
+        crate::task::retarget_closed_window(self.ui_id);
     }
 
+    /// Tolerant of a half-built tree: a render panic can leave a parent listing a child
+    /// that was already removed (or a subtree already torn down). Teardown must never
+    /// index a missing element — it runs from `dispose` in `Drop` during unwinding,
+    /// where a second panic aborts the process ("panic in a destructor during cleanup").
     fn unmount(&mut self, id: ElementId) {
-        let children = std::mem::take(&mut self.elements[id].children);
+        let Some(node) = self.elements.get_mut(id) else {
+            return;
+        };
+        let children = std::mem::take(&mut node.children);
         for child in children {
             self.unmount(child);
         }
@@ -334,6 +410,9 @@ impl Ui {
         if let Some(pd) = self.elements[el].widget.as_parent_data() {
             let data = pd.parent_data();
             if let Some(rid) = self.render_children_of(el).first().copied() {
+                if self.parent_data_updated.contains(&el) {
+                    self.render.mark_needs_layout(rid);
+                }
                 // A `Semantics` widget rides the same parent-data channel but routes to
                 // the node's accessibility slot instead of its layout parent-data.
                 match data.downcast::<pebbles_render::SemanticsProps>() {
@@ -351,18 +430,146 @@ impl Ui {
 /// Run a component's `render` under a panic boundary. On a caught panic, route it to
 /// the nearest enclosing `error_boundary` (which then re-renders to its fallback) and
 /// produce NO child this frame; with no boundary in scope, re-raise it — so a panic
-/// with no boundary behaves exactly as before. The panic is still reported through the
+/// with no boundary behaves exactly as before — unless the app installed a
+/// [`set_render_panic_handler`](crate::set_render_panic_handler), which then gets the
+/// message and the component renders nothing (the app stays alive). The panic is still reported through the
 /// process panic hook. (Under `panic = "abort"` there is nothing to catch; the boundary
 /// is a no-op, as with any `catch_unwind`.)
 fn guarded_render(render: &Rc<dyn Fn() -> AnyWidget>) -> Option<AnyWidget> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render())) {
         Ok(out) => Some(out),
         Err(payload) => {
-            if crate::reactive::trip_nearest_error_boundary() {
+            if crate::reactive::trip_nearest_error_boundary()
+                || crate::reactive::handle_uncaught_render_panic(&*payload)
+            {
                 None
             } else {
                 std::panic::resume_unwind(payload);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod same_instance_bailout {
+    //! A parent that re-renders but hands back the SAME child component instance must
+    //! not re-run the child (Flutter identical-widget / React same-element bailout);
+    //! new props, a dirty child, or a changed render-time context still re-run it.
+    use std::cell::Cell;
+
+    use crate::Ui;
+    use crate::component::{Component, component_props};
+    use crate::reactive::{Signal, create_signal, provide_context};
+    use crate::widget::{AnyWidget, IntoWidget, RenderWidget, Widget};
+
+    #[derive(Clone)]
+    struct Leaf;
+    impl Widget for Leaf {
+        fn debug_name(&self) -> &'static str {
+            "Leaf"
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn clone_box(&self) -> AnyWidget {
+            Box::new(self.clone())
+        }
+        fn as_render(&self) -> Option<&dyn RenderWidget> {
+            Some(self)
+        }
+        fn as_render_mut(&mut self) -> Option<&mut dyn RenderWidget> {
+            Some(self)
+        }
+    }
+    impl RenderWidget for Leaf {
+        fn create_render_object(&self) -> Box<dyn pebbles_render::RenderObject> {
+            Box::new(pebbles_render::RenderBoundary::new())
+        }
+        fn update_render_object(&self, _object: &mut dyn pebbles_render::RenderObject) {}
+    }
+
+    thread_local! {
+        static CHILD_RUNS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    struct ChildProps {
+        own: Signal<i32>,
+        #[allow(dead_code)]
+        tag: i32,
+    }
+    fn child(p: &ChildProps) -> Leaf {
+        CHILD_RUNS.with(|c| c.set(c.get() + 1));
+        let _ = p.own.get();
+        Leaf
+    }
+
+    struct ParentProps {
+        child: Component,
+        own: Signal<i32>,
+        tick: Signal<i32>,
+        fresh: Signal<bool>,
+        provide: Signal<bool>,
+    }
+    fn parent(p: &ParentProps) -> AnyWidget {
+        let tick = p.tick.get();
+        if p.provide.get() {
+            provide_context(tick);
+        }
+        if p.fresh.get() {
+            component_props(child, ChildProps { own: p.own, tag: tick }).into_widget()
+        } else {
+            p.child.clone().into_widget()
+        }
+    }
+
+    fn runs() -> u32 {
+        CHILD_RUNS.with(Cell::get)
+    }
+
+    #[test]
+    fn same_child_instance_is_not_rerun_but_new_props_dirty_and_context_are() {
+        let own = create_signal(0);
+        let tick = create_signal(0);
+        let fresh = create_signal(false);
+        let provide = create_signal(false);
+        let stored = component_props(child, ChildProps { own, tag: 0 });
+        let mut ui = Ui::new();
+        ui.mount_root(
+            component_props(parent, ParentProps { child: stored, own, tick, fresh, provide }).into_widget(),
+        );
+        assert_eq!(runs(), 1, "mount runs the child once");
+
+        // Parent re-renders, hands back the same instance: child body must not re-run.
+        tick.set(1);
+        assert!(ui.rebuild_if_dirty());
+        assert_eq!(runs(), 1, "same instance → child skipped");
+        tick.set(2);
+        ui.rebuild_if_dirty();
+        assert_eq!(runs(), 1, "still skipped on repeated parent rebuilds");
+
+        // The child's own signal still re-runs it (alone, and together with the parent).
+        own.set(1);
+        ui.rebuild_if_dirty();
+        assert_eq!(runs(), 2, "dirty child re-runs");
+        own.set(2);
+        tick.set(3);
+        ui.rebuild_if_dirty();
+        assert_eq!(runs(), 3, "dirty child re-runs exactly once even when its parent also rebuilt");
+
+        // A changed render-time context above the child forces a re-run.
+        provide.set(true);
+        ui.rebuild_if_dirty();
+        assert_eq!(runs(), 4, "new context value → child re-runs");
+        provide.set(false);
+        ui.rebuild_if_dirty();
+        assert_eq!(runs(), 5, "removed context → child re-runs");
+
+        // A fresh instance (new props) re-runs every time.
+        fresh.set(true);
+        ui.rebuild_if_dirty();
+        assert_eq!(runs(), 6, "new instance → child re-runs");
+        tick.set(4);
+        ui.rebuild_if_dirty();
+        assert_eq!(runs(), 7, "new instance each parent render → child re-runs each time");
     }
 }

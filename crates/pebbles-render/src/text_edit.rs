@@ -167,6 +167,7 @@ impl LineTable {
             max_lines: None,
             ellipsis: false,
             strut: None,
+            min_width: None,
         };
         let req = TextRequest { text, style: &self.shape.style, spans: &[], params };
         let key = env.text_key(&req);
