@@ -219,6 +219,10 @@ pub fn show_overlay_guarded(
 fn replace_overlay(next: Option<OverlayEntry>) {
     let sig = overlay_signal();
     let old = sig.peek();
+    // The trigger's tooltip goes when its popover comes: the passive layer is drawn over it.
+    if next.is_some() && passive_is_open() {
+        hide_passive();
+    }
     sig.set(next);
     if let Some(f) = old.and_then(|e| e.on_close) {
         f();
@@ -567,17 +571,13 @@ fn render_host(p: &Props) -> crate::widgets::Stack {
     for (_, children) in modals {
         kids.extend(children);
     }
-    // Anchored floating layers (tooltips + popovers/dropdowns/selects) paint ABOVE the
+    // Anchored floating layers (popovers/dropdowns/selects + tooltips) paint ABOVE the
     // modal surfaces, not below: a dropdown/select/combobox/date-picker opened FROM
     // inside a sheet or dialog must float over it, else its menu is occluded by the
     // sheet's panel + scrim and can neither be seen nor clicked. (Opening a modal while
     // a popover is up can't strand the popover behind it — the popover's own full-window
     // scrim dismisses it on any outside tap first.)
     //
-    // Passive layer (tooltips / hover cards): click-through, no scrim.
-    if let Some(entry) = passive_signal().get() {
-        kids.push(fit_in_window(entry.content, entry.left, entry.top, entry.above));
-    }
     // Skip (and let the shell's gc_dead drop) an overlay whose opener unmounted
     // EARLIER IN THIS SAME REBUILD PASS — building its content here would read the
     // opener's just-disposed signals. The frame-start gc_dead can't catch that
@@ -612,6 +612,12 @@ fn render_host(p: &Props) -> crate::widgets::Stack {
                 None,
             ));
         }
+    }
+    // Passive layer (tooltips / hover cards): click-through, no scrim. After the popover, for two reasons: the tooltip of something in a
+    // popover shows over it, and the popover keeps its place among the children when a tooltip comes or goes (before it, the popover
+    // moved one place and was built again: what was typed or scrolled in it was lost).
+    if let Some(entry) = passive_signal().get() {
+        kids.push(fit_in_window(entry.content, entry.left, entry.top, entry.above));
     }
     // Drag feedback paints over popovers (it never replaces them) but under toasts.
     if let Some(feedback) = drag_layer_signal().get() {
