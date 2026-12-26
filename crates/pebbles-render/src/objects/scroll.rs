@@ -12,7 +12,7 @@ use peniko::{Fill, Mix};
 
 use crate::constraints::BoxConstraints;
 use crate::object::RenderObject;
-use crate::tree::{LayoutCx, PaintCx};
+use crate::tree::{IntrinsicCx, LayoutCx, PaintCx};
 
 /// A snapshot of a scroll view's position at the instant a [`ScrollNotification`]
 /// fires — Flutter's `ScrollMetrics`.
@@ -1005,6 +1005,18 @@ impl RenderObject for RenderScroll {
                 &RoundedRect::from_rect(thumb, sb.radius),
             );
         }
+    }
+
+    /// As large as its child (Flutter's `RenderSingleChildViewport`). Along its own axis the child has all the room, so how tall a
+    /// sideways list is doesn't depend on the width it shows. Its least size stays unanswered: it can scroll at any size (CSS: a
+    /// scroll container's automatic minimum is 0).
+    fn intrinsic(&self, cx: &mut IntrinsicCx<'_>, axis: Axis, cross_extent: f64) -> Option<f64> {
+        if cx.min_content {
+            return None;
+        }
+        let child = *cx.children().first()?;
+        let cross = if axis == self.axis { cross_extent } else { f64::INFINITY };
+        cx.child_intrinsic(child, axis, cross)
     }
 
     fn clips_children(&self) -> bool {

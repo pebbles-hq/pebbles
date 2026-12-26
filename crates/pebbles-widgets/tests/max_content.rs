@@ -206,3 +206,30 @@ fn a_ratio_box_is_measured_by_its_ratio() {
     });
     assert_eq!(tall, Some(AT / 2.0));
 }
+
+/// Flutter's `SingleChildScrollView` answers with its child's size; along its own axis the child has all the room, so a sideways list is
+/// one line tall however narrow it is.
+#[test]
+fn a_scroll_view_is_as_large_as_its_content() {
+    let (whole, _, _) = measured(|| Probe(vec![text("One label").into_widget()]).into_widget());
+    let tall = measured(|| Probe(vec![text("One").into_widget()]).into_widget()).2.unwrap();
+    let (w, _, h) = measured(|| {
+        Probe(vec![
+            SingleChildScrollView::horizontal(
+                row(children![text("One label"), text("Another label")])
+                    .main_axis_size(pebbles_foundation::MainAxisSize::Min),
+            )
+            .into_widget(),
+        ])
+        .into_widget()
+    });
+    assert!(w.unwrap() > whole.unwrap() * 1.8, "the width is the content's: {w:?}");
+    assert!((h.unwrap() - tall).abs() < 0.5, "one line tall: {h:?}, a line is {tall}");
+    let (_, _, up) = measured(|| {
+        Probe(vec![
+            SingleChildScrollView::vertical(column(children![text("One"), text("Two")])).into_widget(),
+        ])
+        .into_widget()
+    });
+    assert!((up.unwrap() - 2.0 * tall).abs() < 1.0, "a vertical one is as tall as its content: {up:?}");
+}
