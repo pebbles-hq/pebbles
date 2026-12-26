@@ -233,3 +233,31 @@ fn a_scroll_view_is_as_large_as_its_content() {
     });
     assert!((up.unwrap() - 2.0 * tall).abs() < 1.0, "a vertical one is as tall as its content: {up:?}");
 }
+
+/// An empty box is as small as its limits let it: a gap between two labels doesn't leave the row without a height.
+#[test]
+fn an_empty_box_between_two_labels_is_0_tall() {
+    let (one, _, tall) = measured(|| Probe(vec![text("One").into_widget()]).into_widget());
+    let (w, _, h) = measured(|| {
+        Probe(vec![
+            row(children![text("One"), SizedBox::new(Some(8.0), None, None), text("One")])
+                .main_axis_size(pebbles_foundation::MainAxisSize::Min)
+                .into_widget(),
+        ])
+        .into_widget()
+    });
+    assert!((w.unwrap() - 2.0 * one.unwrap() - 8.0).abs() < 0.5, "{w:?}");
+    assert!((h.unwrap() - tall.unwrap()).abs() < 0.5, "{h:?}");
+}
+
+/// A box wider than the room there is gets the room, so its text is measured at that width: 100, not the 400 it asks for.
+#[test]
+fn a_box_wider_than_its_room_is_measured_at_the_room() {
+    const LONG: &str = "Several words that need a few lines at one hundred pixels";
+    let (_, _, plain) = measured(|| Probe(vec![text(LONG).into_widget()]).into_widget());
+    let (_, _, boxed) = measured(|| {
+        Probe(vec![SizedBox::new(Some(400.0), None, Some(text(LONG).into_widget())).into_widget()])
+            .into_widget()
+    });
+    assert!((plain.unwrap() - boxed.unwrap()).abs() < 0.5, "{plain:?} {boxed:?}");
+}
