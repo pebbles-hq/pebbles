@@ -7,8 +7,8 @@ use peniko::{Extend, Fill};
 
 use crate::constraints::BoxConstraints;
 use crate::decoration::{
-    BlendMode, BorderSide, BorderStyle, BoxDecoration, BoxShape, DecorationImage, Gradient, GradientPaint,
-    ImageRepeat, TileMode,
+    BlendMode, Border, BorderSide, BorderStyle, BoxDecoration, BoxShape, DecorationImage, Gradient,
+    GradientPaint, ImageRepeat, TileMode,
 };
 use crate::object::RenderObject;
 use crate::tree::{IntrinsicCx, LayoutCx, PaintCx};
@@ -42,7 +42,7 @@ impl RenderObject for RenderDecoratedBox {
                     size.height + b.bottom.outset(),
                 ));
             }
-            for s in &d.shadows {
+            for s in d.shadows.iter().filter(|s| !s.inset) {
                 let grow = s.spread.max(0.0) + 3.0 * s.blur_sigma();
                 r = r.union(Rect::new(
                     s.offset.x - grow,
@@ -99,7 +99,7 @@ impl RenderObject for RenderDecoratedBox {
 
         // 1. Shadows (behind everything). Guard each blurred rect against a
         // degenerate (≤0) size after spread — a negative spread can collapse it.
-        for shadow in &d.shadows {
+        for shadow in d.shadows.iter().filter(|s| !s.inset) {
             let shadow_rect = Rect::from_origin_size((offset + shadow.offset).to_point(), size)
                 .inflate(shadow.spread, shadow.spread);
             if shadow_rect.width() < 0.5 || shadow_rect.height() < 0.5 {
@@ -128,6 +128,7 @@ impl RenderObject for RenderDecoratedBox {
 
         // 2. Background fill + image.
         fill_surface(cx, rect, size, path, d);
+        inner_shadows(cx, path, d);
 
         // 3. Child, painted on top of the background.
         if let Some(child) = cx.children().first().copied() {
@@ -142,6 +143,7 @@ impl RenderObject for RenderDecoratedBox {
         if let Some(fg) = &self.foreground {
             let (fg_path, _) = outline(fg, size, rect);
             fill_surface(cx, rect, size, fg_path, fg);
+            inner_shadows(cx, fg_path, fg);
             border_surface(cx, rect, fg_path, fg);
         }
     }
@@ -266,6 +268,41 @@ fn fill_surface(cx: &mut PaintCx<'_>, rect: Rect, size: Size, path: Outline, d: 
     }
 }
 
+/// The shadows that fall into the box: over its fill, under its border and its child (CSS `inset`). The last in the
+/// list lies on top, as with the shadows around it.
+fn inner_shadows(cx: &mut PaintCx<'_>, path: Outline, d: &BoxDecoration) {
+    if d.shadows.iter().all(|s| !s.inset) {
+        return;
+    }
+    // Inside the border, whose corners are that much smaller.
+    let room = d.border.map_or(0.0, |b| if b.is_uniform() { b.top.inset() } else { 0.0 });
+    let inside = deflate(path, room);
+    let (area, corner) = match inside {
+        Outline::RRect(r) => {
+            let c = r.radii();
+            (r.rect(), c.top_left.max(c.top_right).max(c.bottom_right).max(c.bottom_left))
+        }
+        Outline::Circle(c) => (c.bounding_box(), c.radius),
+    };
+    if area.width() <= 0.0 || area.height() <= 0.0 {
+        return;
+    }
+    for s in d.shadows.iter().filter(|s| s.inset) {
+        // Everything but the lit part, whose edge is blurred.
+        let lit = area.inflate(-s.spread, -s.spread) + s.offset;
+        push_layer_outline(cx, BlendMode::Normal, inside);
+        fill_outline(cx, s.color, None, inside);
+        if lit.width() > 0.0 && lit.height() > 0.0 {
+            let cut = peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestOut);
+            push_layer_outline(cx, cut, inside);
+            let corner = (corner - s.spread).max(0.0);
+            cx.scene.draw_blurred_rounded_rect(Affine::IDENTITY, lit, Color::BLACK, corner, s.blur_sigma());
+            cx.scene.pop_layer();
+        }
+        cx.scene.pop_layer();
+    }
+}
+
 /// Paint a decoration's picture, clipped to the box (Flutter `paintImage`).
 fn paint_image(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoration, p: &DecorationImage) {
     let natural = (f64::from(p.image.image.width), f64::from(p.image.image.height));
@@ -334,7 +371,33 @@ fn paint_image(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoratio
 
 /// Stroke a decoration's border (uniform strokes the outline; per-side strokes insets).
 fn border_surface(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoration) {
-    if let Some(border) = d.border {
+    let Some(border) = d.border else { return };
+    let Some(gradient) = &d.border_gradient else {
+        border_lines(cx, rect, path, border);
+        return;
+    };
+    // The lines as a stencil, then the gradient where they are.
+    let whole = |s: BorderSide| BorderSide { color: Color::BLACK, ..s };
+    let stencil =
+        Border::only(whole(border.top), whole(border.right), whole(border.bottom), whole(border.left));
+    let out = [border.top, border.right, border.bottom, border.left]
+        .map(|s| s.outset())
+        .into_iter()
+        .fold(0.0, f64::max);
+    let reach = Outline::RRect(rect.inflate(out, out).to_rounded_rect(0.0));
+    push_layer_outline(cx, BlendMode::Normal, reach);
+    border_lines(cx, rect, path, stencil);
+    let within = peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::SrcIn);
+    push_layer_outline(cx, within, reach);
+    let (brush, turn) = gradient_brush(gradient, rect);
+    fill_outline(cx, &brush, turn, reach);
+    cx.scene.pop_layer();
+    cx.scene.pop_layer();
+}
+
+/// The lines of `border`, each in its side's colour.
+fn border_lines(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, border: Border) {
+    {
         let side = border.top;
         // Dashes run on around round corners. Straight sides are dashed one by one: a corner holds a dash of both.
         let square = matches!(path, Outline::RRect(r) if r.radii().as_single_radius() == Some(0.0));
@@ -896,6 +959,30 @@ mod tests {
         let b = Border::all(BorderSide::new(Color::BLACK, 4.0).style(BorderStyle::None));
         assert!(ops_of(BoxDecoration::new().border(b)).is_empty());
         assert_eq!(b.dimensions(), (0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn an_inset_shadow_falls_into_the_box_and_a_border_takes_a_gradient() {
+        let dark = Color::from_rgba8(0, 0, 0, 128);
+        let inner = BoxShadow::css(dark, Offset::new(0.0, 2.0), 4.0, 0.0).inset();
+        let d = || BoxDecoration::new().color(Color::WHITE);
+        let names = |d: BoxDecoration| {
+            ops_of(d)
+                .iter()
+                .map(|o| format!("{o:?}").split([' ', '(']).next().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+        };
+        let (plain, inset) = (names(d()), names(d().shadow(inner)));
+        assert_eq!(inset[..plain.len()], plain, "over the fill: {inset:?}");
+        assert!(inset.len() > plain.len());
+        // It doesn't reach outside, so it doesn't grow what is painted.
+        let bounds = |d: BoxDecoration| RenderDecoratedBox::new(d).paint_bounds(Size::new(10.0, 10.0));
+        assert_eq!(bounds(d().shadow(inner)), Rect::new(0.0, 0.0, 10.0, 10.0));
+
+        let line = Border::new(Color::BLACK, 2.0);
+        let two = Gradient::horizontal([Color::WHITE, Color::BLACK]);
+        assert!(names(d().border(line).border_gradient(two.clone())).len() > names(d().border(line)).len());
+        assert_eq!(names(d().border_gradient(two)), names(d()), "no border, no gradient");
     }
 
     #[test]

@@ -366,17 +366,25 @@ pub struct BoxShadow {
     pub spread: f64,
     /// The Gaussian σ when it is set directly ([`BoxShadow::css`]); `None` derives it from `blur` the Flutter way.
     pub sigma: Option<f64>,
+    /// Falls into the box instead of around it (CSS `inset`, a design tool's inner shadow; not in Flutter).
+    pub inset: bool,
 }
 
 impl BoxShadow {
+    /// This shadow, falling into the box.
+    pub fn inset(mut self) -> Self {
+        self.inset = true;
+        self
+    }
+
     pub fn new(color: Color, offset: Offset, blur: f64, spread: f64) -> Self {
-        BoxShadow { color, offset, blur, spread, sigma: None }
+        BoxShadow { color, offset, blur, spread, sigma: None, inset: false }
     }
 
     /// A CSS `box-shadow`: the Gaussian σ is exactly `blur / 2` (what browsers draw), including blur
     /// under 1 px, which Flutter's blur radius cannot express.
     pub fn css(color: Color, offset: Offset, blur: f64, spread: f64) -> Self {
-        BoxShadow { color, offset, blur, spread, sigma: Some(blur.max(0.0) / 2.0) }
+        BoxShadow { color, offset, blur, spread, sigma: Some(blur.max(0.0) / 2.0), inset: false }
     }
 
     /// The shadows of a surface raised by `elevation` (Material's `kElevationToShadow`, 0 to 24): one sharper
@@ -635,6 +643,8 @@ pub struct BoxDecoration {
     pub color: Option<Color>,
     pub gradient: Option<Gradient>,
     pub border: Option<Border>,
+    /// Colours the border instead of its sides' colours (CSS `border-image`; not in Flutter). It runs over the whole box.
+    pub border_gradient: Option<Gradient>,
     pub radius: BorderRadius,
     pub shape: BoxShape,
     pub shadows: Vec<BoxShadow>,
@@ -667,6 +677,11 @@ impl BoxDecoration {
     }
     pub fn shape(mut self, shape: BoxShape) -> Self {
         self.shape = shape;
+        self
+    }
+    /// The border in a gradient; its width, line and corners are the [`border`](Self::border)'s.
+    pub fn border_gradient(mut self, gradient: Gradient) -> Self {
+        self.border_gradient = Some(gradient);
         self
     }
     pub fn shadow(mut self, shadow: BoxShadow) -> Self {
