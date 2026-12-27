@@ -17,6 +17,9 @@ All notable changes to Pebbles are documented here. The format follows
   slice, scale; `ImageFit` has `FitWidth`, `FitHeight` and `ScaleDown`. `.image(picture)` works as before.
 - Gradients take `stops`, `tile_mode` (clamp, repeated, mirror, decal), `rotation`, `center` and, for a
   radial one, `focal`. The variants of `Gradient` have new fields; its constructors are unchanged.
+- Text in a gradient: `gradient` on `TextStyle`, `text`, `span` and `text_rich` (CSS `background-clip: text`; in Flutter a
+  `foreground` paint). It runs over the text's box, for a span over the box around it, and takes the lines under and
+  through the text with it. A text or span with a colour of its own keeps that colour.
 - `BorderSide` has `stroke_align` (inside, centre, outside) and `style`;
   `BorderRadius` has `circular`, `only`, `vertical` and `horizontal`.
 - `ButtonStyle` with Flutter's settings for `button`, `icon_button` and `fab` through `.style(..)`:

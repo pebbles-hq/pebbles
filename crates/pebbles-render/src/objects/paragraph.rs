@@ -16,6 +16,7 @@ use smallvec::SmallVec;
 
 use super::text_style::{FontStyle, TextDecoration};
 use crate::constraints::BoxConstraints;
+use crate::decoration::Gradient;
 use crate::object::RenderObject;
 use crate::text::layout::LayoutParams;
 use crate::text::style::{SpanSpec, TextStyleSpec, to_cosmic_align};
@@ -132,6 +133,8 @@ pub struct ParagraphStyle {
     pub shadows: Vec<TextShadow>,
     /// A fill behind the text, spanning each line's box.
     pub background: Option<Color>,
+    /// The letters and their lines in a gradient over the paragraph's box, in place of `color` (CSS `background-clip: text`).
+    pub gradient: Option<Gradient>,
     /// How underline / overline / strikethrough lines are drawn.
     pub decoration_style: TextDecorationStyle,
     /// Decoration color (`None` = the text color).
@@ -175,6 +178,7 @@ impl Default for ParagraphStyle {
             overline: false,
             shadows: Vec::new(),
             background: None,
+            gradient: None,
             decoration_style: TextDecorationStyle::Solid,
             decoration_color: None,
             decoration_thickness: 1.0,
@@ -224,6 +228,8 @@ pub struct TextSpanStyle {
     pub shadows: Vec<TextShadow>,
     /// Fill behind the range, spanning the full line box (no horizontal padding).
     pub background: Option<Color>,
+    /// The range's letters in a gradient over the box around the range. A range with a `color` has no part in the paragraph's gradient.
+    pub gradient: Option<Gradient>,
     /// Font family override (e.g. the monospace family for inline code).
     pub family: Option<String>,
     /// Absolute font-size override (px).
@@ -263,6 +269,7 @@ impl TextSpanStyle {
             color: None,
             shadows: Vec::new(),
             background: None,
+            gradient: None,
             family: None,
             size: None,
             word_spacing: None,
@@ -393,6 +400,25 @@ impl RenderParagraph {
         (text.layout_text(&req, key), key.layout)
     }
 
+    /// The boxes the gradients run over: the paragraph's own, and for a range's own gradient the one around the range.
+    fn place_gradients(&mut self, size: Size) {
+        let Some(layout) = &self.cached else { return };
+        if let Some(g) = &self.style.gradient {
+            let whole = (g.clone(), Rect::from_origin_size((0.0, 0.0), size));
+            for (i, b) in self.brushes.iter_mut().enumerate() {
+                if i == 0 || self.spans[i - 1].color.is_none() {
+                    b.gradient = Some(whole.clone());
+                }
+            }
+        }
+        for (s, b) in self.spans.iter().zip(self.brushes.iter_mut().skip(1)) {
+            let Some(g) = &s.gradient else { continue };
+            let mut boxes = Vec::new();
+            layout.range_boxes(s.range.clone(), &mut boxes);
+            b.gradient = boxes.into_iter().reduce(|a, r| a.union(r)).map(|r| (g.clone(), r));
+        }
+    }
+
     /// Refresh chip backgrounds + published link boxes from the current layout.
     /// Runs on every layout execution (not just re-shapes): a widget update swaps
     /// in a fresh `link_boxes` cell that must be re-filled even when the shape is
@@ -473,7 +499,9 @@ impl RenderObject for RenderParagraph {
         self.brushes.push(base.clone());
         self.brushes.extend(self.spans.iter().map(|s| base.for_span(s)));
         self.refresh_span_geometry();
-        constraints.constrain(size)
+        let size = constraints.constrain(size);
+        self.place_gradients(size);
+        size
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {

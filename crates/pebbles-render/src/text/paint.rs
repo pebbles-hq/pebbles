@@ -6,11 +6,12 @@ use std::ops::Range;
 
 use kurbo::{Affine, Rect};
 use pebbles_foundation::{Color, Offset};
-use peniko::{Brush, Fill};
+use peniko::{BlendMode, Brush, Compose, Fill, Mix};
 
 use super::TextEnv;
 use super::decoration;
 use super::layout::TextLayout;
+use crate::decoration::Gradient;
 use crate::objects::{ParagraphStyle, TextDecorationStyle, TextSpanStyle};
 use crate::paint::{Glyph, Painter};
 use crate::tree::PaintCx;
@@ -28,6 +29,10 @@ pub(crate) struct TextPaint {
     pub(crate) shadows: Vec<crate::objects::TextShadow>,
     /// Variable-font axes of this slot (glyph ops carry every axis's coords).
     pub(crate) variations: Vec<crate::objects::FontVariation>,
+    /// Over which box (from the layout's origin) a gradient runs that the glyphs show in place of `brush`.
+    pub(crate) gradient: Option<(Gradient, Rect)>,
+    /// The decoration lines have a colour of their own, so they aren't part of the gradient.
+    pub(crate) own_decoration: bool,
 }
 
 impl TextPaint {
@@ -40,6 +45,8 @@ impl TextPaint {
             decoration_thickness: 1.0,
             shadows: Vec::new(),
             variations: Vec::new(),
+            gradient: None,
+            own_decoration: false,
         }
     }
 
@@ -52,6 +59,8 @@ impl TextPaint {
             decoration_thickness: style.decoration_thickness,
             shadows: style.shadows.clone(),
             variations: style.font_variations.clone(),
+            gradient: None,
+            own_decoration: style.decoration_color.is_some(),
         }
     }
 
@@ -75,6 +84,8 @@ impl TextPaint {
             } else {
                 span.font_variations.clone()
             },
+            gradient: None,
+            own_decoration: span.decoration_color.is_some() || self.own_decoration,
         }
     }
 }
@@ -104,6 +115,49 @@ pub(crate) fn paint_into(
     origin: Offset,
     brushes: &[TextPaint],
 ) {
+    paint_pass(scene, text, visible, layout, origin, brushes, None);
+    // Text in a gradient: its glyphs as a stencil, then the gradient where they are.
+    for (i, paint) in brushes.iter().enumerate() {
+        let Some((gradient, over)) = &paint.gradient else { continue };
+        if brushes[..i].iter().any(|b| b.gradient == paint.gradient) {
+            continue;
+        }
+        // Glyphs reach past their line box (an italic's edge, a swash).
+        let reach = f64::from(layout.lines.iter().map(|l| l.height).fold(0.0, f32::max));
+        let text_box = Rect::new(0.0, 0.0, f64::from(layout.width()), f64::from(layout.height()));
+        let bounds = (text_box.union(*over) + origin).inflate(reach, reach).intersect(visible);
+        if bounds.is_zero_area() {
+            continue;
+        }
+        let stencil: Vec<TextPaint> = brushes
+            .iter()
+            .map(|b| TextPaint {
+                brush: Brush::Solid(Color::BLACK),
+                decoration_brush: Brush::Solid(Color::BLACK),
+                ..b.clone()
+            })
+            .collect();
+        scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, &bounds);
+        paint_pass(scene, text, visible, layout, origin, &stencil, paint.gradient.as_ref());
+        let within = BlendMode::new(Mix::Normal, Compose::SrcIn);
+        scene.push_layer(Fill::NonZero, within, 1.0, Affine::IDENTITY, &bounds);
+        let (brush, turn) = crate::objects::decorated::gradient_brush(gradient, *over + origin);
+        scene.fill(Fill::NonZero, Affine::IDENTITY, &brush, turn, &bounds);
+        scene.pop_layer();
+        scene.pop_layer();
+    }
+}
+
+/// The glyphs and lines whose slot has the gradient `pass`; `None`: those in a plain colour, and every shadow.
+fn paint_pass(
+    scene: &mut Painter<'_>,
+    text: &mut TextEnv,
+    visible: Rect,
+    layout: &TextLayout,
+    origin: Offset,
+    brushes: &[TextPaint],
+    pass: Option<&(Gradient, Rect)>,
+) {
     let transform = Affine::translate((origin.x, origin.y));
     let slot = |metadata: usize| brushes.get(metadata).or(brushes.first());
     for line in &layout.lines {
@@ -119,7 +173,7 @@ pub(crate) fn paint_into(
         }
         let runs = line_runs(text, visible, line, origin, brushes, layout.line_text(line));
         // Shadows first, in list order, under every glyph of the line (decorations get none).
-        for run in &runs {
+        for run in runs.iter().filter(|_| pass.is_none()) {
             let Some(paint) = slot(run.metadata) else { continue };
             for shadow in &paint.shadows {
                 let at = transform * Affine::translate((shadow.offset.x, shadow.offset.y));
@@ -151,6 +205,9 @@ pub(crate) fn paint_into(
             }
         }
         for run in runs {
+            if slot(run.metadata).and_then(|p| p.gradient.as_ref()) != pass {
+                continue;
+            }
             let brush = slot(run.metadata).map(|p| p.brush.clone()).unwrap_or_default();
             scene.draw_glyphs(
                 &run.face.font,
@@ -166,7 +223,7 @@ pub(crate) fn paint_into(
         }
         // The elided line's glyph bytes index its reshaped text, not the paragraph's attrs.
         let attrs = (!line.from_elided).then(|| &layout.shaped.paras[line.para].attrs);
-        paint_decorations(scene, visible, line, attrs, origin, brushes);
+        paint_decorations(scene, visible, line, attrs, origin, brushes, pass);
     }
 }
 
@@ -306,6 +363,7 @@ fn paint_decorations(
     attrs: Option<&cosmic_text::AttrsList>,
     origin: Offset,
     brushes: &[TextPaint],
+    pass: Option<&(Gradient, Rect)>,
 ) {
     let glyphs = &line.layout.glyphs;
     let transform = Affine::translate((origin.x, origin.y));
@@ -324,6 +382,11 @@ fn paint_decorations(
                 && deco_of(&glyphs[j], &span.data.text_decoration) == deco
             {
                 j += 1;
+            }
+            let paint = brushes.get(slot).or(brushes.first());
+            if paint.and_then(|p| p.gradient.as_ref().filter(|_| !p.own_decoration)) != pass {
+                i = j;
+                continue;
             }
             paint_decoration_run(
                 scene,
@@ -638,6 +701,77 @@ mod tests {
             })
             .collect();
         (fills, layout)
+    }
+
+    /// The ops of `text` as a paragraph paints it, by kind.
+    fn paragraph_ops(text: &str, style: ParagraphStyle, spans: Vec<TextSpanStyle>) -> Vec<String> {
+        let mut tree = crate::RenderTree::new();
+        let root = tree.insert(Box::new(crate::objects::RenderParagraph::with_spans(text, style, spans)));
+        tree.root = Some(root);
+        let mut env = TextEnv::new();
+        tree.layout(&mut env, crate::BoxConstraints::loose(pebbles_foundation::Size::new(300.0, 100.0)));
+        let mut scene = Scene::new();
+        tree.paint(&mut env, &mut scene);
+        let kind = |b: &Brush| match b {
+            Brush::Solid(c) if *c == Color::BLACK => "black".to_string(),
+            Brush::Solid(_) => "colour".to_string(),
+            Brush::Gradient(_) => "gradient".to_string(),
+            Brush::Image(_) => "image".to_string(),
+        };
+        scene
+            .ops()
+            .iter()
+            .filter_map(|op| match op {
+                Op::Glyphs { brush, glyphs, .. } => Some(format!("{} glyphs {}", glyphs.len(), kind(brush))),
+                Op::Fill { brush, .. } => Some(format!("fill {}", kind(brush))),
+                Op::PushLayer { .. } => Some("push".into()),
+                Op::PopLayer => Some("pop".into()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn fade() -> Gradient {
+        Gradient::horizontal([pebbles_foundation::palette::RED, pebbles_foundation::palette::BLUE])
+    }
+
+    #[test]
+    fn a_gradient_shows_where_the_glyphs_are() {
+        let para = || ParagraphStyle { gradient: Some(fade()), ..style("Inter", 16.0) };
+        assert_eq!(
+            paragraph_ops("Hi", para(), vec![]),
+            ["push", "2 glyphs black", "push", "fill gradient", "pop", "pop"]
+        );
+        // The line under it is in the gradient too, unless it has its own colour.
+        let under = ParagraphStyle { underline: true, ..para() };
+        assert_eq!(
+            paragraph_ops("Hi", under.clone(), vec![]),
+            ["push", "2 glyphs black", "fill black", "push", "fill gradient", "pop", "pop"]
+        );
+        let own = ParagraphStyle { decoration_color: Some(pebbles_foundation::palette::RED), ..under };
+        assert_eq!(
+            paragraph_ops("Hi", own, vec![]),
+            ["fill colour", "push", "2 glyphs black", "push", "fill gradient", "pop", "pop"]
+        );
+    }
+
+    #[test]
+    fn a_range_has_its_own_gradient_or_colour() {
+        // Red "ab" keeps its colour in a gradient paragraph; "cd" is in it.
+        let mut red = TextSpanStyle::new(0..2);
+        red.color = Some(pebbles_foundation::palette::RED);
+        let para = ParagraphStyle { gradient: Some(fade()), ..style("Inter", 16.0) };
+        assert_eq!(
+            paragraph_ops("abcd", para, vec![red]),
+            ["2 glyphs colour", "push", "2 glyphs black", "push", "fill gradient", "pop", "pop"]
+        );
+        // One range in a gradient, the rest plain.
+        let mut span = TextSpanStyle::new(2..4);
+        span.gradient = Some(fade());
+        assert_eq!(
+            paragraph_ops("abcd", style("Inter", 16.0), vec![span]),
+            ["2 glyphs black", "push", "2 glyphs black", "push", "fill gradient", "pop", "pop"]
+        );
     }
 
     #[test]
