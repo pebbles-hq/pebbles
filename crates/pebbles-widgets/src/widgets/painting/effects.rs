@@ -1,6 +1,6 @@
 //! Compositing widgets: [`Opacity`] and [`ClipRRect`].
 
-use pebbles_render::{BorderRadius, RenderClipRRect, RenderObject, RenderOpacity};
+use pebbles_render::{BorderRadius, CornerShape, RenderClipRRect, RenderObject, RenderOpacity};
 
 use pebbles_core::widget::{AnyWidget, RenderWidget};
 
@@ -37,12 +37,18 @@ impl RenderWidget for Opacity {
 #[derive(Clone)]
 pub struct ClipRRect {
     pub radius: BorderRadius,
+    pub corner_shape: CornerShape,
     child: Option<AnyWidget>,
 }
 
 impl ClipRRect {
     pub fn new(radius: BorderRadius, child: impl pebbles_core::IntoWidget) -> Self {
-        ClipRRect { radius, child: Some(child.into_widget()) }
+        ClipRRect { radius, corner_shape: CornerShape::Round, child: Some(child.into_widget()) }
+    }
+    /// Smooth, cut, scooped or notched corners, for a child inside a box that has them.
+    pub fn corner_shape(mut self, shape: CornerShape) -> Self {
+        self.corner_shape = shape;
+        self
     }
 }
 
@@ -50,11 +56,14 @@ pebbles_core::render_widget!(ClipRRect);
 
 impl RenderWidget for ClipRRect {
     fn create_render_object(&self) -> Box<dyn RenderObject> {
-        Box::new(RenderClipRRect::new(self.radius))
+        let mut r = RenderClipRRect::new(self.radius);
+        r.corner_shape = self.corner_shape;
+        Box::new(r)
     }
     fn update_render_object(&self, object: &mut dyn RenderObject) {
         if let Some(r) = object.downcast_mut::<RenderClipRRect>() {
             r.radius = self.radius;
+            r.corner_shape = self.corner_shape;
         }
     }
     fn take_children(&mut self) -> Vec<AnyWidget> {

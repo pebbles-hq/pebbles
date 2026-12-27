@@ -15,7 +15,7 @@
 use std::f64::consts::TAU;
 
 use pebbles_foundation::{Alignment, Axis, EdgeInsets, Offset, Rect};
-use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow};
+use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, CornerShape};
 
 use std::rc::Rc;
 
@@ -426,6 +426,7 @@ fn lerp_decoration(a: &BoxDecoration, b: &BoxDecoration, t: f64) -> BoxDecoratio
             (x, y) => y.or(x),
         },
         radius: lerp_radius(a.radius, b.radius, t),
+        corner_shape: CornerShape::lerp(a.corner_shape, b.corner_shape, t),
         border: match (a.border, b.border) {
             (Some(x), Some(y)) => Some(Border {
                 top: BorderSide::lerp(x.top, y.top, t),

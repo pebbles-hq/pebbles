@@ -17,6 +17,7 @@
 #[doc(hidden)]
 pub mod __fuzz;
 pub mod constraints;
+mod corner;
 pub mod decoration;
 pub mod direction;
 pub mod fonts;
@@ -39,6 +40,7 @@ pub fn scroll_debug() -> bool {
 }
 
 pub use constraints::BoxConstraints;
+pub use corner::CornerShape;
 pub use decoration::{
     BlendMode, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BoxShadow, BoxShape,
     DecorationImage, Gradient, GradientPaint, Image, ImageFit, ImageRepeat, TileMode, image_from_rgba8,

@@ -646,6 +646,8 @@ pub struct BoxDecoration {
     /// Colours the border instead of its sides' colours (CSS `border-image`; not in Flutter). It runs over the whole box.
     pub border_gradient: Option<Gradient>,
     pub radius: BorderRadius,
+    /// The curve of the corners inside their radius (CSS `corner-shape`).
+    pub corner_shape: crate::CornerShape,
     pub shape: BoxShape,
     pub shadows: Vec<BoxShadow>,
     /// A background image, painted over the fill and clipped to the box.
@@ -673,6 +675,11 @@ impl BoxDecoration {
     }
     pub fn radius(mut self, radius: BorderRadius) -> Self {
         self.radius = radius;
+        self
+    }
+    /// Smooth, cut, scooped or notched corners, as large as the [`radius`](Self::radius).
+    pub fn corner_shape(mut self, shape: crate::CornerShape) -> Self {
+        self.corner_shape = shape;
         self
     }
     pub fn shape(mut self, shape: BoxShape) -> Self {

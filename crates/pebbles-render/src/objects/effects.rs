@@ -6,6 +6,7 @@ use pebbles_foundation::{Offset, Rect, Size};
 use peniko::{Fill, Mix};
 
 use crate::constraints::BoxConstraints;
+use crate::corner::{CornerShape, ShapedRect};
 use crate::decoration::BorderRadius;
 use crate::object::RenderObject;
 use crate::tree::{LayoutCx, PaintCx};
@@ -77,14 +78,15 @@ impl RenderObject for RenderOpacity {
 // RenderClipRRect
 // ---------------------------------------------------------------------------
 
-/// Clips its child to a rounded rectangle.
+/// Clips its child to a rounded rectangle, or one with other corners.
 pub struct RenderClipRRect {
     pub radius: BorderRadius,
+    pub corner_shape: CornerShape,
 }
 
 impl RenderClipRRect {
     pub fn new(radius: BorderRadius) -> Self {
-        RenderClipRRect { radius }
+        RenderClipRRect { radius, corner_shape: CornerShape::Round }
     }
 }
 
@@ -108,7 +110,13 @@ impl RenderObject for RenderClipRRect {
         let Some(child) = cx.children().first().copied() else { return };
         let bounds = Rect::from_origin_size(offset.to_point(), cx.size());
         let rounded = bounds.to_rounded_rect(self.radius.to_radii());
-        cx.scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, &rounded);
+        if self.corner_shape == CornerShape::Round {
+            cx.scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, &rounded);
+        } else {
+            let shaped =
+                ShapedRect { rect: bounds, radii: rounded.radii(), shape: self.corner_shape, offset: 0.0 };
+            cx.scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, &shaped.path());
+        }
         cx.paint_child_clipped(child, offset + cx.child_offset(child), bounds);
         cx.scene.pop_layer();
     }
