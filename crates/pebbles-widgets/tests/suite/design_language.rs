@@ -72,3 +72,36 @@ fn material_seeds_roomy_elevated_tokens() {
     draw_a_widget();
     set_theme(Theme::light());
 }
+
+/// A checkbox stays square enough to tell from a radio button, in every look.
+#[test]
+fn a_checkbox_is_never_round() {
+    for look in [DesignLanguage::Default, DesignLanguage::Tailwind, DesignLanguage::Material] {
+        set_design(look);
+        let mut h = Harness::new();
+        h.mount(|| {
+            pebbles_widgets::align(pebbles_foundation::Alignment::TOP_LEFT, pebbles_widgets::checkbox(true))
+        });
+        h.draw();
+        let id = h.find::<pebbles_render::RenderDecoratedBox>().expect("the box");
+        let r = h.object::<pebbles_render::RenderDecoratedBox>(id).decoration.radius.max();
+        assert!(r <= h.size_of(id).width / 3.0, "{look:?}: {r} on {:?}", h.size_of(id));
+    }
+    set_design(DesignLanguage::Default);
+}
+
+/// A chip is as wide as its content, in every look.
+#[test]
+fn a_chip_hugs_its_label_in_a_wrap() {
+    for look in [DesignLanguage::Default, DesignLanguage::Tailwind, DesignLanguage::Material] {
+        set_design(look);
+        let mut h = Harness::new().window(600.0, 200.0);
+        h.mount(|| {
+            pebbles_widgets::wrap(vec![pebbles_core::IntoWidget::into_widget(pebbles_widgets::chip("Chip"))])
+        });
+        h.draw();
+        let id = h.find::<pebbles_render::RenderDecoratedBox>().expect("the chip");
+        assert!(h.size_of(id).width < 120.0, "{look:?}: {:?}", h.size_of(id));
+    }
+    set_design(DesignLanguage::Default);
+}

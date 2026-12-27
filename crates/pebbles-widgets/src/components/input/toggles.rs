@@ -161,6 +161,12 @@ pub struct Checkbox {
     on_tap: Option<Callback>,
 }
 
+/// A checkbox's corners: the theme's, but never so round that it reads as a radio button.
+fn checkbox_radius() -> f64 {
+    let own = theme().radius_sm();
+    if theme().design == crate::DesignLanguage::Material { own.min(2.0) } else { own.min(5.0) }
+}
+
 /// Create a [`Checkbox`].
 pub fn checkbox(value: bool) -> Checkbox {
     Checkbox { value, ..Default::default() }
@@ -252,7 +258,7 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     let mut border = mix(c.border, accent, t as f32);
     border = mix(border, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
 
-    let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius_sm()));
+    let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(checkbox_radius()));
     deco = deco.border(Border::new(border, 1.5));
     let mut box_ = Container::new()
         .decoration(deco)
@@ -264,7 +270,7 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
         // A foreground ring never moves the content (PB2).
         box_ = box_.foreground_decoration(
             BoxDecoration::new()
-                .radius(BorderRadius::all(theme().radius_sm()))
+                .radius(BorderRadius::all(checkbox_radius()))
                 .border(Border::new(c.ring, 2.0)),
         );
     }

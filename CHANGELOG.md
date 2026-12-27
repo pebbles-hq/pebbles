@@ -35,6 +35,7 @@ All notable changes to Pebbles are documented here. The format follows
 ### Fixed
 - `paragraph_style` dropped overline, decoration style, colour and thickness, word spacing, font
   features and variations, and the strut.
+- A checkbox was round under Material, like a radio button. A chip filled the row it stood in.
 - A gradient with two colours right at its start or end lost the outer one (it is what is drawn past
   the end).
 

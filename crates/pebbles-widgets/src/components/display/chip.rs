@@ -149,8 +149,7 @@ fn render_chip(p: &Chip) -> AnyWidget {
     let mut base = style()
         .radius_all(th.pill())
         .padding(pebbles_foundation::EdgeInsets::symmetric(m.padding_x, 0.0))
-        .height(m.height)
-        .align(pebbles_foundation::Alignment::CENTER_LEFT);
+        .height(m.height);
     let isz = (m.icon - 2.0).max(8.0);
     if let Some(bg) = bg {
         base = base.background(bg);
@@ -188,6 +187,8 @@ fn render_chip(p: &Chip) -> AnyWidget {
             .main_axis_size(pebbles_foundation::MainAxisSize::Min)
             .into_widget();
     }
+    // As wide as its content, wherever it stands (a plain alignment would fill the row).
+    let body = crate::widgets::Align::new(pebbles_foundation::Alignment::CENTER_LEFT, body).width_factor(1.0);
     let mut pill = styled(body, base.merge(p.style.clone().unwrap_or_default())).into_widget();
     // Focus ring: a foreground decoration, so focus never moves the label (PB2).
     if focused {
