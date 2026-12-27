@@ -96,6 +96,9 @@ pub struct RenderTextField {
     pub obscure: Option<char>,
     /// Whether newlines stack (textarea) vs. a single line.
     pub multiline: bool,
+    /// Take the width of the text (and its caret) instead of the room there is, so that a parent can centre a
+    /// one-line field's text or put it at the end.
+    pub hug: bool,
     /// Stable id for publishing the layout to [`crate::text_edit`].
     pub field_id: u64,
     pub style: TextFieldStyle,
@@ -123,6 +126,7 @@ impl RenderTextField {
             caret_visible: true,
             obscure: None,
             multiline: false,
+            hug: false,
             field_id: 0,
             style,
             cached: None,
@@ -306,8 +310,12 @@ impl RenderObject for RenderTextField {
 
         self.line_px = (self.style.font_size as f64) * (self.style.line_height as f64);
         let height = (layout.height() as f64).max(self.line_px);
-        let width =
-            if constraints.has_bounded_width() { constraints.max_width } else { f64::from(layout.width()) };
+        let own = f64::from(layout.width());
+        let width = match (constraints.has_bounded_width(), self.hug && !self.multiline) {
+            (true, true) => (own + self.style.caret_width).min(constraints.max_width),
+            (true, false) => constraints.max_width,
+            (false, _) => own,
+        };
         // Publish for hit-testing / motion — but only real (unobscured) text, and not
         // while composing (the published layout would include the transient preedit).
         if self.obscure.is_none() && self.preedit.is_empty() && !self.text.is_empty() {

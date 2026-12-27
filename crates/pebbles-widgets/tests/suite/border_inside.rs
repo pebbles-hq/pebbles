@@ -3,7 +3,7 @@
 //! lands on the clicked character.
 
 use pebbles_core::{IntoWidget, KeyInput};
-use pebbles_foundation::{Alignment, EdgeInsets, Offset, Rect, palette};
+use pebbles_foundation::{Alignment, EdgeInsets, Offset, Rect, TextAlign, palette};
 use pebbles_render::{Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, RenderDecoratedBox};
 use pebbles_testing::{Harness, scene_op_bounds};
 use pebbles_widgets::{ButtonVariant, align, button, container, text_field};
@@ -101,6 +101,50 @@ fn a_caret_click_lands_on_the_clicked_character() {
     h.draw();
     let value = h.semantics_tree().into_iter().find_map(|n| n.props.value);
     assert_eq!(value.as_deref(), Some("mXm"), "the click landed after the first character");
+}
+
+/// `text_align` (Flutter's `textAlign`): the text stands in the middle or at the end, and a press still finds its letter.
+#[test]
+fn a_fields_text_stands_where_text_align_says() {
+    for (to, bare) in [
+        (TextAlign::Start, false),
+        (TextAlign::Center, false),
+        (TextAlign::End, false),
+        (TextAlign::Center, true),
+        (TextAlign::Right, true),
+    ] {
+        let mut h = Harness::new().window(300.0, 200.0);
+        let field = text_field().value("mm").text_align(to).bare(bare).width(200.0);
+        h.mount_widget(align(Alignment::TOP_LEFT, field.into_widget()));
+        let scene = h.draw();
+        let g = scene_op_bounds(&scene).into_iter().find(|o| o.kind == "glyphs").expect("the value's glyphs");
+        let adv = g.rect.width();
+        let (from, end) = (g.rect.x0, g.rect.x0 + 2.0 * adv);
+        let room = if bare { 0.0 } else { 11.0 };
+        match to {
+            TextAlign::Start => assert!((from - room).abs() < 1.5, "{to:?} {bare}: {from}"),
+            TextAlign::Center => {
+                assert!(((from + end) / 2.0 - 100.0).abs() < 1.5, "{to:?} {bare}: {from}..{end}")
+            }
+            _ => assert!((end - (200.0 - room)).abs() < 2.5, "{to:?} {bare}: {end}"),
+        }
+        h.click(Offset::new(from + 1.5 * adv - 0.5, if bare { 8.0 } else { 18.0 }));
+        h.draw();
+        h.key(KeyInput::Insert("X".to_string()));
+        h.draw();
+        let value = h.semantics_tree().into_iter().find_map(|n| n.props.value);
+        assert_eq!(
+            value.as_deref(),
+            Some("mXm"),
+            "{to:?} {bare}: the click landed after the first character"
+        );
+        // Right of the text is still the field: the caret goes to the end.
+        h.click(Offset::new(196.0, if bare { 8.0 } else { 18.0 }));
+        h.key(KeyInput::Insert("Y".to_string()));
+        h.draw();
+        let value = h.semantics_tree().into_iter().find_map(|n| n.props.value);
+        assert_eq!(value.as_deref(), Some("mXmY"), "{to:?} {bare}");
+    }
 }
 
 /// A dashed or dotted border stays inside the box and takes the room a solid one takes.
