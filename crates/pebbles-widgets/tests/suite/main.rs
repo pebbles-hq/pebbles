@@ -11,6 +11,7 @@ mod animated_container;
 mod border_inside;
 mod breadcrumb;
 mod button;
+mod button_style;
 mod calendar;
 mod canvas;
 mod caret;

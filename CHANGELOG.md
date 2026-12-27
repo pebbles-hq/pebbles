@@ -19,6 +19,11 @@ All notable changes to Pebbles are documented here. The format follows
   radial one, `focal`. The variants of `Gradient` have new fields; its constructors are unchanged.
 - `BorderSide` has `stroke_align` (inside, centre, outside) and `style` (none, solid);
   `BorderRadius` has `circular`, `only`, `vertical` and `horizontal`.
+- `ButtonStyle` with Flutter's settings for `button`, `icon_button` and `fab` through `.style(..)`:
+  text style, background, foreground, overlay, shadow colour, elevation, padding, least / fixed /
+  greatest size, icon colour and size, side, shape, cursor, alignment and duration. Each takes a
+  plain value or one per state: `WidgetStateProperty::all(v).when(WidgetState::Hovered, w)`.
+- `BorderSide::lerp`.
 - `BoxDecoration::elevation` and `BoxShadow::elevation`: Material's shadows, 0 to 24.
 
 ### Fixed

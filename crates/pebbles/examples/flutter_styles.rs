@@ -130,8 +130,47 @@ fn boxes() -> AnyWidget {
     .into_widget()
 }
 
+/// `ButtonStyle`: a plain value, or one per state. Hover and press them in the window.
+fn buttons() -> AnyWidget {
+    let blue = Color::from_rgb8(37, 99, 235);
+    let raised = ButtonStyle::new()
+        .background_color(
+            WidgetStateProperty::all(blue).when(WidgetState::Disabled, Color::from_rgb8(203, 213, 225)),
+        )
+        .foreground_color(
+            WidgetStateProperty::all(Color::WHITE)
+                .when(WidgetState::Disabled, Color::from_rgb8(100, 116, 139)),
+        )
+        .elevation(
+            WidgetStateProperty::all(2.0).when(WidgetState::Hovered, 8.0).when(WidgetState::Pressed, 1.0),
+        )
+        .padding(EdgeInsets::symmetric(24.0, 14.0))
+        .shape(OutlinedBorder::Stadium)
+        .text_style(TextStyle::new().font_weight(FontWeight::BOLD).letter_spacing(0.5));
+    let outlined = ButtonStyle::new()
+        .background_color(Color::WHITE)
+        .foreground_color(blue)
+        .overlay_color(WidgetStateProperty::new().when(WidgetState::Hovered, blue.with_alpha(0.1)))
+        .side(
+            WidgetStateProperty::all(BorderSide::new(blue, 1.0))
+                .when(WidgetState::Hovered, BorderSide::new(blue, 2.0)),
+        )
+        .fixed_size(Size::new(130.0, 44.0))
+        .shape(OutlinedBorder::rounded(4.0));
+    let round = raised.clone().fixed_size(Size::new(44.0, 44.0)).shape(OutlinedBorder::Circle);
+    row(children![
+        button("Raised").style(raised.clone()).on_pressed(|| {}),
+        button("Off").style(raised).disabled(true),
+        button("Outlined").leading(tabler::CHECK).style(outlined).on_pressed(|| {}),
+        icon_button(tabler::PLUS).label("Add").style(round.padding(EdgeInsets::all(0.0))).on_pressed(|| {}),
+    ])
+    .main_axis_size(MainAxisSize::Min)
+    .spacing(18.0)
+    .into_widget()
+}
+
 fn app() -> AnyWidget {
-    let both = column(children![text_styles(), boxes()])
+    let both = column(children![text_styles(), boxes(), buttons()])
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .main_axis_size(MainAxisSize::Min)
         .spacing(28.0);
@@ -141,13 +180,13 @@ fn app() -> AnyWidget {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let background = theme().colors.background;
     if let Some(out) = std::env::args().nth(1) {
-        let png = pebbles::shell::capture::capture_png(component(app).into_widget(), 580, 680, background)?;
+        let png = pebbles::shell::capture::capture_png(component(app).into_widget(), 580, 750, background)?;
         std::fs::write(out, png)?;
         return Ok(());
     }
     App::new(component(app))
         .title("Pebbles: styles as in Flutter")
-        .size(580, 680)
+        .size(580, 750)
         .background(background)
         .run()
 }
