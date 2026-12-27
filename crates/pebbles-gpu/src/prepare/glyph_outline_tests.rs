@@ -177,3 +177,19 @@ fn outlines_used_this_frame_survive() {
     let _ = src.cached(&f, glyph('A'), 8.0, &[]);
     assert_eq!(src.extracted, before, "the entry used in frame 1 survived");
 }
+
+/// A line along the edge of a glyph reaches half its width past the outline on every side, and is cached
+/// beside the outline.
+#[test]
+fn a_line_along_the_edge_is_half_outside() {
+    use kurbo::Shape;
+    let mut src = OutlineSource::default();
+    let f = font();
+    let fill = src.cached(&f, glyph('H'), 40.0, &[]).expect("an outline").bounding_box();
+    let line = src.cached_line(&f, glyph('H'), 40.0, &[], 4.0).expect("a line").bounding_box();
+    let near = |a: f64, b: f64| (a - b).abs() < 0.1;
+    assert!(near(line.x0, fill.x0 - 2.0) && near(line.x1, fill.x1 + 2.0), "{line:?} round {fill:?}");
+    assert!(near(line.y0, fill.y0 - 2.0) && near(line.y1, fill.y1 + 2.0), "{line:?} round {fill:?}");
+    let _ = src.cached_line(&f, glyph('H'), 40.0, &[], 4.0);
+    assert_eq!((src.extracted, src.census()), (2, 2));
+}

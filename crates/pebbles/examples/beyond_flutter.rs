@@ -1,11 +1,11 @@
 //! What a box can have in Pebbles that Flutter's `BoxDecoration` doesn't: a shadow that falls into it, and a border in
-//! a gradient, and text in a gradient. Dashed, dotted and double lines are in `border_styles`.
+//! a gradient, and text in a gradient and with a line round it. Dashed, dotted and double lines are in `border_styles`.
 //!
 //! `cargo run -p pebbles --example beyond_flutter` opens a window; with a file name it writes a picture instead.
 
 use pebbles::prelude::*;
 
-const SIZE: (u32, u32) = (820, 480);
+const SIZE: (u32, u32) = (820, 540);
 
 fn page() -> AnyWidget {
     let (blue, pink) = (Color::from_rgb8(37, 99, 235), Color::from_rgb8(219, 39, 119));
@@ -70,14 +70,29 @@ fn page() -> AnyWidget {
             )
             .into_widget(),
     ];
-    let line = |(i, w): (usize, AnyWidget)| {
-        Positioned::new(container().width(150.0).child(w))
-            .left(30.0 + i as f64 * 158.0)
-            .top(330.0)
-            .into_widget()
+    // A line round the letters: over them, under them, alone, with a gradient, one word.
+    let huge = |t: &str| text(t).size(40.0).weight(800.0);
+    let lined = [
+        huge("Over").color(pink).stroke(TextStroke::new(2.0, blue)).into_widget(),
+        huge("Under").color(pink).stroke(TextStroke::new(6.0, blue).behind()).into_widget(),
+        huge("Alone").color(Color::TRANSPARENT).stroke(TextStroke::new(1.5, blue)).into_widget(),
+        huge("Fade").gradient(fade()).stroke(TextStroke::new(5.0, dark(255)).behind()).into_widget(),
+        text_rich(vec![span("a "), span("word").stroke(TextStroke::new(1.0, pink))])
+            .size(34.0)
+            .weight(700.0)
+            .into_widget(),
+    ];
+    let line = |top: f64| {
+        move |(i, w): (usize, AnyWidget)| {
+            Positioned::new(container().width(150.0).child(w))
+                .left(30.0 + i as f64 * 158.0)
+                .top(top)
+                .into_widget()
+        }
     };
     let mut all: Vec<AnyWidget> = boxes.into_iter().enumerate().map(place).collect();
-    all.extend(words.into_iter().enumerate().map(line));
+    all.extend(words.into_iter().enumerate().map(line(330.0)));
+    all.extend(lined.into_iter().enumerate().map(line(430.0)));
     stack(all).into_widget()
 }
 

@@ -250,6 +250,7 @@ fn same_pixels(a: &Op, b: &Op) -> bool {
                 transform: t0,
                 glyph_transform: g0,
                 style: s0,
+                stroke: w0,
                 glyphs: l0,
                 ..
             },
@@ -261,6 +262,7 @@ fn same_pixels(a: &Op, b: &Op) -> bool {
                 transform: t1,
                 glyph_transform: g1,
                 style: s1,
+                stroke: w1,
                 glyphs: l1,
                 ..
             },
@@ -269,6 +271,7 @@ fn same_pixels(a: &Op, b: &Op) -> bool {
                 && t0 == t1
                 && g0 == g1
                 && s0 == s1
+                && w0 == w1
                 && b0 == b1
                 && c0 == c1
                 && f0 == f1
@@ -310,8 +313,8 @@ fn op_bounds(op: &Op, m: Affine) -> Option<Rect> {
             let reach = 3.0 * f64::from(sigma.abs()) * t.as_coeffs()[0].hypot(t.as_coeffs()[1]).max(1.0);
             device_bounds(shape, t, None).inflate(reach, reach)
         }
-        Op::Glyphs { font_size, transform, glyph_transform, glyphs, .. } => {
-            glyph_bounds(*font_size, 0.0, m * *transform, *glyph_transform, glyphs)?
+        Op::Glyphs { font_size, transform, glyph_transform, stroke, glyphs, .. } => {
+            glyph_bounds(*font_size + stroke, 0.0, m * *transform, *glyph_transform, glyphs)?
         }
         Op::BlurredGlyphs { font_size, transform, glyph_transform, glyphs, sigma, .. } => {
             glyph_bounds(*font_size, *sigma, m * *transform, *glyph_transform, glyphs)?

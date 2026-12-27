@@ -94,6 +94,29 @@ pub struct TextShadow {
     pub color: Color,
 }
 
+/// A line round the edge of the letters (CSS `-webkit-text-stroke`; in Flutter a `foreground` paint of
+/// `PaintingStyle.stroke`). Half of it lies inside the letters; the text's size does not change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextStroke {
+    /// Logical px.
+    pub width: f32,
+    pub color: Color,
+    /// Under the letters, so only its outer half shows and thin letters stay whole (CSS `paint-order: stroke`).
+    pub behind: bool,
+}
+
+impl TextStroke {
+    /// A line `width` px wide over the edge of the letters.
+    pub fn new(width: f32, color: Color) -> Self {
+        TextStroke { width, color, behind: false }
+    }
+    /// The line under the letters.
+    pub fn behind(mut self) -> Self {
+        self.behind = true;
+        self
+    }
+}
+
 /// A minimum (or forced) line box for every line of a paragraph (Flutter `StrutStyle`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StrutStyle {
@@ -135,6 +158,8 @@ pub struct ParagraphStyle {
     pub background: Option<Color>,
     /// The letters and their lines in a gradient over the paragraph's box, in place of `color` (CSS `background-clip: text`).
     pub gradient: Option<Gradient>,
+    /// A line round the letters.
+    pub stroke: Option<TextStroke>,
     /// How underline / overline / strikethrough lines are drawn.
     pub decoration_style: TextDecorationStyle,
     /// Decoration color (`None` = the text color).
@@ -179,6 +204,7 @@ impl Default for ParagraphStyle {
             shadows: Vec::new(),
             background: None,
             gradient: None,
+            stroke: None,
             decoration_style: TextDecorationStyle::Solid,
             decoration_color: None,
             decoration_thickness: 1.0,
@@ -230,6 +256,8 @@ pub struct TextSpanStyle {
     pub background: Option<Color>,
     /// The range's letters in a gradient over the box around the range. A range with a `color` has no part in the paragraph's gradient.
     pub gradient: Option<Gradient>,
+    /// A line round the range's letters.
+    pub stroke: Option<TextStroke>,
     /// Font family override (e.g. the monospace family for inline code).
     pub family: Option<String>,
     /// Absolute font-size override (px).
@@ -270,6 +298,7 @@ impl TextSpanStyle {
             shadows: Vec::new(),
             background: None,
             gradient: None,
+            stroke: None,
             family: None,
             size: None,
             word_spacing: None,

@@ -251,12 +251,13 @@ pub(crate) fn scan_colr_atlas(
                 brush,
                 transform,
                 glyph_transform,
+                stroke,
                 glyphs,
                 ..
             } => {
                 let xf = outer * *transform;
                 let peniko::Brush::Solid(base) = brush else { continue };
-                if !xf.is_finite() || !colr.font_has_colr(font) {
+                if *stroke > 0.0 || !xf.is_finite() || !colr.font_has_colr(font) {
                     continue;
                 }
                 if !matches!(
@@ -1032,7 +1033,7 @@ impl Walk<'_> {
                     self.plan.stats.lcd_gray_outline += 1;
                 }
                 let (g, c) = (run.glyph_transform, run.coords);
-                self.draw_glyph_outlines(run.font, run.font_size, c, run.color, run.xf, g, glyphs, idx);
+                self.draw_glyph_outlines(run.font, run.font_size, c, run.color, run.xf, g, 0.0, glyphs, idx);
             }
             glyph_outline::GlyphRoute::Skip => {}
         }
@@ -1344,6 +1345,7 @@ impl Walk<'_> {
                     brush,
                     transform,
                     glyph_transform,
+                    stroke,
                     glyphs,
                     ..
                 } => {
@@ -1393,8 +1395,8 @@ impl Walk<'_> {
                         xf,
                         glyph_transform: *glyph_transform,
                     };
-                    if self.paint.is_some() {
-                        // Gradient text is drawn from outlines (§5.6), never atlas bitmaps.
+                    if self.paint.is_some() || *stroke > 0.0 {
+                        // Gradient text and lines round letters are drawn from outlines (§5.6), never atlas bitmaps.
                         let (g, c) = (run.glyph_transform, run.coords);
                         self.draw_glyph_outlines(
                             run.font,
@@ -1403,6 +1405,7 @@ impl Walk<'_> {
                             run.color,
                             run.xf,
                             g,
+                            stroke.max(0.0),
                             glyphs,
                             idx,
                         );

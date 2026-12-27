@@ -3,8 +3,8 @@
 
 use pebbles_core::{IntoWidget, Ui, component};
 use pebbles_foundation::{Size, palette};
-use pebbles_render::{RenderParagraph, TextEnv, TextStyle};
-use pebbles_widgets::{View, default_text_style, text};
+use pebbles_render::{RenderParagraph, TextEnv, TextStroke, TextStyle};
+use pebbles_widgets::{Text, View, default_text_style, text};
 
 /// Mount `root` and return the (single) resolved paragraph style.
 fn paragraph_style(root: fn() -> pebbles_core::AnyWidget) -> pebbles_render::ParagraphStyle {
@@ -123,6 +123,19 @@ fn rich_text_inherits_unset_properties_and_keeps_explicit_ones() {
 
 fn fade() -> pebbles_render::Gradient {
     pebbles_render::Gradient::horizontal([palette::RED, palette::BLUE])
+}
+
+/// A line round the letters is inherited, and a text's own one wins.
+#[test]
+fn a_line_round_the_letters_is_inherited() {
+    fn thin() -> TextStroke {
+        TextStroke::new(1.0, palette::RED)
+    }
+    fn under(t: Text) -> pebbles_core::AnyWidget {
+        default_text_style(t).text_style(&TextStyle::new().stroke(thin())).into_widget()
+    }
+    assert_eq!(paragraph_style(|| under(text("hi"))).stroke, Some(thin()));
+    assert_eq!(paragraph_style(|| under(text("hi").stroke(thin().behind()))).stroke, Some(thin().behind()));
 }
 
 /// A gradient is inherited like a colour, and a text with a colour of its own is that colour.

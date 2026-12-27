@@ -65,7 +65,7 @@ pub mod prelude {
         BoxDecoration, BoxShadow, BoxShape, Cursor, DecorationImage, FontFeature, FontStyle, FontVariation,
         FontWeight, Gradient, IconData, IconKind, IconPrim, Image, ImageFit, ImageRepeat, PointerButton,
         PointerEvent, RefreshState, ScrollPhysics, StackFit, TextDecoration, TextDecorationStyle, TextShadow,
-        TextStyle, TileMode, image_from_rgba8, set_icon_override, tabler,
+        TextStroke, TextStyle, TileMode, image_from_rgba8, set_icon_override, tabler,
     };
 
     // runtime (pebbles-core): reactivity (SolidJS-style) + function components + focus

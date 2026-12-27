@@ -66,7 +66,8 @@ pub use objects::{
     RenderTransform, RenderView, RenderWrap, ScrollEvent, ScrollHandle, ScrollMetrics, ScrollNotification,
     ScrollPhysics, ScrollUnit, ScrollbarPolicy, ScrollbarStyle, SemanticsNode, SemanticsProps, SemanticsRole,
     SizeFn, StackFit, StackParentData, StrutStyle, TableColumnWidth, TapCallback, TextDecoration,
-    TextDecorationStyle, TextFieldStyle, TextShadow, TextSpanStyle, TextStyle, set_icon_override, tabler,
+    TextDecorationStyle, TextFieldStyle, TextShadow, TextSpanStyle, TextStroke, TextStyle, set_icon_override,
+    tabler,
 };
 pub use text::{SystemFonts, TextCensus, TextEnv, TextLayout, measure_text, monospace_cell};
 pub use tree::{IntrinsicCx, LayoutCx, PaintCx, RenderId, RenderNode, RenderTree};

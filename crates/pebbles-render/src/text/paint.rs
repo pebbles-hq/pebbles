@@ -33,6 +33,8 @@ pub(crate) struct TextPaint {
     pub(crate) gradient: Option<(Gradient, Rect)>,
     /// The decoration lines have a colour of their own, so they aren't part of the gradient.
     pub(crate) own_decoration: bool,
+    /// The line round the letters.
+    pub(crate) stroke: Option<crate::objects::TextStroke>,
 }
 
 impl TextPaint {
@@ -47,6 +49,7 @@ impl TextPaint {
             variations: Vec::new(),
             gradient: None,
             own_decoration: false,
+            stroke: None,
         }
     }
 
@@ -61,6 +64,7 @@ impl TextPaint {
             variations: style.font_variations.clone(),
             gradient: None,
             own_decoration: style.decoration_color.is_some(),
+            stroke: style.stroke,
         }
     }
 
@@ -86,6 +90,7 @@ impl TextPaint {
             },
             gradient: None,
             own_decoration: span.decoration_color.is_some() || self.own_decoration,
+            stroke: span.stroke.or(self.stroke),
         }
     }
 }
@@ -146,6 +151,54 @@ pub(crate) fn paint_into(
         scene.pop_layer();
         scene.pop_layer();
     }
+    if brushes.iter().any(|b| b.stroke.is_some_and(|s| !s.behind)) {
+        let at = Affine::translate((origin.x, origin.y));
+        for line in visible_lines(layout, visible, origin) {
+            let runs = line_runs(text, visible, line, origin, brushes, layout.line_text(line));
+            paint_strokes(scene, &runs, brushes, at, false);
+        }
+    }
+}
+
+/// The lines of `layout` at `origin` that touch `visible`, without the placeholder's.
+fn visible_lines(
+    layout: &TextLayout,
+    visible: Rect,
+    origin: Offset,
+) -> impl Iterator<Item = &super::layout::VisualLine> {
+    let top = move |l: &super::layout::VisualLine| origin.y + f64::from(l.top);
+    layout
+        .lines
+        .iter()
+        .skip_while(move |l| top(l) + f64::from(l.height) < visible.y0)
+        .take_while(move |l| top(l) <= visible.y1)
+        .filter(|l| l.from_elided || !layout.shaped.paras[l.para].placeholder)
+}
+
+/// The lines round the letters of `runs`: those under the letters, or those over them.
+fn paint_strokes(
+    scene: &mut Painter<'_>,
+    runs: &[Run],
+    brushes: &[TextPaint],
+    transform: Affine,
+    behind: bool,
+) {
+    for run in runs {
+        let paint = brushes.get(run.metadata).or(brushes.first());
+        let Some(s) = paint.and_then(|p| p.stroke).filter(|s| s.behind == behind && s.width > 0.0) else {
+            continue;
+        };
+        scene.stroke_glyphs(
+            &run.face.font,
+            run.size,
+            &run.face.coords,
+            &Brush::Solid(s.color),
+            transform,
+            run.glyph_transform,
+            s.width,
+            run.glyphs.iter().copied(),
+        );
+    }
 }
 
 /// The glyphs and lines whose slot has the gradient `pass`; `None`: those in a plain colour, and every shadow.
@@ -160,17 +213,7 @@ fn paint_pass(
 ) {
     let transform = Affine::translate((origin.x, origin.y));
     let slot = |metadata: usize| brushes.get(metadata).or(brushes.first());
-    for line in &layout.lines {
-        let top = origin.y + f64::from(line.top);
-        if top + f64::from(line.height) < visible.y0 {
-            continue;
-        }
-        if top > visible.y1 {
-            break;
-        }
-        if !line.from_elided && layout.shaped.paras[line.para].placeholder {
-            continue;
-        }
+    for line in visible_lines(layout, visible, origin) {
         let runs = line_runs(text, visible, line, origin, brushes, layout.line_text(line));
         // Shadows first, in list order, under every glyph of the line (decorations get none).
         for run in runs.iter().filter(|_| pass.is_none()) {
@@ -203,6 +246,9 @@ fn paint_pass(
                     );
                 }
             }
+        }
+        if pass.is_none() {
+            paint_strokes(scene, &runs, brushes, transform, true);
         }
         for run in runs {
             if slot(run.metadata).and_then(|p| p.gradient.as_ref()) != pass {
@@ -722,6 +768,9 @@ mod tests {
             .ops()
             .iter()
             .filter_map(|op| match op {
+                Op::Glyphs { brush, glyphs, stroke, .. } if *stroke > 0.0 => {
+                    Some(format!("{} glyphs {} line {stroke}", glyphs.len(), kind(brush)))
+                }
                 Op::Glyphs { brush, glyphs, .. } => Some(format!("{} glyphs {}", glyphs.len(), kind(brush))),
                 Op::Fill { brush, .. } => Some(format!("fill {}", kind(brush))),
                 Op::PushLayer { .. } => Some("push".into()),
@@ -733,6 +782,33 @@ mod tests {
 
     fn fade() -> Gradient {
         Gradient::horizontal([pebbles_foundation::palette::RED, pebbles_foundation::palette::BLUE])
+    }
+
+    #[test]
+    fn a_line_round_the_letters_lies_over_or_under_them() {
+        let red = pebbles_foundation::palette::RED;
+        let para =
+            |stroke, gradient| ParagraphStyle { stroke: Some(stroke), gradient, ..style("Inter", 16.0) };
+        let over = crate::objects::TextStroke::new(2.0, red);
+        assert_eq!(
+            paragraph_ops("ab", para(over, None), vec![]),
+            ["2 glyphs black", "2 glyphs colour line 2"]
+        );
+        assert_eq!(
+            paragraph_ops("ab", para(over.behind(), None), vec![]),
+            ["2 glyphs colour line 2", "2 glyphs black"]
+        );
+        assert_eq!(
+            paragraph_ops("ab", para(over, Some(fade())), vec![]),
+            ["push", "2 glyphs black", "push", "fill gradient", "pop", "pop", "2 glyphs colour line 2"]
+        );
+        // One range only.
+        let mut span = TextSpanStyle::new(0..1);
+        span.stroke = Some(over);
+        assert_eq!(
+            paragraph_ops("ab", style("Inter", 16.0), vec![span]),
+            ["1 glyphs black", "1 glyphs black", "1 glyphs colour line 2"]
+        );
     }
 
     #[test]

@@ -363,6 +363,8 @@ pub enum Op {
         transform: Affine,
         glyph_transform: Option<Affine>,
         style: Fill,
+        /// 0: the glyphs filled; else only a line this wide (local px) along their edges.
+        stroke: f32,
         glyphs: Vec<Glyph>,
     },
     /// A retained fragment appended under `transform`; `ops` is SHARED with the source
