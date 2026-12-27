@@ -132,7 +132,9 @@ fn render_chip(p: &Chip) -> AnyWidget {
         if p.selected {
             (Some(c.secondary), c.secondary_foreground, false)
         } else {
-            (Some(c.background), c.muted_foreground, true)
+            // On a fill of its own the quiet label would be lost.
+            let own = p.style.as_ref().is_some_and(|s| s.background.is_some());
+            (Some(c.background), if own { c.secondary_foreground } else { c.muted_foreground }, true)
         }
     } else if p.disabled {
         (Some(c.muted), c.muted_foreground, false)

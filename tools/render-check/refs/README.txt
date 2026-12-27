@@ -26,3 +26,7 @@ Every case passed the golden model, or (widget/screen/stress self-golden cases) 
 and was deterministic. Review each image (REVIEW.md lists them all by case name) and target/render-check/<platform>/report.md before
 relying on it. Regenerate only via a dedicated PR (05 §9.4) — never together with renderer
 changes, never on a hardware GPU.
+
+2026-12-27: 160 refs regenerated on the same lavapipe stack: every `_material` picture (Material 3's
+  shapes), chips (they hug their label), and boxes with a square-cornered border (the corner pixel is
+  square now; at most 4 px per picture). Every other picture was unchanged; both CI steps pass locally.
