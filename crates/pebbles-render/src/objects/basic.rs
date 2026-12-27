@@ -99,11 +99,11 @@ impl RenderObject for RenderPadding {
 
     fn intrinsic(&self, cx: &mut IntrinsicCx<'_>, axis: Axis, cross_extent: f64) -> Option<f64> {
         // The child's intrinsic extent plus the insets; the cross extent the child
-        // is asked about shrinks by the insets on that axis.
+        // is asked about shrinks by the insets on the other axis.
         let insets = self.insets;
         let (add, deflate_cross) = match axis {
-            Axis::Horizontal => (insets.horizontal(), insets.horizontal()),
-            Axis::Vertical => (insets.vertical(), insets.vertical()),
+            Axis::Horizontal => (insets.horizontal(), insets.vertical()),
+            Axis::Vertical => (insets.vertical(), insets.horizontal()),
         };
         let cross =
             if cross_extent.is_finite() { (cross_extent - deflate_cross).max(0.0) } else { cross_extent };

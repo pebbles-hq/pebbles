@@ -403,6 +403,22 @@ impl Ui {
         out
     }
 
+    /// The label of the `Semantics` widget around `el` that describes the same render node, if any: a list without a
+    /// name of its own takes the name of the group it fills (Flutter merges the two as well).
+    fn label_around(&self, el: ElementId) -> Option<String> {
+        let mut at = self.elements[el].parent?;
+        while self.elements[at].render_id.is_none() {
+            if let Some(pd) = self.elements[at].widget.as_parent_data()
+                && let Ok(props) = pd.parent_data().downcast::<pebbles_render::SemanticsProps>()
+                && !props.label.is_empty()
+            {
+                return Some(props.label);
+            }
+            at = self.elements[at].parent?;
+        }
+        None
+    }
+
     /// Walk the element tree; for each `ParentData` element, attach its parent data
     /// to its nearest render descendant — the render node that is a direct child of
     /// the enclosing flex/stack, where that container reads it during layout.
@@ -416,7 +432,14 @@ impl Ui {
                 // A `Semantics` widget rides the same parent-data channel but routes to
                 // the node's accessibility slot instead of its layout parent-data.
                 match data.downcast::<pebbles_render::SemanticsProps>() {
-                    Ok(props) => self.render.set_semantics(rid, *props),
+                    Ok(mut props) => {
+                        if props.label.is_empty()
+                            && let Some(label) = self.label_around(el)
+                        {
+                            props.label = label;
+                        }
+                        self.render.set_semantics(rid, *props);
+                    }
                     Err(data) => self.render.set_parent_data(rid, data),
                 }
             }

@@ -171,6 +171,25 @@ fn list_view_reports_a_list_of_listitems() {
     assert!(items.iter().any(|n| n.props.label == "Item 0"), "tile title is the ListItem label");
 }
 
+fn named_list() -> impl IntoWidget {
+    semantics(
+        SemanticsRole::Group,
+        "Cards",
+        ListView::builder(100, 20.0, |i| text(format!("row {i}")).into_widget()),
+    )
+}
+
+/// A list has no name of its own; the group it fills gives it one (it used to erase the group's instead).
+#[test]
+fn a_list_takes_the_name_of_the_group_it_fills() {
+    let mut h = pebbles_testing::Harness::new().window(200.0, 200.0);
+    h.mount(named_list);
+    h.draw();
+    let named: Vec<_> = h.semantics_tree().into_iter().filter(|n| n.props.label == "Cards").collect();
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].props.role, SemanticsRole::List);
+}
+
 fn locked_button() -> impl IntoWidget {
     button("Locked").disabled(true)
 }
