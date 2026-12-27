@@ -24,6 +24,12 @@ All notable changes to Pebbles are documented here. The format follows
   notched, or anything between (`Superellipse`), as CSS `corner-shape` draws them. The fill, picture, gradient, line (solid,
   dashed, double) and the shadows out of and into the box follow; an animation runs through the shapes between two of them.
   Flutter has two of these as borders of their own. Example: `corner_shapes`.
+- `BoxDecoration::outline`: a line around the box that keeps a distance from it, takes no room and lies over everything of the
+  box, as a focus ring does (CSS `outline` with `outline-offset`). Its corners follow the box's; solid, dashed, dotted, double.
+- Sides with a colour, width and line of their own follow round corners and meet on a slant, as in CSS. Before, they were four
+  straight lines that ran past the corners; Flutter paints no such border.
+- `BoxDecoration::background`: more colours, gradients and pictures over the fill, each with a blend mode.
+  Example of the three: `outlines_and_sides`.
 - `BorderSide` has `stroke_align` (inside, centre, outside) and `style`;
   `BorderRadius` has `circular`, `only`, `vertical` and `horizontal`.
 - `ButtonStyle` with Flutter's settings for `button`, `icon_button` and `fab` through `.style(..)`:

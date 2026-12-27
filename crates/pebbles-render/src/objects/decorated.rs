@@ -8,8 +8,8 @@ use peniko::{Extend, Fill};
 use crate::constraints::BoxConstraints;
 use crate::corner::{CornerShape, ShapedRect};
 use crate::decoration::{
-    BlendMode, Border, BorderSide, BorderStyle, BoxDecoration, BoxShape, DecorationImage, Gradient,
-    GradientPaint, ImageRepeat, TileMode,
+    BackgroundPaint, BlendMode, Border, BorderSide, BorderStyle, BoxDecoration, BoxShape, DecorationImage,
+    Gradient, GradientPaint, ImageRepeat, TileMode,
 };
 use crate::object::RenderObject;
 use crate::paint::display_list::BlurStyle;
@@ -31,7 +31,7 @@ impl RenderDecoratedBox {
 
 impl RenderObject for RenderDecoratedBox {
     fn paint_bounds(&self, size: Size) -> Rect {
-        // Drop shadows (and borders aligned outside) draw OUTSIDE the layout rect — grow the culling bounds by
+        // Drop shadows (and outlines, and borders aligned outside) draw OUTSIDE the layout rect — grow the culling bounds by
         // each shadow's worst-case reach (offset + spread + blur falloff), or a
         // just-offscreen card's shadow would pop instead of bleeding into view.
         let mut r = Rect::from_origin_size((0.0, 0.0), size);
@@ -44,6 +44,8 @@ impl RenderObject for RenderDecoratedBox {
                     size.height + b.bottom.outset(),
                 ));
             }
+            let ring = d.outline_reach();
+            r = r.union(Rect::new(-ring, -ring, size.width + ring, size.height + ring));
             for s in d.shadows.iter().filter(|s| !s.inset) {
                 let grow = s.spread.max(0.0) + 3.0 * s.blur_sigma();
                 r = r.union(Rect::new(
@@ -158,6 +160,11 @@ impl RenderObject for RenderDecoratedBox {
             fill_surface(cx, rect, size, fg_path, fg);
             inner_shadows(cx, fg_path, fg);
             border_surface(cx, rect, fg_path, fg);
+        }
+
+        // 6. The outlines, over all of it.
+        for d in std::iter::once(d).chain(self.foreground.as_ref()) {
+            ring_around(cx, outline(d, size, rect).0, d);
         }
     }
 
@@ -313,6 +320,69 @@ fn fill_surface(cx: &mut PaintCx<'_>, rect: Rect, size: Size, path: Outline, d: 
     }
     if let Some(image) = &d.image {
         paint_image(cx, rect, path, d, image);
+    }
+    for b in &d.backgrounds {
+        if let Some(blend) = b.blend {
+            push_layer_outline(cx, blend, path);
+        }
+        match &b.paint {
+            BackgroundPaint::Color(color) => fill_outline(cx, *color, None, path),
+            BackgroundPaint::Gradient(gradient) => {
+                let (brush, turn) = gradient_brush(gradient, rect);
+                fill_outline(cx, &brush, turn, path);
+            }
+            BackgroundPaint::Image(image) => paint_image(cx, rect, path, d, image),
+        }
+        if b.blend.is_some() {
+            cx.scene.pop_layer();
+        }
+    }
+}
+
+/// The path of `o`, from the left end of its top side clockwise.
+fn line_of(o: Outline) -> BezPath {
+    match o {
+        Outline::RRect(r) => from_the_top(r),
+        Outline::Circle(c) => c.to_path(0.1),
+        Outline::Shaped(s) => s.path(),
+    }
+}
+
+/// The decoration's `outline`, its distance away from the box.
+fn ring_around(cx: &mut PaintCx<'_>, path: Outline, d: &BoxDecoration) {
+    let Some(side) = d.outline.filter(|o| o.drawn() > 0.0) else { return };
+    let (from, w) = (d.outline_offset, side.width);
+    // Far inside a small box there is no room for it.
+    let hole = match deflate(path, -from) {
+        Outline::RRect(r) => r.rect(),
+        Outline::Circle(c) => c.bounding_box(),
+        Outline::Shaped(s) => s.bounds(),
+    };
+    if from < 0.0 && (hole.width() <= 0.0 || hole.height() <= 0.0) {
+        return;
+    }
+    let ring = |cx: &mut PaintCx<'_>, a: f64, b: f64| {
+        let mut area = line_of(deflate(path, -(from + b)));
+        area.extend(line_of(deflate(path, -(from + a))));
+        cx.scene.fill(Fill::EvenOdd, Affine::IDENTITY, side.color, None, &area);
+    };
+    if let Some(line) = side.double_line() {
+        ring(cx, w - line, w);
+        ring(cx, 0.0, line);
+    } else if matches!(side.style, BorderStyle::Dashed | BorderStyle::Dotted) {
+        let at = deflate(path, -(from + w / 2.0));
+        if let Outline::RRect(r) = at
+            && r.radii().as_single_radius() == Some(0.0)
+        {
+            let side = BorderSide { stroke_align: BorderSide::CENTER, ..side };
+            border_lines(cx, r.rect(), at, Border::all(side));
+            return;
+        }
+        let line = line_of(at);
+        let stroke = dashes(&side, line.perimeter(0.1), true);
+        cx.scene.stroke(&stroke, Affine::IDENTITY, side.color, None, &line);
+    } else {
+        ring(cx, 0.0, w);
     }
 }
 
@@ -473,17 +543,15 @@ fn border_lines(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, border: Border)
                     stroke_outline(cx, &Stroke::new(line), side.color, deflate(path, at));
                 }
             } else if broken {
-                let line: BezPath = match deflate(path, outer + side.width / 2.0) {
-                    Outline::RRect(r) => from_the_top(r),
-                    Outline::Circle(c) => c.to_path(0.1),
-                    Outline::Shaped(s) => s.path(),
-                };
+                let line = line_of(deflate(path, outer + side.width / 2.0));
                 let stroke = dashes(&side, line.perimeter(0.1), true);
                 cx.scene.stroke(&stroke, Affine::IDENTITY, side.color, None, &line);
             } else {
                 let at = outer + side.width / 2.0;
                 stroke_outline(cx, &Stroke::new(side.width), side.color, deflate(path, at));
             }
+        } else if !square || sides_meet_in_two_colors(&border) {
+            sides_around_corners(cx, path, border);
         } else {
             // The middle of each line, from the box's edge inwards; the lines reach over what lies outside.
             let mid = |side: BorderSide| side.inset() - side.drawn() / 2.0;
@@ -505,6 +573,226 @@ fn border_lines(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, border: Border)
         }
     }
 }
+
+/// A box whose border has sides of its own (a width, a colour, a line) and corners that aren't square: the sides follow the corners and
+/// meet on the line from the border's outer corner to its inner one, as in CSS. (Flutter paints no such border at all.)
+struct Corners {
+    rect: Rect,
+    radii: [f64; 4],
+    shape: CornerShape,
+    /// Top, right, bottom, left.
+    sides: [BorderSide; 4],
+}
+
+impl Corners {
+    fn new(o: Outline, border: Border) -> Self {
+        let list = |q: kurbo::RoundedRectRadii| [q.top_left, q.top_right, q.bottom_right, q.bottom_left];
+        let (rect, radii, shape) = match o {
+            Outline::RRect(r) => (r.rect(), list(r.radii()), CornerShape::Round),
+            Outline::Circle(c) => (c.bounding_box(), [c.radius; 4], CornerShape::Round),
+            Outline::Shaped(s) => (s.rect, list(s.radii), s.shape),
+        };
+        Corners { rect, radii, shape, sides: [border.top, border.right, border.bottom, border.left] }
+    }
+
+    /// How far in from the box's edge the border is at `part` of its width (0 its outer edge, 1 its inner one), on each side.
+    fn depth(&self, part: f64) -> [f64; 4] {
+        self.sides.map(|s| s.inset() - s.drawn() * (1.0 - part))
+    }
+
+    /// The corners of the box, and for each the way along its first side and along its second (clockwise), and which sides they are.
+    fn corners(rect: Rect) -> [(Point, kurbo::Vec2, kurbo::Vec2, usize, usize); 4] {
+        let v = kurbo::Vec2::new;
+        [
+            (Point::new(rect.x0, rect.y0), v(0.0, 1.0), v(1.0, 0.0), 3, 0),
+            (Point::new(rect.x1, rect.y0), v(-1.0, 0.0), v(0.0, 1.0), 0, 1),
+            (Point::new(rect.x1, rect.y1), v(0.0, -1.0), v(-1.0, 0.0), 1, 2),
+            (Point::new(rect.x0, rect.y1), v(1.0, 0.0), v(0.0, -1.0), 2, 3),
+        ]
+    }
+
+    /// The outline of the border at `part` of its width. Between sides of different widths a round corner is a piece of an ellipse.
+    fn contour(&self, part: f64) -> BezPath {
+        let d = self.depth(part);
+        let r = self.rect;
+        let inner = Rect::new(
+            r.x0 + d[3],
+            r.y0 + d[0],
+            (r.x1 - d[1]).max(r.x0 + d[3]),
+            (r.y1 - d[2]).max(r.y0 + d[0]),
+        );
+        if self.shape != CornerShape::Round {
+            let q: Vec<f64> = Self::corners(r)
+                .iter()
+                .zip(self.radii)
+                .map(|(c, r)| if r > 0.0 { (r - (d[c.3] + d[c.4]) / 2.0).max(0.0) } else { 0.0 })
+                .collect();
+            if d.iter().all(|x| *x == d[0]) {
+                let radii =
+                    kurbo::RoundedRectRadii::new(self.radii[0], self.radii[1], self.radii[2], self.radii[3]);
+                return ShapedRect { rect: r, radii, shape: self.shape, offset: d[0] }.path();
+            }
+            let radii = kurbo::RoundedRectRadii::new(q[0], q[1], q[2], q[3]);
+            return ShapedRect { rect: inner, radii, shape: self.shape, offset: 0.0 }.path();
+        }
+        const K: f64 = 0.552_284_749_830_793_4;
+        let corners: Vec<_> = Self::corners(inner)
+            .into_iter()
+            .zip(self.radii)
+            .map(|((at, back, on, first, second), radius)| {
+                // Along the first side the corner is less the second side's width, and the other way round.
+                let (a, b) = (radius - d[second], radius - d[first]);
+                if radius <= 0.0 || a <= 0.0 || b <= 0.0 {
+                    return (at, None);
+                }
+                (at + on * b, Some((at + back * a, at + back * a * (1.0 - K), at + on * b * (1.0 - K))))
+            })
+            .collect();
+        // From the left end of the top side, where the first dash is.
+        let mut path = BezPath::new();
+        path.move_to(corners[0].0);
+        for (end, bend) in [corners[1], corners[2], corners[3], corners[0]] {
+            match bend {
+                Some((from, p, q)) => {
+                    path.line_to(from);
+                    path.curve_to(p, q, end);
+                }
+                None => path.line_to(end),
+            }
+        }
+        path.close_path();
+        path
+    }
+
+    /// The part of the border that is `side`'s: up to the lines through the corners, which end past the inner edge's corners. `more`: how
+    /// far it reaches over the lines at its two ends.
+    fn part(&self, side: usize, more: (f64, f64)) -> BezPath {
+        let (out, inn) = (self.depth(0.0), self.depth(1.0));
+        let c = Self::corners(self.rect);
+        let end = |i: usize| {
+            let (at, back, on, first, second) = c[i];
+            // From the corner of the outer edge to the one of the inner edge.
+            let place = |d: &[f64; 4]| at + back * d[second] + on * d[first];
+            let (from, to) = (place(&out), place(&inn));
+            let way = to - from;
+            // The inner corner takes this much of each side; the line goes on until it is past it.
+            let (a, b) = ((self.radii[i] - inn[second]).max(0.0), (self.radii[i] - inn[first]).max(0.0));
+            let (along, across) = (way.dot(back), way.dot(on));
+            let past = if self.shape == CornerShape::Round {
+                // Where it meets the chord of the corner.
+                let k = along * b + across * a;
+                if k > 0.0 { a * b / k } else { 0.0 }
+            } else {
+                let k = |room: f64, step: f64| if step > 0.0 { room / step } else { f64::INFINITY };
+                let k = k(a, along).min(k(b, across));
+                if k.is_finite() { k } else { 0.0 }
+            };
+            (from, to + way * past)
+        };
+        let (start, stop) = (end(side), end((side + 1) % 4));
+        let on = c[side].2;
+        let mut path = BezPath::new();
+        path.move_to(start.0 - on * more.0);
+        path.line_to(stop.0 + on * more.1);
+        path.line_to(stop.1 + on * more.1);
+        path.line_to(start.1 - on * more.0);
+        path.close_path();
+        path
+    }
+
+    /// `side` of a box with square corners, its ends on a slant, or straight where the next side covers them.
+    fn bar(&self, side: usize, before: bool, after: bool) -> BezPath {
+        let (out, inn) = (self.depth(0.0), self.depth(1.0));
+        let c = Self::corners(self.rect);
+        let place = |i: usize, d: &[f64; 4]| {
+            let (at, back, on, first, second) = c[i];
+            at + back * d[second] + on * d[first]
+        };
+        let next = (side + 1) % 4;
+        let (a, b) = (place(side, &out), place(next, &out));
+        let deep = c[side].1 * (inn[side] - out[side]);
+        let mut path = BezPath::new();
+        path.move_to(a);
+        path.line_to(b);
+        path.line_to(if after { b + deep } else { place(next, &inn) });
+        path.line_to(if before { a + deep } else { place(side, &inn) });
+        path.close_path();
+        path
+    }
+}
+
+/// Whether two unbroken sides of different colours share a corner, where they meet on a slant.
+fn sides_meet_in_two_colors(b: &Border) -> bool {
+    let sides = [b.top, b.right, b.bottom, b.left];
+    let plain = |s: &BorderSide| matches!(s.style, BorderStyle::Solid | BorderStyle::None);
+    let shown = |s: &BorderSide| s.drawn() > 0.0;
+    sides.iter().all(plain)
+        && (0..4).any(|i| {
+            let (a, b) = (sides[i], sides[(i + 1) % 4]);
+            shown(&a) && shown(&b) && a.color != b.color
+        })
+}
+
+/// The lines of a border whose sides differ: around the corners, and meeting on a slant.
+fn sides_around_corners(cx: &mut PaintCx<'_>, path: Outline, border: Border) {
+    let b = Corners::new(path, border);
+    let ring = |from: f64, to: f64| {
+        let mut ring = b.contour(from);
+        ring.extend(b.contour(to));
+        ring
+    };
+    let shown = |s: &BorderSide| s.drawn() > 0.0;
+    let solid = |s: &BorderSide| {
+        s.style == BorderStyle::Solid || s.double_line().is_none() && s.style == BorderStyle::Double
+    };
+    let first = b.sides.iter().find(|s| shown(s));
+    let Some(first) = first else { return };
+    // One colour: one ring, however wide each side is.
+    if b.sides.iter().filter(|s| shown(s)).all(|s| s.color == first.color && solid(s)) {
+        cx.scene.fill(Fill::EvenOdd, Affine::IDENTITY, first.color, None, &ring(0.0, 1.0));
+        return;
+    }
+    // Two edges that meet let the background through. So a side reaches a little under the next one, which covers it again; not if one
+    // could see that.
+    let opaque = |i: usize| b.sides[i].color.components[3] >= 1.0 && solid(&b.sides[i]);
+    for i in 0..4 {
+        let side = b.sides[i];
+        if !shown(&side) {
+            continue;
+        }
+        let over = |next: usize| {
+            if next > i && shown(&b.sides[next]) && opaque(next) && opaque(i) { SEAM } else { 0.0 }
+        };
+        let (before, after) = (over((i + 3) % 4), over((i + 1) % 4));
+        if b.radii == [0.0; 4] && solid(&side) {
+            cx.scene.fill(
+                Fill::NonZero,
+                Affine::IDENTITY,
+                side.color,
+                None,
+                &b.bar(i, before > 0.0, after > 0.0),
+            );
+            continue;
+        }
+        let part = b.part(i, (before, after));
+        cx.scene.push_layer(Fill::NonZero, BlendMode::Normal, 1.0, Affine::IDENTITY, &part);
+        if side.double_line().is_some() {
+            for (from, to) in [(0.0, 1.0 / 3.0), (2.0 / 3.0, 1.0)] {
+                cx.scene.fill(Fill::EvenOdd, Affine::IDENTITY, side.color, None, &ring(from, to));
+            }
+        } else if solid(&side) {
+            cx.scene.fill(Fill::EvenOdd, Affine::IDENTITY, side.color, None, &ring(0.0, 1.0));
+        } else {
+            let line = b.contour(0.5);
+            let stroke = dashes(&side, line.perimeter(0.1), true);
+            cx.scene.stroke(&stroke, Affine::IDENTITY, side.color, None, &line);
+        }
+        cx.scene.pop_layer();
+    }
+}
+
+/// How far a side of a border reaches under its neighbour, in pixels.
+const SEAM: f64 = 0.75;
 
 /// Map an alignment (`-1..1` in each axis) to an absolute point within `rect`.
 fn point_in(rect: Rect, a: Alignment) -> Point {
@@ -1121,5 +1409,138 @@ mod tests {
             ops.iter().any(|o| matches!(o, Op::BlurredFill { .. }))
                 && !ops.iter().any(|o| matches!(o, Op::BlurredRect { .. }))
         );
+    }
+
+    // ---- PF12: outlines, sides of their own, several backgrounds ----
+
+    fn sides(w: [f64; 4], c: [Color; 4]) -> Border {
+        let s = |i: usize| BorderSide::new(c[i], w[i]);
+        Border::only(s(0), s(1), s(2), s(3))
+    }
+
+    const FOUR: [Color; 4] = [
+        Color::from_rgb8(255, 0, 0),
+        Color::from_rgb8(0, 255, 0),
+        Color::from_rgb8(0, 0, 255),
+        Color::from_rgb8(255, 255, 0),
+    ];
+
+    #[test]
+    fn an_outline_keeps_its_distance_takes_no_room_and_is_painted_last() {
+        let line = BorderSide::new(Color::BLACK, 3.0);
+        let base = || BoxDecoration::new().color(FOUR[0]).radius(BorderRadius::all(10.0));
+        let ops = ops_of(base().border(Border::new(FOUR[1], 1.0)).outline(line, 4.0));
+        let Op::Fill { shape: Geometry::Path(ring), style: Fill::EvenOdd, .. } = &ops[ops.len() - 1] else {
+            panic!("{ops:?}")
+        };
+        let (at, want) = (ring.bounding_box(), Rect::new(-7.0, -7.0, 107.0, 57.0));
+        assert!(
+            (at.origin() - want.origin()).hypot() + (at.x1 - want.x1).abs() + (at.y1 - want.y1).abs() < 1e-9
+        );
+        let size = Size::new(100.0, 50.0);
+        let reach = |d| RenderDecoratedBox::new(d).paint_bounds(size);
+        assert_eq!(reach(base().outline(line, 4.0)), Rect::new(-7.0, -7.0, 107.0, 57.0));
+        assert_eq!(reach(base().outline(line, -8.0)), Rect::new(0.0, 0.0, 100.0, 50.0));
+        // Nothing to see: no line, a line without width, no room for it.
+        let n = ops_of(base()).len();
+        assert_eq!(ops_of(base().outline(BorderSide::NONE, 4.0)).len(), n);
+        assert_eq!(ops_of(base().outline(BorderSide::new(Color::BLACK, 0.0), 4.0)).len(), n);
+        assert_eq!(ops_of(base().outline(line, -25.0)).len(), n);
+    }
+
+    #[test]
+    fn sides_of_their_own_follow_round_corners() {
+        let base = |r: f64| BoxDecoration::new().radius(BorderRadius::all(r));
+        let whole = Rect::new(0.0, 0.0, 100.0, 50.0);
+        // One colour, four widths: one ring, no layer.
+        let ops = ops_of(base(10.0).border(sides([1.0, 2.0, 3.0, 4.0], [FOUR[0]; 4])));
+        let [Op::Fill { shape: Geometry::Path(ring), style: Fill::EvenOdd, .. }] = &ops[..] else {
+            panic!("{ops:?}")
+        };
+        assert_eq!(ring.bounding_box(), whole);
+        // Its inner edge is as far in as each side is wide.
+        let b = Corners::new(
+            Outline::RRect(whole.to_rounded_rect(10.0)),
+            sides([1.0, 2.0, 3.0, 4.0], [FOUR[0]; 4]),
+        );
+        assert_eq!(b.contour(1.0).bounding_box(), Rect::new(4.0, 1.0, 98.0, 47.0));
+        // Only a left line: the ring is the side and its two corners, and nothing elsewhere.
+        let mut one = Border::all(BorderSide::NONE);
+        one.left = BorderSide::new(FOUR[0], 6.0);
+        let ops = ops_of(base(16.0).border(one));
+        let [Op::Fill { shape: Geometry::Path(ring), .. }] = &ops[..] else { panic!("{ops:?}") };
+        let lit = |x: f64, y: f64| ring.winding(Point::new(x, y)).rem_euclid(2) == 1;
+        assert!(lit(3.0, 25.0) && !lit(50.0, 0.5) && !lit(97.0, 25.0), "{ring:?}");
+        // Four colours: a layer each.
+        let ops = ops_of(base(10.0).border(sides([4.0; 4], FOUR)));
+        let fills = ops.iter().filter(|o| matches!(o, Op::Fill { .. })).count();
+        assert_eq!((fills, ops.len()), (4, 12), "{ops:?}");
+    }
+
+    #[test]
+    fn every_point_of_a_border_of_four_colors_belongs_to_the_side_it_is_nearest_to() {
+        let whole = Rect::new(0.0, 0.0, 100.0, 50.0);
+        for (r, w) in [(10.0, [4.0; 4]), (25.0, [8.0; 4]), (6.0, [10.0; 4]), (20.0, [2.0, 6.0, 12.0, 16.0])] {
+            let b = Corners::new(Outline::RRect(whole.to_rounded_rect(r)), sides(w, FOUR));
+            let (outer, inner) = (b.contour(0.0), b.contour(1.0));
+            let parts: Vec<BezPath> = (0..4).map(|i| b.part(i, (0.0, 0.0))).collect();
+            let mut on_ring = 0;
+            for x in 0..200 {
+                for y in 0..100 {
+                    let p = Point::new(x as f64 / 2.0 + 0.21, y as f64 / 2.0 + 0.13);
+                    if outer.winding(p) == 0 || inner.winding(p) != 0 {
+                        continue;
+                    }
+                    on_ring += 1;
+                    let owners = parts.iter().filter(|s| s.winding(p) != 0).count();
+                    assert_eq!(owners, 1, "r {r} w {w:?} at {p:?}");
+                }
+            }
+            assert!(on_ring > 1000);
+        }
+    }
+
+    #[test]
+    fn square_sides_of_two_colors_meet_on_a_slant() {
+        let d = BoxDecoration::new().border(sides([10.0; 4], FOUR));
+        let ops = ops_of(d);
+        let bars: Vec<&BezPath> = ops
+            .iter()
+            .map(|o| match o {
+                Op::Fill { shape: Geometry::Path(p), .. } => p,
+                _ => panic!("{o:?}"),
+            })
+            .collect();
+        assert_eq!(bars.len(), 4);
+        // The last one that covers a point is what one sees there.
+        let seen = |x: f64, y: f64| bars.iter().rposition(|b| b.winding(Point::new(x, y)) != 0);
+        assert_eq!((seen(4.0, 2.0), seen(2.0, 4.0)), (Some(0), Some(3)));
+        assert_eq!((seen(96.0, 2.0), seen(98.0, 4.0)), (Some(0), Some(1)));
+        assert_eq!((seen(96.0, 48.0), seen(4.0, 48.0), seen(2.0, 46.0)), (Some(2), Some(2), Some(3)));
+        assert_eq!(seen(50.0, 25.0), None);
+        // One colour stays the four straight lines it was.
+        let ops = ops_of(BoxDecoration::new().border(sides([1.0, 2.0, 1.0, 2.0], [FOUR[0]; 4])));
+        assert!(ops.iter().all(|o| matches!(o, Op::Stroke { .. })), "{ops:?}");
+    }
+
+    #[test]
+    fn backgrounds_lie_over_the_fill_in_their_order() {
+        use crate::decoration::Background;
+        let ops = ops_of(
+            BoxDecoration::new()
+                .color(FOUR[0])
+                .background(Background::color(FOUR[1]))
+                .background(Background::color(FOUR[2]).blend(BlendMode::Multiply)),
+        );
+        let kinds: Vec<&str> = ops
+            .iter()
+            .map(|o| match o {
+                Op::Fill { .. } => "fill",
+                Op::PushLayer { .. } => "push",
+                Op::PopLayer => "pop",
+                _ => "?",
+            })
+            .collect();
+        assert_eq!(kinds, ["fill", "fill", "push", "fill", "pop"]);
     }
 }

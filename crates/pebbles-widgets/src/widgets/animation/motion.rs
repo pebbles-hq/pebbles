@@ -448,6 +448,19 @@ fn lerp_decoration(a: &BoxDecoration, b: &BoxDecoration, t: f64) -> BoxDecoratio
         image: snap.image.clone(),
         image_fit: snap.image_fit,
         blend: snap.blend,
+        backgrounds: snap.backgrounds.clone(),
+        outline: match (a.outline, b.outline) {
+            (Some(x), Some(y)) => Some(BorderSide::lerp(x, y, t)),
+            // From and to nothing it fades.
+            (None, Some(y)) => Some(BorderSide { color: y.color.multiply_alpha(t as f32), ..y }),
+            (Some(x), None) => Some(BorderSide { color: x.color.multiply_alpha(1.0 - t as f32), ..x }),
+            (None, None) => None,
+        },
+        outline_offset: match (a.outline, b.outline) {
+            (Some(_), Some(_)) => lerp_f64(a.outline_offset, b.outline_offset, t),
+            (None, _) => b.outline_offset,
+            (_, None) => a.outline_offset,
+        },
     }
 }
 
