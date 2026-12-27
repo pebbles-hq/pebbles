@@ -235,6 +235,20 @@ impl BorderSide {
         self.stroke_align = align;
         self
     }
+    /// `a` to `b` at `t` (Flutter `BorderSide.lerp`): a side that isn't drawn is the other one, see-through.
+    pub fn lerp(a: Self, b: Self, t: f64) -> Self {
+        let seen = |s: Self, other: Self| {
+            if s.style == BorderStyle::None { other.color.with_alpha(0.0) } else { s.color }
+        };
+        let (from, to) = (seen(a, b).components, seen(b, a).components);
+        let mix = |x: f64, y: f64| x + (y - x) * t;
+        BorderSide {
+            color: Color::new(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t as f32)),
+            width: mix(a.width, b.width),
+            style: BorderStyle::Solid,
+            stroke_align: mix(a.stroke_align, b.stroke_align),
+        }
+    }
     /// The width that is drawn: 0 for a side that isn't.
     pub fn drawn(&self) -> f64 {
         if self.style == BorderStyle::None { 0.0 } else { self.width.max(0.0) }

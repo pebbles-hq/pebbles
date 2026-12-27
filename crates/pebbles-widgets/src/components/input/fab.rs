@@ -5,15 +5,19 @@
 
 use std::rc::Rc;
 
-use pebbles_foundation::{Color, MainAxisSize, Offset};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData};
+use pebbles_foundation::{Alignment, Color, EdgeInsets, MainAxisSize, Offset};
+use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, IconData};
 
+use super::button::{Outline, dimmed, moment, side_now};
+use super::button_style::ButtonStyle;
 use crate::components::icon;
 use crate::theme::theme;
-use crate::widgets::{Container, GestureDetector, Opacity, center, gap_w, row, text};
+use crate::widgets::{Align, Container, GestureDetector, center, gap_w, row, text};
+use pebbles_core::animated;
 use pebbles_core::component::{Element, component_props};
 use pebbles_core::context::Callback;
 use pebbles_core::focus::create_focus;
+use pebbles_core::reactive::create_signal;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 
 /// A floating action button. Built by [`fab`].
@@ -23,6 +27,7 @@ pub struct Fab {
     label: Option<String>,
     mini: bool,
     color: Option<Color>,
+    style: ButtonStyle,
     disabled: bool,
     on_pressed: Option<Callback>,
 }
@@ -30,7 +35,15 @@ pub struct Fab {
 /// A circular floating action button with `icon`. Add [`Fab::on_pressed`]; use
 /// [`Fab::label`] for the extended (pill) form and [`Fab::mini`] for the small form.
 pub fn fab(icon: impl Into<IconData>) -> Fab {
-    Fab { icon: icon.into(), label: None, mini: false, color: None, disabled: false, on_pressed: None }
+    Fab {
+        icon: icon.into(),
+        label: None,
+        mini: false,
+        color: None,
+        style: ButtonStyle::new(),
+        disabled: false,
+        on_pressed: None,
+    }
 }
 
 impl Fab {
@@ -48,6 +61,11 @@ impl Fab {
     /// Override the background color (default: the theme's primary).
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self
+    }
+    /// The look as Flutter's [`ButtonStyle`], over the size and the colour.
+    pub fn style(mut self, style: ButtonStyle) -> Self {
+        self.style = style;
         self
     }
     /// Dim the FAB and stop it responding to taps/keyboard (still announced, disabled).
@@ -72,37 +90,66 @@ fn render_fab(f: &Fab) -> Element {
     let node = create_focus();
     let th = theme();
     let c = th.colors;
-    let bg = f.color.unwrap_or(c.primary);
-    let fg = c.primary_foreground;
-    let elevation = BoxShadow::new(Color::from_rgba8(0, 0, 0, 55), Offset::new(0.0, 5.0), 16.0, -3.0);
+    let own_shadow = BoxShadow::new(Color::from_rgba8(0, 0, 0, 55), Offset::new(0.0, 5.0), 16.0, -3.0);
     let extended = f.label.is_some();
-    let icon_size = if f.mini { 18.0 } else { 22.0 };
     let focused = !f.disabled && node.is_focus_visible();
+    let st = &f.style;
+    let hovered = create_signal(false);
+    let pressed = create_signal(false);
+    let (hover_secs, press_secs) = st.animation_duration.map_or((0.12, 0.07), |s| (s, s));
+    let hv = animated(if hovered.get() && !f.disabled { 1.0 } else { 0.0 }, hover_secs);
+    let pr = animated(if pressed.get() && !f.disabled { 1.0 } else { 0.0 }, press_secs);
+    let now = moment(hv, pr, focused, f.disabled);
+    let own = f.color.unwrap_or(c.primary);
+    let bg = st.fill(&now, Some(own), Some(own), Some).unwrap_or(Color::TRANSPARENT);
+    let fg = now.color(&st.foreground_color, c.primary_foreground);
+    let icon_fg = now.color(&st.icon_color, fg);
+    let icon_size = now.pick(&st.icon_size).unwrap_or(if f.mini { 18.0 } else { 22.0 });
 
     let inner: AnyWidget = match f.label.clone() {
         Some(lbl) => row(vec![
-            icon(f.icon).size(icon_size).color(fg).into_widget(),
+            icon(f.icon).size(icon_size).color(icon_fg).into_widget(),
             gap_w(10.0).into_widget(),
-            text(lbl).size(14.0).semibold().color(fg).into_widget(),
+            text(lbl)
+                .size(14.0)
+                .semibold()
+                .text_style(&now.pick(&st.text_style).unwrap_or_default())
+                .color(fg)
+                .into_widget(),
         ])
         .main_axis_size(MainAxisSize::Min)
         .into_widget(),
-        None => icon(f.icon).size(icon_size).color(fg).into_widget(),
+        None => icon(f.icon).size(icon_size).color(icon_fg).into_widget(),
     };
 
-    let radius = BorderRadius::all(if extended { 16.0 } else { 999.0 });
-    let deco = BoxDecoration::new().color(bg).radius(radius).shadow(elevation);
+    let own_corners = BorderRadius::all(if extended { 16.0 } else { 999.0 });
+    let outline = Outline::of(now.pick(&st.shape), own_corners);
+    let mut deco = outline.on(BoxDecoration::new()).color(bg);
+    deco.shadows = st.shadows(&now).unwrap_or_else(|| vec![own_shadow]);
+    if let Some(side) = side_now(st, &now, None) {
+        deco = deco.border(Border::all(side));
+    }
     // Focus ring: a foreground decoration, so focus never moves the content (PB2).
-    let ring = focused.then(|| BoxDecoration::new().radius(radius).border(Border::new(c.ring, 2.0)));
-    let pill = if extended {
-        Container::new()
-            .decoration(deco)
-            .height(if f.mini { 40.0 } else { 48.0 })
-            .padding(theme().pad(20.0, 0.0))
-            .child(center(inner))
-    } else {
-        let d = if f.mini { 40.0 } else { 56.0 };
-        Container::new().decoration(deco).width(d).height(d).child(center(inner))
+    let ring = focused.then(|| outline.on(BoxDecoration::new()).border(Border::new(c.ring, 2.0)));
+    let own_height = if f.mini { 40.0 } else { 48.0 };
+    let sizes = st.constraints(&now, if extended { own_height } else { 0.0 });
+    let pad = now.pick(&st.padding);
+    let pill = Container::new().decoration(deco);
+    let pill = match (sizes, extended) {
+        (Some(c), _) => {
+            let at = st.alignment.unwrap_or(Alignment::CENTER);
+            let inner = Align::new(at, inner).width_factor(1.0).height_factor(1.0);
+            let own = if extended { theme().pad(20.0, 0.0) } else { EdgeInsets::all(0.0) };
+            pill.constraints(c).padding(pad.unwrap_or(own)).child(inner)
+        }
+        (None, true) => pill
+            .height(own_height)
+            .padding(pad.unwrap_or_else(|| theme().pad(20.0, 0.0)))
+            .child(center(inner)),
+        (None, false) => {
+            let d = if f.mini { 40.0 } else { 56.0 };
+            pill.width(d).height(d).child(center(inner))
+        }
     };
     let pill = match ring {
         Some(r) => pill.foreground_decoration(r),
@@ -119,10 +166,7 @@ fn render_fab(f: &Fab) -> Element {
     };
 
     if f.disabled {
-        return a11y(
-            GestureDetector::new(Opacity::new(0.55, pill)).cursor(Cursor::NotAllowed).into_widget(),
-            true,
-        );
+        return a11y(dimmed(st, &now, pill), true);
     }
 
     // Register keyboard activation (Enter/Space while focused).
@@ -132,10 +176,18 @@ fn render_fab(f: &Fab) -> Element {
     };
     node.register(activation, None, false);
 
-    let mut gesture =
-        GestureDetector::new(pill).cursor(crate::design::theme::action_cursor()).on_pointer_down(move || {
+    let mut gesture = GestureDetector::new(pill)
+        .cursor(now.pick(&st.mouse_cursor).unwrap_or_else(crate::design::theme::action_cursor))
+        .on_hover_enter(move || hovered.set(true))
+        .on_hover_exit(move || {
+            hovered.set(false);
+            pressed.set(false);
+        })
+        .on_pointer_down(move || {
+            pressed.set(true);
             node.request_focus(); // clicking focuses, like Flutter
-        });
+        })
+        .on_pointer_up(move || pressed.set(false));
     if let Some(cb) = f.on_pressed.clone() {
         gesture = gesture.on_tap(cb);
     }

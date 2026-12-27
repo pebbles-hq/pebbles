@@ -7,10 +7,14 @@ use pebbles_core::IntoCallback;
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, Color, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData};
+use pebbles_render::{
+    Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, BoxShape, Cursor, IconData,
+};
 
 use crate::theme::{ControlMetrics, ControlSize, mix, theme};
-use crate::widgets::{Align, Container, GestureDetector, Opacity, center, gap_w, row, spinner, text};
+use crate::widgets::{
+    Align, Container, GestureDetector, Opacity, center, default_text_style, gap_w, row, spinner, text,
+};
 use pebbles_core::animated;
 use pebbles_core::component::{Element, component_props};
 use pebbles_core::context::Callback;
@@ -18,7 +22,9 @@ use pebbles_core::focus::create_focus;
 use pebbles_core::reactive::create_signal;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 
+use super::button_style::{ButtonStyle, Moment, OutlinedBorder};
 use crate::components::icon;
+use crate::design::widget_state::{WidgetState, WidgetStates};
 
 /// The visual style of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -52,6 +58,7 @@ pub struct Button {
     padding: Option<EdgeInsets>,
     shadow: Option<BoxShadow>,
     state_fill: Option<(Color, Color)>,
+    style: ButtonStyle,
     full_width: bool,
     disabled: bool,
     loading: bool,
@@ -135,6 +142,11 @@ impl Button {
     /// used with its own alpha (a translucent foreground tint reads the same over any backdrop).
     pub fn state_fill(mut self, hover: Color, pressed: Color) -> Self {
         self.state_fill = Some((hover, pressed));
+        self
+    }
+    /// The look as Flutter's [`ButtonStyle`], over the variant, the size and the setters above.
+    pub fn style(mut self, style: ButtonStyle) -> Self {
+        self.style = style;
         self
     }
     pub fn full_width(mut self) -> Self {
@@ -342,6 +354,51 @@ fn interactive_bg(
     }
 }
 
+/// Where a button is between its states.
+pub(super) fn moment(hover: f64, press: f64, focused: bool, disabled: bool) -> Moment {
+    let states = WidgetStates::NONE.with(WidgetState::Focused, focused).with(WidgetState::Disabled, disabled);
+    Moment { hover, press, states }
+}
+
+/// A button's outline: its corners, or a circle.
+#[derive(Clone, Copy)]
+pub(super) struct Outline(BorderRadius, BoxShape);
+
+impl Outline {
+    /// The style's shape, else `own` corners.
+    pub(super) fn of(shape: Option<OutlinedBorder>, own: BorderRadius) -> Self {
+        match shape {
+            None => Self(own, BoxShape::Rectangle),
+            Some(OutlinedBorder::RoundedRectangle(r)) => Self(r, BoxShape::Rectangle),
+            Some(OutlinedBorder::Stadium) => Self(BorderRadius::all(9999.0), BoxShape::Rectangle),
+            Some(OutlinedBorder::Circle) => Self(BorderRadius::ZERO, BoxShape::Circle),
+        }
+    }
+    pub(super) fn on(self, d: BoxDecoration) -> BoxDecoration {
+        d.radius(self.0).shape(self.1)
+    }
+}
+
+/// The line around a button now: the style's, else `own`.
+pub(super) fn side_now(st: &ButtonStyle, now: &Moment, own: Option<BorderSide>) -> Option<BorderSide> {
+    if st.side.is_none() {
+        return own;
+    }
+    let side = now.mixed(&st.side, own.unwrap_or(BorderSide::NONE), |a, b, t| BorderSide::lerp(*a, *b, t));
+    (side.drawn() > 0.0).then_some(side)
+}
+
+/// A button that is off: as its style says, else dimmed as a whole.
+pub(super) fn dimmed(st: &ButtonStyle, now: &Moment, body: Container) -> AnyWidget {
+    let cursor = now.pick(&st.mouse_cursor).unwrap_or(Cursor::NotAllowed);
+    let gesture = if st.has_disabled_look() {
+        GestureDetector::new(body)
+    } else {
+        GestureDetector::new(Opacity::new(0.55, body))
+    };
+    gesture.cursor(cursor).into_widget()
+}
+
 /// The [`Button`] component.
 fn render_button(b: &Button) -> Element {
     let hovered = create_signal(false);
@@ -350,22 +407,38 @@ fn render_button(b: &Button) -> Element {
     let th = theme();
     let (base_bg, fg, border) = b.resolved_colors();
     let inert = b.disabled || b.loading;
-    let hv = if inert { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let pr = if inert { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
+    let st = &b.style;
+    let (hover_secs, press_secs) = st.animation_duration.map_or((0.12, 0.07), |s| (s, s));
+    let hv = if inert { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, hover_secs) };
+    let pr = if inert { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, press_secs) };
     let focused = !inert && node.is_focus_visible();
-    let bg = interactive_bg(b.variant, base_bg, b.color.is_some(), b.state_fill, hv, pr);
+    let now = moment(hv, pr, focused, b.disabled);
+    let bg = st.fill(
+        &now,
+        base_bg,
+        interactive_bg(b.variant, base_bg, b.color.is_some(), b.state_fill, hv, pr),
+        |c| interactive_bg(b.variant, Some(c), true, None, hv, pr),
+    );
+    let fg = now.color(&st.foreground_color, fg);
+    let icon_fg = now.color(&st.icon_color, fg);
+    let text_style = now.pick(&st.text_style).unwrap_or_default();
 
     let content: AnyWidget = match b.content.clone() {
+        // Its own child takes the style's text, as in Flutter.
+        Some(child) if st.text_style.is_some() || st.foreground_color.is_some() => {
+            default_text_style(child).text_style(&text_style).color(fg).into_widget()
+        }
         Some(child) => child,
         None => {
-            let label = text(b.label.clone()).size(b.font_size()).weight(500.0).color(fg);
+            let label =
+                text(b.label.clone()).size(b.font_size()).weight(500.0).text_style(&text_style).color(fg);
             if b.leading.is_none() && b.trailing.is_none() {
                 label.into_widget()
             } else {
-                let isz = b.metrics().icon;
+                let isz = now.pick(&st.icon_size).unwrap_or(b.metrics().icon);
                 let mut kids: Vec<AnyWidget> = Vec::new();
                 if let Some(kind) = b.leading {
-                    kids.push(icon(kind).size(isz).color(fg).into_widget());
+                    kids.push(icon(kind).size(isz).color(icon_fg).into_widget());
                     if !b.label.is_empty() {
                         kids.push(gap_w(8.0).into_widget());
                     }
@@ -375,7 +448,7 @@ fn render_button(b: &Button) -> Element {
                     if !b.label.is_empty() {
                         kids.push(gap_w(8.0).into_widget());
                     }
-                    kids.push(icon(kind).size(isz).color(fg).into_widget());
+                    kids.push(icon(kind).size(isz).color(icon_fg).into_widget());
                 }
                 row(kids).main_axis_size(MainAxisSize::Min).into_widget()
             }
@@ -396,11 +469,15 @@ fn render_button(b: &Button) -> Element {
     let inner: AnyWidget = if b.full_width {
         center(content).into_widget()
     } else {
-        Align::new(Alignment::CENTER, content).width_factor(1.0).height_factor(1.0).into_widget()
+        let at = st.alignment.unwrap_or(Alignment::CENTER);
+        Align::new(at, content).width_factor(1.0).height_factor(1.0).into_widget()
     };
 
-    let mut decoration = BoxDecoration::new().radius(BorderRadius::all(b.radius.unwrap_or(th.radius)));
-    if let Some(shadow) = b.shadow {
+    let outline = Outline::of(now.pick(&st.shape), BorderRadius::all(b.radius.unwrap_or(th.radius)));
+    let mut decoration = outline.on(BoxDecoration::new());
+    if let Some(shadows) = st.shadows(&now) {
+        decoration.shadows = shadows;
+    } else if let Some(shadow) = b.shadow {
         decoration = decoration.shadow(shadow);
     } else if th.design == crate::DesignLanguage::Material
         && !inert
@@ -415,26 +492,28 @@ fn render_button(b: &Button) -> Element {
         decoration = decoration.color(bg);
     }
     // The input border (shadcn's `border-input`): the hairline `border` all but vanishes on a dark panel.
-    if border {
-        decoration = decoration.border(Border::new(th.colors.input, th.border_width));
+    if let Some(side) = side_now(st, &now, border.then(|| BorderSide::new(th.colors.input, th.border_width)))
+    {
+        decoration = decoration.border(Border::all(side));
     }
     // Focus ring: a foreground decoration, so a border that takes layout space never moves the label on focus.
-    let ring = focused.then(|| {
-        BoxDecoration::new()
-            .radius(BorderRadius::all(b.radius.unwrap_or(th.radius)))
-            .border(Border::new(th.colors.ring, 2.0))
-    });
+    let ring = focused.then(|| outline.on(BoxDecoration::new()).border(Border::new(th.colors.ring, 2.0)));
     // The button shrink-wraps its content (+ padding) — shadcn-style. `full_width`
     // opts into filling the parent (handled above via `center`).
     // Uniform height: every button of a size is exactly `metrics.height` tall
     // (a custom `.padding(..)` or `.child(..)` keeps it as a minimum instead,
     // so bigger content still fits).
     let m = b.metrics();
-    let mut container = Container::new().decoration(decoration).padding(b.resolved_padding()).child(inner);
+    let mut container = Container::new()
+        .decoration(decoration)
+        .padding(now.pick(&st.padding).unwrap_or_else(|| b.resolved_padding()))
+        .child(inner);
     if let Some(ring) = ring {
         container = container.foreground_decoration(ring);
     }
-    if b.padding.is_none() && b.content.is_none() {
+    if let Some(c) = st.constraints(&now, m.height) {
+        container = container.constraints(c);
+    } else if b.padding.is_none() && st.padding.is_none() && b.content.is_none() {
         container = container.height(m.height);
     } else {
         container = container.constraints(pebbles_render::BoxConstraints {
@@ -453,10 +532,7 @@ fn render_button(b: &Button) -> Element {
             .into_widget()
     };
     if b.disabled {
-        return a11y(
-            GestureDetector::new(Opacity::new(0.55, container)).cursor(Cursor::NotAllowed).into_widget(),
-            true,
-        );
+        return a11y(dimmed(st, &now, container), true);
     }
     if b.loading {
         return a11y(GestureDetector::new(container).cursor(Cursor::Default).into_widget(), true);
@@ -475,7 +551,7 @@ fn render_button(b: &Button) -> Element {
     let hi_exit = b.on_highlight_changed.clone();
 
     let mut gesture = GestureDetector::new(container)
-        .cursor(crate::design::theme::action_cursor())
+        .cursor(now.pick(&st.mouse_cursor).unwrap_or_else(crate::design::theme::action_cursor))
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || {
             if pressed.peek()
@@ -581,6 +657,7 @@ pub struct IconButton {
     icon_size: Option<f64>,
     padding: Option<f64>,
     variant: ButtonVariant,
+    style: ButtonStyle,
     on_pressed: Option<Callback>,
     disabled: bool,
     label: String,
@@ -594,6 +671,7 @@ pub fn icon_button(kind: impl Into<IconData>) -> IconButton {
         icon_size: None,
         padding: None,
         variant: ButtonVariant::Ghost,
+        style: ButtonStyle::new(),
         on_pressed: None,
         disabled: false,
         label: String::new(),
@@ -603,6 +681,11 @@ pub fn icon_button(kind: impl Into<IconData>) -> IconButton {
 impl IconButton {
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
+        self
+    }
+    /// The look as Flutter's [`ButtonStyle`], over the variant and the size.
+    pub fn style(mut self, style: ButtonStyle) -> Self {
+        self.style = style;
         self
     }
     /// The control size (same scale as [`Button::size`]); the button is a
@@ -661,32 +744,55 @@ fn render_icon_button(b: &IconButton) -> Element {
         ButtonVariant::Destructive => (Some(th.colors.destructive), th.colors.destructive_foreground, false),
         _ => (None, th.colors.foreground, false),
     };
-    let hv = if b.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
-    let pr = if b.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };
+    let st = &b.style;
+    let (hover_secs, press_secs) = st.animation_duration.map_or((0.12, 0.07), |s| (s, s));
+    let hv = if b.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, hover_secs) };
+    let pr = if b.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, press_secs) };
     let focused = !b.disabled && node.is_focus_visible();
-    let bg = interactive_bg(b.variant, base_bg, false, None, hv, pr);
+    let now = moment(hv, pr, focused, b.disabled);
+    let bg = st.fill(&now, base_bg, interactive_bg(b.variant, base_bg, false, None, hv, pr), |c| {
+        interactive_bg(b.variant, Some(c), true, None, hv, pr)
+    });
+    let fg = now.color(&st.icon_color, now.color(&st.foreground_color, fg));
 
-    let mut decoration = BoxDecoration::new().radius(BorderRadius::all(th.radius));
+    let outline = Outline::of(now.pick(&st.shape), BorderRadius::all(th.radius));
+    let mut decoration = outline.on(BoxDecoration::new());
+    if let Some(shadows) = st.shadows(&now) {
+        decoration.shadows = shadows;
+    }
     if let Some(bg) = bg {
         decoration = decoration.color(bg);
     }
-    if border {
-        decoration = decoration.border(Border::new(th.colors.input, 1.0));
+    if let Some(side) = side_now(st, &now, border.then(|| BorderSide::new(th.colors.input, 1.0))) {
+        decoration = decoration.border(Border::all(side));
     }
     // Focus ring: foreground, so the border's layout space never changes on focus.
-    let ring = focused.then(|| {
-        BoxDecoration::new().radius(BorderRadius::all(th.radius)).border(Border::new(th.colors.ring, 2.0))
-    });
+    let ring = focused.then(|| outline.on(BoxDecoration::new()).border(Border::new(th.colors.ring, 2.0)));
     let m = b.size.metrics();
-    let isz = b.icon_size.unwrap_or(m.icon);
+    let isz = now.pick(&st.icon_size).or(b.icon_size).unwrap_or(m.icon);
     let glyph = icon(b.kind).size(isz).color(fg);
-    let mut container = match b.padding {
-        Some(pad) => Container::new().decoration(decoration).padding(EdgeInsets::all(pad)).child(glyph),
+    let sizes = st.constraints(&now, m.height);
+    let mut container = match now.pick(&st.padding).or(b.padding.map(EdgeInsets::all)) {
+        Some(pad) => {
+            // In a button larger than its icon and padding the icon stays in the middle.
+            let glyph = Align::new(st.alignment.unwrap_or(Alignment::CENTER), glyph)
+                .width_factor(1.0)
+                .height_factor(1.0);
+            Container::new().decoration(decoration).padding(pad).child(glyph)
+        }
+        None if sizes.is_some() => {
+            let at = st.alignment.unwrap_or(Alignment::CENTER);
+            let glyph = Align::new(at, glyph).width_factor(1.0).height_factor(1.0);
+            Container::new().decoration(decoration).child(glyph)
+        }
         None => {
             let side = m.height.max(isz);
             Container::new().decoration(decoration).width(side).height(side).child(center(glyph))
         }
     };
+    if let Some(c) = sizes {
+        container = container.constraints(c);
+    }
     if let Some(ring) = ring {
         container = container.foreground_decoration(ring);
     }
@@ -700,10 +806,7 @@ fn render_icon_button(b: &IconButton) -> Element {
     };
 
     if b.disabled {
-        return a11y(
-            GestureDetector::new(Opacity::new(0.55, container)).cursor(Cursor::NotAllowed).into_widget(),
-            true,
-        );
+        return a11y(dimmed(st, &now, container), true);
     }
 
     // Register keyboard activation (Enter/Space while focused).
@@ -714,7 +817,7 @@ fn render_icon_button(b: &IconButton) -> Element {
     node.register(activation, None, false);
 
     let mut gesture = GestureDetector::new(container)
-        .cursor(crate::design::theme::action_cursor())
+        .cursor(now.pick(&st.mouse_cursor).unwrap_or_else(crate::design::theme::action_cursor))
         .on_hover_enter(move || hovered.set(true))
         .on_hover_exit(move || {
             hovered.set(false);

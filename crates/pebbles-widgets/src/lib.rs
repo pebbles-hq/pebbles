@@ -39,7 +39,7 @@ mod services;
 // internal organization.
 #[cfg(feature = "image-view")]
 pub use components::display::image_view;
-pub use design::{fonts, modifiers, style, text_direction, theme};
+pub use design::{fonts, modifiers, style, text_direction, theme, widget_state};
 pub use platform::{native_menu, window, window_chrome};
 pub use services::{dialog, global_menu, overlay, sheet, toast};
 
@@ -75,6 +75,7 @@ pub use theme::{
     theme_override, toggle_theme,
 };
 pub use toast::{Toast, ToastId, ToastVariant, dismiss_toast, toast};
+pub use widget_state::{WidgetState, WidgetStateProperty, WidgetStates};
 pub use widgets::{
     Align, AnimatedContainer, AnimatedGrid, AnimatedList, AspectRatio, CanvasWidget, ClipRRect, ColoredBox,
     Column, ConstrainedBox, Container, DecoratedBox, DefaultTextStyle, EditableText, Expanded, FittedBox,

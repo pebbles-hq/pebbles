@@ -15,7 +15,7 @@
 use std::f64::consts::TAU;
 
 use pebbles_foundation::{Alignment, Axis, EdgeInsets, Offset, Rect};
-use pebbles_render::{Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BoxShadow};
+use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow};
 
 use std::rc::Rc;
 
@@ -397,18 +397,6 @@ fn lerp_radius(a: BorderRadius, b: BorderRadius, t: f64) -> BorderRadius {
         bottom_left: lerp_f64(a.bottom_left, b.bottom_left, t),
     }
 }
-fn lerp_side(a: BorderSide, b: BorderSide, t: f64) -> BorderSide {
-    // A side that isn't drawn is the other one, see-through (Flutter `BorderSide.lerp`).
-    let seen = |s: BorderSide, other: BorderSide| {
-        if s.style == BorderStyle::None { other.color.with_alpha(0.0) } else { s.color }
-    };
-    BorderSide {
-        color: lerp_color(seen(a, b), seen(b, a), t),
-        width: lerp_f64(a.width, b.width, t),
-        style: BorderStyle::Solid,
-        stroke_align: lerp_f64(a.stroke_align, b.stroke_align, t),
-    }
-}
 fn lerp_shadow(a: &BoxShadow, b: &BoxShadow, t: f64) -> BoxShadow {
     BoxShadow {
         color: lerp_color(a.color, b.color, t),
@@ -438,10 +426,10 @@ fn lerp_decoration(a: &BoxDecoration, b: &BoxDecoration, t: f64) -> BoxDecoratio
         radius: lerp_radius(a.radius, b.radius, t),
         border: match (a.border, b.border) {
             (Some(x), Some(y)) => Some(Border {
-                top: lerp_side(x.top, y.top, t),
-                right: lerp_side(x.right, y.right, t),
-                bottom: lerp_side(x.bottom, y.bottom, t),
-                left: lerp_side(x.left, y.left, t),
+                top: BorderSide::lerp(x.top, y.top, t),
+                right: BorderSide::lerp(x.right, y.right, t),
+                bottom: BorderSide::lerp(x.bottom, y.bottom, t),
+                left: BorderSide::lerp(x.left, y.left, t),
             }),
             (x, y) => y.or(x),
         },
