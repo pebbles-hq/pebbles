@@ -11,7 +11,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use pebbles_foundation::{Alignment, Color, CrossAxisAlignment, EdgeInsets, Offset};
+use pebbles_foundation::{
+    Alignment, Color, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, Offset, TextAlign,
+};
 use pebbles_render::text_edit as edit;
 use pebbles_render::{
     BorderSide, BoxConstraints, Cursor, FontStyle, IconData, IconKind, PointerEvent, TextFieldStyle,
@@ -23,7 +25,7 @@ use super::{ButtonVariant, icon_button};
 use crate::components::icon;
 use crate::theme::{hover_border, mix, theme};
 use crate::widgets::{
-    Container, Expanded, GestureDetector, Opacity, editable, gap_w, position_probe, row, text,
+    Container, Expanded, GestureDetector, Opacity, editable, flexible, gap_w, position_probe, row, text,
 };
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{
@@ -196,6 +198,7 @@ pub struct TextField {
     decoration: InputDecoration,
     text_style: TextStyle,
     cursor: CursorLook,
+    text_align: Option<TextAlign>,
     size: crate::theme::ControlSize,
 }
 
@@ -268,6 +271,12 @@ impl TextField {
     /// The caret's colour.
     pub fn cursor_color(mut self, color: Color) -> Self {
         self.cursor.color = Some(color);
+        self
+    }
+    /// Where the text stands in a one-line field (Flutter `textAlign`): at the start (the default), in the middle or
+    /// at the end. A text area's stays at the start.
+    pub fn text_align(mut self, align: TextAlign) -> Self {
+        self.text_align = Some(align);
         self
     }
     /// The caret's width (default 1.5).
@@ -465,6 +474,7 @@ struct Props {
     decoration: InputDecoration,
     text_style: TextStyle,
     cursor: CursorLook,
+    text_align: Option<TextAlign>,
     size: crate::theme::ControlSize,
 }
 
@@ -506,6 +516,7 @@ impl IntoWidget for TextField {
                 decoration: self.decoration,
                 text_style: self.text_style,
                 cursor: self.cursor,
+                text_align: self.text_align,
                 size: self.size,
             },
         )
@@ -1033,6 +1044,12 @@ fn render_field(p: &Props) -> AnyWidget {
     } else {
         false // read-only shows a selection but never an edit caret
     };
+    let place = match p.text_align {
+        _ if p.multiline => MainAxisAlignment::Start,
+        Some(TextAlign::Center) => MainAxisAlignment::Center,
+        Some(TextAlign::Right | TextAlign::End) => MainAxisAlignment::End,
+        _ => MainAxisAlignment::Start,
+    };
     let inner = editable(val)
         .placeholder(eff_placeholder.clone())
         .selection(sel_a, sel_f)
@@ -1041,17 +1058,23 @@ fn render_field(p: &Props) -> AnyWidget {
         .caret_visible(caret_visible)
         .obscure(eff_obscure)
         .multiline(p.multiline)
+        .hug(place != MainAxisAlignment::Start)
         .field_id(ed.id)
         .style(style.clone());
     // Where the text lies in the window, against the field's corner: a press finds its letter whatever stands
     // before it. Not reactive: reported while painting.
     let spots = create_signal_with(|| Rc::new(Spots::default())).peek();
-    let moved = d.moves_text();
+    let moved = d.moves_text() || place != MainAxisAlignment::Start;
     let inner = if moved {
         let spots = spots.clone();
         position_probe(move |at, _| spots.text.set(Some(at)), inner).into_widget()
     } else {
         inner.into_widget()
+    };
+    let inner = if place == MainAxisAlignment::Start {
+        inner
+    } else {
+        row(vec![flexible(inner).into_widget()]).main_axis_alignment(place).into_widget()
     };
 
     let hovered = create_signal(false);

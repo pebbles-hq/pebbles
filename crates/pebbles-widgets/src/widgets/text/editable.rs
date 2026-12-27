@@ -19,6 +19,7 @@ pub struct EditableText {
     pub focused: bool,
     pub caret_visible: bool,
     pub obscure: Option<char>,
+    pub hug: bool,
     pub multiline: bool,
     pub field_id: u64,
     pub style: TextFieldStyle,
@@ -35,6 +36,7 @@ pub fn editable(text: impl Into<String>) -> EditableText {
         focused: false,
         caret_visible: true,
         obscure: None,
+        hug: false,
         multiline: false,
         field_id: 0,
         style: TextFieldStyle::default(),
@@ -69,6 +71,11 @@ impl EditableText {
         self.caret_visible = visible;
         self
     }
+    /// As wide as its text instead of the room there is (one line only).
+    pub fn hug(mut self, on: bool) -> Self {
+        self.hug = on;
+        self
+    }
     pub fn obscure(mut self, ch: Option<char>) -> Self {
         self.obscure = ch;
         self
@@ -95,6 +102,7 @@ impl EditableText {
         r.focused = self.focused;
         r.caret_visible = self.caret_visible;
         r.obscure = self.obscure;
+        r.hug = self.hug;
         r.multiline = self.multiline;
         r.field_id = self.field_id;
         r
@@ -121,6 +129,7 @@ impl RenderWidget for EditableText {
             r.focused = self.focused;
             r.caret_visible = self.caret_visible;
             r.obscure = self.obscure;
+            r.hug = self.hug;
             r.multiline = self.multiline;
             r.field_id = self.field_id;
             r.style = self.style.clone();

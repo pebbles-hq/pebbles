@@ -28,6 +28,7 @@ All notable changes to Pebbles are documented here. The format follows
   none, underline, outline) for enabled, focused, error, focused error and disabled, fill per state,
   hover and focus colour, content padding, constraints, icons with their colours, prefix and suffix
   text, and the texts and styles of label, hint, helper, error and counter. The label stays above.
+- `TextField::text_align`: a one-line field's text at the start, in the middle or at the end.
 - `TextField::text_style`, `cursor_color`, `cursor_width`, `cursor_radius`.
 - `BorderSide::lerp`.
 - `BoxDecoration::elevation` and `BoxShadow::elevation`: Material's shadows, 0 to 24.
