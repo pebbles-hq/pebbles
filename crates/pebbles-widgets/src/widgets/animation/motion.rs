@@ -413,6 +413,8 @@ fn lerp_shadow(a: &BoxShadow, b: &BoxShadow, t: f64) -> BoxShadow {
                 }
             }
         },
+        // The new kind shows from the middle on.
+        inset: if t < 0.5 { a.inset } else { b.inset },
     }
 }
 /// Interpolate the animatable parts of a decoration; snap the rest at the midpoint.
@@ -440,6 +442,7 @@ fn lerp_decoration(a: &BoxDecoration, b: &BoxDecoration, t: f64) -> BoxDecoratio
         },
         // Non-scalar / rare fields: snap at the midpoint.
         gradient: snap.gradient.clone(),
+        border_gradient: snap.border_gradient.clone(),
         shape: snap.shape,
         image: snap.image.clone(),
         image_fit: snap.image_fit,

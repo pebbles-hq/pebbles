@@ -35,6 +35,9 @@ All notable changes to Pebbles are documented here. The format follows
 ### Added: what Flutter doesn't have
 - `BorderStyle` has `Dashed`, `Dotted` and `Double`, for a whole border, single sides, buttons and
   inputs, spread along each side as browsers do. `cargo run -p pebbles --example border_styles`.
+- `BoxShadow::inset`: a shadow that falls into the box, under its border.
+- `BoxDecoration::border_gradient`: the border in a gradient, with any width, line and corners.
+  `cargo run -p pebbles --example beyond_flutter`.
 
 ### Changed: Material looks like Material 3
 - With `DesignLanguage::Material` every ready-made widget takes Material 3's shape, as Flutter draws
