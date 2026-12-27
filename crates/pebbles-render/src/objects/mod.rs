@@ -59,7 +59,7 @@ pub use measure::{RenderMeasureProbe, RenderPositionProbe};
 pub use overflow::{RenderLimitedBox, RenderOverflowBox};
 pub use paragraph::{
     FontFeature, FontVariation, ParagraphStyle, Placeholder, PlaceholderAlignment, RenderParagraph,
-    StrutStyle, TextDecorationStyle, TextShadow, TextSpanStyle,
+    StrutStyle, TextDecorationStyle, TextShadow, TextSpanStyle, TextStroke,
 };
 pub use pointer::{
     Cursor, PointerButton, PointerEvent, PointerScrollEvent, PointerSignalCallback, RenderPointerListener,

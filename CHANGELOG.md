@@ -42,6 +42,8 @@ All notable changes to Pebbles are documented here. The format follows
 - `BoxShadow::inset`: a shadow that falls into the box, under its border.
 - `BoxDecoration::border_gradient`: the border in a gradient, with any width, line and corners.
   `cargo run -p pebbles --example beyond_flutter`.
+- A line round letters: `stroke` on `TextStyle`, `text`, `span` and `text_rich` with a `TextStroke` (width, colour, and
+  `behind` for under the letters), as CSS `-webkit-text-stroke` and `paint-order`. The text's size does not change.
 
 ### Changed: Material looks like Material 3
 - With `DesignLanguage::Material` every ready-made widget takes Material 3's shape, as Flutter draws

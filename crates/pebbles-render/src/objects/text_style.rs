@@ -5,7 +5,7 @@ use pebbles_foundation::Color;
 
 use crate::decoration::Gradient;
 
-use super::paragraph::{FontFeature, FontVariation, TextDecorationStyle, TextShadow};
+use super::paragraph::{FontFeature, FontVariation, TextDecorationStyle, TextShadow, TextStroke};
 
 /// How thick the glyphs are (Flutter `FontWeight`): 100 to 900, and anything between for a variable font.
 /// A plain number works wherever a `FontWeight` is asked for.
@@ -83,6 +83,8 @@ pub struct TextStyle {
     pub background_color: Option<Color>,
     /// The letters in a gradient, in place of `color` (in Flutter a `foreground` paint with a shader).
     pub gradient: Option<Gradient>,
+    /// A line round the letters (in Flutter a second text with a stroked `foreground` paint).
+    pub stroke: Option<TextStroke>,
     /// Logical pixels.
     pub font_size: Option<f32>,
     pub font_weight: Option<FontWeight>,
@@ -115,6 +117,7 @@ impl Default for TextStyle {
             color: None,
             background_color: None,
             gradient: None,
+            stroke: None,
             font_size: None,
             font_weight: None,
             font_style: None,
@@ -149,6 +152,10 @@ impl TextStyle {
     }
     pub fn gradient(mut self, gradient: Gradient) -> Self {
         self.gradient = Some(gradient);
+        self
+    }
+    pub fn stroke(mut self, stroke: TextStroke) -> Self {
+        self.stroke = Some(stroke);
         self
     }
     pub fn background_color(mut self, color: Color) -> Self {
@@ -234,6 +241,7 @@ impl TextStyle {
             background_color: other.background_color.or(self.background_color),
             // A colour set later is the colour of the text, not one under this gradient.
             gradient: other.gradient.clone().or(self.gradient.clone().filter(|_| other.color.is_none())),
+            stroke: other.stroke.or(self.stroke),
             font_size: other.font_size.or(self.font_size),
             font_weight: other.font_weight.or(self.font_weight),
             font_style: other.font_style.or(self.font_style),

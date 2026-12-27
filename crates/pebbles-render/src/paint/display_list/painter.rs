@@ -361,6 +361,33 @@ impl<'a> Painter<'a> {
             transform,
             glyph_transform,
             style,
+            stroke: 0.0,
+            glyphs: glyphs.collect(),
+        });
+    }
+
+    /// Record a line `width` local px wide along the edges of a glyph run (`draw_glyphs` fills them).
+    #[allow(clippy::too_many_arguments)]
+    pub fn stroke_glyphs(
+        &mut self,
+        font: &FontData,
+        font_size: f32,
+        normalized_coords: &[NormalizedCoord],
+        brush: &Brush,
+        transform: Affine,
+        glyph_transform: Option<Affine>,
+        width: f32,
+        glyphs: impl Iterator<Item = Glyph>,
+    ) {
+        self.scene.push(Op::Glyphs {
+            font: font.clone(),
+            font_size,
+            normalized_coords: normalized_coords.to_vec(),
+            brush: brush.clone(),
+            transform,
+            glyph_transform,
+            style: Fill::NonZero,
+            stroke: width,
             glyphs: glyphs.collect(),
         });
     }

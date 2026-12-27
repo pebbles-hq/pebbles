@@ -56,6 +56,8 @@ pub(crate) struct OutlineKey {
     pub glyph_id: u16,
     pub size_q: u32,
     pub coords_hash: u64,
+    /// 0: the outline; else the shape of a line this wide along it, in 1/64 px.
+    pub stroke_q: u32,
 }
 
 /// swash outlines for the outline route: one reused scale context plus a bounded LRU cache of
@@ -81,6 +83,19 @@ impl OutlineSource {
         size: f32,
         coords: &[i16],
     ) -> Option<std::sync::Arc<BezPath>> {
+        self.cached_line(font, id, size, coords, 0.0)
+    }
+
+    /// [`Self::cached`], or with a `stroke` width the shape of a line along the outline (its corners as
+    /// browsers draw them: mitred up to four times the width).
+    pub(crate) fn cached_line(
+        &mut self,
+        font: &peniko::FontData,
+        id: u16,
+        size: f32,
+        coords: &[i16],
+        stroke: f32,
+    ) -> Option<std::sync::Arc<BezPath>> {
         let key = OutlineKey {
             font_blob: font.data.id(),
             font_index: font.index,
@@ -94,6 +109,7 @@ impl OutlineSource {
                 coords.hash(&mut h);
                 h.finish().max(1)
             },
+            stroke_q: super::num::to_u32_round(stroke * 64.0)?,
         };
         let frame = self.frame;
         if let Some((path, used)) = self.map.get_mut(&key) {
@@ -105,6 +121,11 @@ impl OutlineSource {
         #[cfg(test)]
         {
             self.extracted += 1;
+        }
+        if ok && stroke > 0.0 {
+            let line =
+                kurbo::Stroke::new(f64::from(stroke)).with_join(kurbo::Join::Miter).with_miter_limit(4.0);
+            path = kurbo::stroke(path.elements().iter().copied(), &line, &kurbo::StrokeOpts::default(), 0.02);
         }
         let path = std::sync::Arc::new(if ok { path } else { BezPath::new() });
         self.map.insert(key, (std::sync::Arc::clone(&path), frame));
@@ -192,6 +213,7 @@ impl Walk<'_> {
         premul: [f32; 4],
         m: Affine,
         glyph_transform: Option<Affine>,
+        stroke: f32,
         glyphs: &[Glyph],
         idx: u32,
     ) {
@@ -216,11 +238,15 @@ impl Walk<'_> {
                 continue;
             }
             // R25: cull before extracting the outline.
-            if super::glyphs::glyph_culled(pen, f64::from(font_size), linear, scissor) {
+            if super::glyphs::glyph_culled(pen, f64::from(font_size + stroke), linear, scissor) {
                 self.plan.stats.culled_glyphs += 1;
                 continue;
             }
-            let Some(cached) = self.outlines.cached(font, id, font_size, coords) else {
+            let Some(cached) = self.outlines.cached_line(font, id, font_size, coords, stroke) else {
+                // A picture glyph has no edge to draw along.
+                if stroke > 0.0 {
+                    continue;
+                }
                 // COLR glyphs never get here: R29 splices them first, under any transform.
                 if has_color_strike(font, id) {
                     // R23 2a: no vector form — a transformed quad of the native strike. A

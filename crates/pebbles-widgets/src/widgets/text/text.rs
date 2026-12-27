@@ -98,11 +98,12 @@ impl TextFields {
     pub(crate) const BACKGROUND: u32 = 1 << 22;
     pub(crate) const STRUT: u32 = 1 << 23;
     pub(crate) const GRADIENT: u32 = 1 << 24;
+    pub(crate) const STROKE: u32 = 1 << 25;
     /// What a [`TextStyle`] describes (the rest is the paragraph's: alignment, lines, wrapping).
     pub(crate) const TEXT_STYLE: u32 = Self::ALL
         & !(Self::ALIGN | Self::MAX_LINES | Self::ELLIPSIS | Self::SOFT_WRAP | Self::TAB_WIDTH | Self::STRUT);
     /// Every property (used by `.paragraph_style(..)`, which sets them all).
-    pub(crate) const ALL: u32 = (1 << 25) - 1;
+    pub(crate) const ALL: u32 = (1 << 26) - 1;
 
     pub(crate) fn mark(&mut self, bit: u32) {
         self.0 |= bit;
@@ -208,6 +209,9 @@ pub(crate) fn overlay_fields(base: &mut ParagraphStyle, style: &ParagraphStyle, 
         // A text with a colour of its own is that colour.
         base.gradient = None;
     }
+    if set.has(TextFields::STROKE) {
+        base.stroke = style.stroke;
+    }
     if set.has(TextFields::STRUT) {
         base.strut.clone_from(&style.strut);
     }
@@ -229,6 +233,10 @@ pub(crate) fn apply_text_style(style: &mut ParagraphStyle, set: &mut TextFields,
     if let Some(v) = &ts.gradient {
         style.gradient = Some(v.clone());
         mark(TextFields::GRADIENT);
+    }
+    if let Some(v) = ts.stroke {
+        style.stroke = Some(v);
+        mark(TextFields::STROKE);
     }
     if let Some(v) = ts.background_color {
         style.background = Some(v);
@@ -337,6 +345,13 @@ impl Text {
     pub fn gradient(mut self, gradient: pebbles_render::Gradient) -> Self {
         self.style.gradient = Some(gradient);
         self.set.mark(TextFields::GRADIENT);
+        self
+    }
+
+    /// A line round the letters (CSS `-webkit-text-stroke`).
+    pub fn stroke(mut self, stroke: pebbles_render::TextStroke) -> Self {
+        self.style.stroke = Some(stroke);
+        self.set.mark(TextFields::STROKE);
         self
     }
 
@@ -646,6 +661,7 @@ impl TextSpan {
         if style.gradient.is_some() || style.color.is_some() {
             e.gradient.clone_from(&style.gradient);
         }
+        e.stroke = style.stroke.or(e.stroke);
         e.font_style = style.font_style.or(e.font_style);
         e.letter_spacing = style.letter_spacing.or(e.letter_spacing);
         e.word_spacing = style.word_spacing.or(e.word_spacing);
@@ -703,6 +719,11 @@ impl TextSpan {
     /// The run's letters in a gradient over the box around the run, in place of its colour.
     pub fn gradient(mut self, gradient: pebbles_render::Gradient) -> Self {
         self.extra.gradient = Some(gradient);
+        self
+    }
+    /// A line round the run's letters.
+    pub fn stroke(mut self, stroke: pebbles_render::TextStroke) -> Self {
+        self.extra.stroke = Some(stroke);
         self
     }
     /// A fill behind the run spanning its line box.
@@ -820,6 +841,12 @@ impl RichText {
     pub fn gradient(mut self, gradient: pebbles_render::Gradient) -> Self {
         self.base.gradient = Some(gradient);
         self.set.mark(TextFields::GRADIENT);
+        self
+    }
+    /// A line round the letters; a span may have its own.
+    pub fn stroke(mut self, stroke: pebbles_render::TextStroke) -> Self {
+        self.base.stroke = Some(stroke);
+        self.set.mark(TextFields::STROKE);
         self
     }
     /// Base text color.

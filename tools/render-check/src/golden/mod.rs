@@ -559,9 +559,13 @@ impl Target {
                 brush,
                 transform,
                 glyph_transform,
+                stroke,
                 glyphs,
                 ..
             } => {
+                if *stroke > 0.0 {
+                    return Err(CheckError::GoldenUnsupported("a line round letters"));
+                }
                 let (t, g, w, h) = (outer * *transform, *glyph_transform, self.w, self.h);
                 let Some(paint) = Paint::new(brush, t, 1.0)? else { return Ok(()) };
                 // 02 §7.7: color glyphs use only the run's alpha; COLR `0xFFFF` = the run color.
