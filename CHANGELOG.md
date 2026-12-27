@@ -17,7 +17,7 @@ All notable changes to Pebbles are documented here. The format follows
   slice, scale; `ImageFit` has `FitWidth`, `FitHeight` and `ScaleDown`. `.image(picture)` works as before.
 - Gradients take `stops`, `tile_mode` (clamp, repeated, mirror, decal), `rotation`, `center` and, for a
   radial one, `focal`. The variants of `Gradient` have new fields; its constructors are unchanged.
-- `BorderSide` has `stroke_align` (inside, centre, outside) and `style` (none, solid);
+- `BorderSide` has `stroke_align` (inside, centre, outside) and `style`;
   `BorderRadius` has `circular`, `only`, `vertical` and `horizontal`.
 - `ButtonStyle` with Flutter's settings for `button`, `icon_button` and `fab` through `.style(..)`:
   text style, background, foreground, overlay, shadow colour, elevation, padding, least / fixed /
@@ -32,6 +32,10 @@ All notable changes to Pebbles are documented here. The format follows
 - `BorderSide::lerp`.
 - `BoxDecoration::elevation` and `BoxShadow::elevation`: Material's shadows, 0 to 24.
 
+### Added: what Flutter doesn't have
+- `BorderStyle` has `Dashed`, `Dotted` and `Double`, for a whole border, single sides, buttons and
+  inputs, spread along each side as browsers do. `cargo run -p pebbles --example border_styles`.
+
 ### Changed: Material looks like Material 3
 - With `DesignLanguage::Material` every ready-made widget takes Material 3's shape, as Flutter draws
   it: stadium buttons with a veil on hover and press, a rounder FAB, fields and menus with corner 4,
@@ -44,6 +48,7 @@ All notable changes to Pebbles are documented here. The format follows
 - `cargo run -p pebbles --example looks` shows the widgets in the three looks.
 
 ### Fixed
+- A thick border had its square corners rounded off.
 - `paragraph_style` dropped overline, decoration style, colour and thickness, word spacing, font
   features and variations, and the strut.
 - A checkbox was round under Material, like a radio button. A chip filled the row it stood in.
