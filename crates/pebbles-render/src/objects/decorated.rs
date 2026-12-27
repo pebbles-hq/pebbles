@@ -6,11 +6,13 @@ use pebbles_foundation::{Alignment, Axis, Color, Offset, Rect, Size};
 use peniko::{Extend, Fill};
 
 use crate::constraints::BoxConstraints;
+use crate::corner::{CornerShape, ShapedRect};
 use crate::decoration::{
     BlendMode, Border, BorderSide, BorderStyle, BoxDecoration, BoxShape, DecorationImage, Gradient,
     GradientPaint, ImageRepeat, TileMode,
 };
 use crate::object::RenderObject;
+use crate::paint::display_list::BlurStyle;
 use crate::tree::{IntrinsicCx, LayoutCx, PaintCx};
 
 /// Paints a decoration around its (optional) single child.
@@ -116,6 +118,17 @@ impl RenderObject for RenderDecoratedBox {
                     ),
                 );
             }
+            if let Outline::Shaped(s) = path {
+                let at = Affine::translate((shadow.offset.x, shadow.offset.y));
+                shaped_shadow(
+                    cx,
+                    at,
+                    shadow.color,
+                    ShapedRect { offset: -shadow.spread, ..s },
+                    shadow.blur_sigma(),
+                );
+                continue;
+            }
             cx.scene.draw_blurred_rounded_rect(
                 Affine::IDENTITY,
                 shadow_rect,
@@ -166,6 +179,8 @@ impl RenderObject for RenderDecoratedBox {
 enum Outline {
     RRect(kurbo::RoundedRect),
     Circle(Circle),
+    /// Corners other than round ones: no primitive of the renderer, so a path.
+    Shaped(ShapedRect),
 }
 
 /// The outline for a decoration, plus an equivalent corner radius for shadows.
@@ -176,7 +191,16 @@ fn outline(d: &BoxDecoration, size: Size, rect: Rect) -> (Outline, f64) {
             let center = Point::new(rect.x0 + size.width / 2.0, rect.y0 + size.height / 2.0);
             (Outline::Circle(Circle::new(center, r)), r)
         }
-        BoxShape::Rectangle => (Outline::RRect(rect.to_rounded_rect(d.radius.to_radii())), d.radius.max()),
+        BoxShape::Rectangle => {
+            let round = rect.to_rounded_rect(d.radius.to_radii());
+            let square = round.radii().as_single_radius() == Some(0.0);
+            let path = if d.corner_shape == CornerShape::Round || square {
+                Outline::RRect(round)
+            } else {
+                Outline::Shaped(ShapedRect { rect, radii: round.radii(), shape: d.corner_shape, offset: 0.0 })
+            };
+            (path, d.radius.max())
+        }
     }
 }
 
@@ -190,6 +214,7 @@ fn fill_outline<'b>(
     match o {
         Outline::RRect(r) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, turn, &r),
         Outline::Circle(c) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, turn, &c),
+        Outline::Shaped(s) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, turn, &s.path()),
     }
 }
 
@@ -198,6 +223,7 @@ fn fill_outline<'b>(
 fn deflate(o: Outline, d: f64) -> Outline {
     match o {
         Outline::Circle(c) => Outline::Circle(Circle::new(c.center, (c.radius - d).max(0.0))),
+        Outline::Shaped(s) => Outline::Shaped(ShapedRect { offset: s.offset + d, ..s }),
         Outline::RRect(r) => {
             let (b, q) = (r.rect(), r.radii());
             let rect = Rect::new(b.x0 + d, b.y0 + d, (b.x1 - d).max(b.x0 + d), (b.y1 - d).max(b.y0 + d));
@@ -225,6 +251,27 @@ fn stroke_outline<'b>(
     match o {
         Outline::RRect(r) => cx.scene.stroke(stroke, Affine::IDENTITY, brush, None, &r),
         Outline::Circle(c) => cx.scene.stroke(stroke, Affine::IDENTITY, brush, None, &c),
+        // The room between its two edges: they keep their distance, which the edges of a stroked corner do not.
+        Outline::Shaped(s) => {
+            let edge = |by: f64| ShapedRect { offset: s.offset + by, ..s };
+            let (outer, inner) = (edge(-stroke.width / 2.0), edge(stroke.width / 2.0));
+            let mut ring = outer.path();
+            let hole = inner.bounds();
+            if hole.width() > 0.0 && hole.height() > 0.0 {
+                ring.extend(inner.path());
+            }
+            cx.scene.fill(Fill::EvenOdd, Affine::IDENTITY, brush, None, &ring);
+        }
+    }
+}
+
+/// The blurred area of a box with shaped corners.
+fn shaped_shadow(cx: &mut PaintCx<'_>, at: Affine, color: Color, s: ShapedRect, sigma: f64) {
+    let path = s.path();
+    if sigma > 0.0 {
+        cx.scene.fill_blurred(Fill::NonZero, at, color, &path, sigma as f32, BlurStyle::Normal);
+    } else {
+        cx.scene.fill(Fill::NonZero, at, color, None, &path);
     }
 }
 
@@ -233,6 +280,7 @@ fn push_layer_outline(cx: &mut PaintCx<'_>, blend: impl Into<peniko::BlendMode>,
     match o {
         Outline::RRect(r) => cx.scene.push_layer(Fill::NonZero, blend, 1.0, Affine::IDENTITY, &r),
         Outline::Circle(c) => cx.scene.push_layer(Fill::NonZero, blend, 1.0, Affine::IDENTITY, &c),
+        Outline::Shaped(s) => cx.scene.push_layer(Fill::NonZero, blend, 1.0, Affine::IDENTITY, &s.path()),
     }
 }
 
@@ -283,6 +331,7 @@ fn inner_shadows(cx: &mut PaintCx<'_>, path: Outline, d: &BoxDecoration) {
             (r.rect(), c.top_left.max(c.top_right).max(c.bottom_right).max(c.bottom_left))
         }
         Outline::Circle(c) => (c.bounding_box(), c.radius),
+        Outline::Shaped(s) => (s.bounds(), 0.0),
     };
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return;
@@ -295,8 +344,20 @@ fn inner_shadows(cx: &mut PaintCx<'_>, path: Outline, d: &BoxDecoration) {
         if lit.width() > 0.0 && lit.height() > 0.0 {
             let cut = peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestOut);
             push_layer_outline(cx, cut, inside);
-            let corner = (corner - s.spread).max(0.0);
-            cx.scene.draw_blurred_rounded_rect(Affine::IDENTITY, lit, Color::BLACK, corner, s.blur_sigma());
+            if let Outline::Shaped(edge) = inside {
+                let at = Affine::translate((s.offset.x, s.offset.y));
+                let lit = ShapedRect { offset: edge.offset + s.spread, ..edge };
+                shaped_shadow(cx, at, Color::BLACK, lit, s.blur_sigma());
+            } else {
+                let corner = (corner - s.spread).max(0.0);
+                cx.scene.draw_blurred_rounded_rect(
+                    Affine::IDENTITY,
+                    lit,
+                    Color::BLACK,
+                    corner,
+                    s.blur_sigma(),
+                );
+            }
             cx.scene.pop_layer();
         }
         cx.scene.pop_layer();
@@ -415,6 +476,7 @@ fn border_lines(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, border: Border)
                 let line: BezPath = match deflate(path, outer + side.width / 2.0) {
                     Outline::RRect(r) => from_the_top(r),
                     Outline::Circle(c) => c.to_path(0.1),
+                    Outline::Shaped(s) => s.path(),
                 };
                 let stroke = dashes(&side, line.perimeter(0.1), true);
                 cx.scene.stroke(&stroke, Affine::IDENTITY, side.color, None, &line);
@@ -622,6 +684,7 @@ mod tests {
         match o {
             Outline::Circle(c) => (Some(c), None, c.to_path(0.1)),
             Outline::RRect(r) => (None, Some(r), r.to_path(0.1)),
+            Outline::Shaped(s) => (None, None, s.path()),
         }
     }
 
@@ -1016,5 +1079,47 @@ mod tests {
         assert_eq!(BorderRadius::circular(4.0), BorderRadius::all(4.0));
         assert_eq!(BorderRadius::vertical(1.0, 2.0), BorderRadius::only(1.0, 1.0, 2.0, 2.0));
         assert_eq!(BorderRadius::horizontal(1.0, 2.0), BorderRadius::only(1.0, 2.0, 2.0, 1.0));
+    }
+
+    // ---- PF12: corners that aren't round ----
+
+    #[test]
+    fn shaped_corners_are_paths_and_round_ones_stay_a_primitive() {
+        let d = |shape, r| {
+            BoxDecoration::new().color(Color::BLACK).radius(BorderRadius::all(r)).corner_shape(shape)
+        };
+        let first = |d| match ops_of(d).remove(0) {
+            Op::Fill { shape, .. } => shape,
+            _ => panic!("a fill"),
+        };
+        let path = |g: &Geometry| matches!(g, Geometry::Path(_));
+        assert!(path(&first(d(CornerShape::Cut, 8.0))) && path(&first(d(CornerShape::Smooth, 8.0))));
+        assert!(!path(&first(d(CornerShape::Round, 8.0))));
+        assert!(!path(&first(d(CornerShape::Cut, 0.0))), "a corner without a radius has no shape");
+    }
+
+    #[test]
+    fn a_shaped_box_has_shaped_shadows_and_a_line_of_one_width() {
+        let base = || BoxDecoration::new().radius(BorderRadius::all(10.0)).corner_shape(CornerShape::Cut);
+        let shadow = |blur| BoxShadow::css(Color::BLACK, Offset::new(0.0, 4.0), blur, 2.0);
+        let ops = ops_of(base().shadow(shadow(8.0)).shadow(shadow(0.0)));
+        assert!(
+            matches!(&ops[..], [Op::BlurredFill { sigma, .. }, Op::Fill { .. }] if *sigma == 4.0),
+            "{ops:?}"
+        );
+        // The ring between the box's edge and the same outline 3 px further in: 3 px of each side and of each cut.
+        let ops = ops_of(base().border(Border::new(Color::BLACK, 3.0)));
+        let [Op::Fill { shape: Geometry::Path(ring), style: Fill::EvenOdd, .. }] = &ops[..] else {
+            panic!("{ops:?}")
+        };
+        let subpaths = ring.elements().iter().filter(|e| matches!(e, kurbo::PathEl::MoveTo(_))).count();
+        assert_eq!(subpaths, 2);
+        assert_eq!(ring.bounding_box(), Rect::new(0.0, 0.0, 100.0, 50.0));
+        // Shadows into the box: its colour, less the blurred part the light reaches.
+        let ops = ops_of(base().shadow(shadow(8.0).inset()));
+        assert!(
+            ops.iter().any(|o| matches!(o, Op::BlurredFill { .. }))
+                && !ops.iter().any(|o| matches!(o, Op::BlurredRect { .. }))
+        );
     }
 }
