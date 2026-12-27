@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use pebbles_foundation::Rect;
+use pebbles_foundation::{Rect, Size};
 
 use crate::reactive::{
     Signal, create_cleanup, create_root_signal, current_window, dispose_root_signal, owner_id,
@@ -18,6 +18,7 @@ use crate::reactive::{
 
 thread_local! {
     static BOUNDS: RefCell<HashMap<(u32, u64), Signal<Rect>>> = RefCell::new(HashMap::new());
+    static SIZES: RefCell<HashMap<(u32, u64), Signal<Size>>> = RefCell::new(HashMap::new());
     static FOCUS_BOUNDS: RefCell<Option<Signal<Option<Rect>>>> = const { RefCell::new(None) };
 }
 
@@ -65,6 +66,45 @@ pub fn use_bounds() -> Rect {
     sig.get()
 }
 
+/// Component hook: this component's own laid-out size in its own units, from the last frame's
+/// layout: what Flutter's `LayoutBuilder` works with. Unlike the size of [`use_bounds`]' rect,
+/// a scale around it (a zoomed canvas, a `FittedBox`) does not change it. `Size::ZERO` until it
+/// has been laid out once. Reading it subscribes.
+pub fn use_size() -> Size {
+    let window = current_window();
+    let Some(id) = owner_id() else {
+        return Size::ZERO;
+    };
+    let sig =
+        SIZES.with(|b| *b.borrow_mut().entry((window, id)).or_insert_with(|| create_root_signal(Size::ZERO)));
+    create_cleanup(move || forget_size(window, id));
+    sig.get()
+}
+
+/// Shell-only: the `(window, source)` keys wanting their size (see [`wanted_bounds`]).
+pub fn wanted_sizes() -> Vec<(u32, u64)> {
+    SIZES.with(|b| b.borrow().keys().copied().collect())
+}
+
+/// Shell-only: publish `size` for `(window, source)`. Returns whether it changed.
+pub fn publish_size(window: u32, source: u64, size: Size) -> bool {
+    let sig = SIZES.with(|b| b.borrow().get(&(window, source)).copied());
+    if let Some(sig) = sig
+        && sig.peek() != size
+    {
+        sig.set(size);
+        return true;
+    }
+    false
+}
+
+/// Shell-only: drop a size key whose element is gone, with its root signal.
+pub fn forget_size(window: u32, source: u64) {
+    if let Some(s) = SIZES.with(|b| b.borrow_mut().remove(&(window, source))) {
+        dispose_root_signal(s);
+    }
+}
+
 /// Shell-only: the `(window, source)` keys currently wanting bounds, so the shell can
 /// look each up in the render tree after layout.
 pub fn wanted_bounds() -> Vec<(u32, u64)> {
@@ -92,7 +132,7 @@ pub fn forget_bounds(window: u32, source: u64) {
     }
 }
 
-/// Number of live bounds entries.
+/// Number of live bounds and size entries.
 pub fn census_bounds() -> usize {
-    BOUNDS.with(|b| b.borrow().len())
+    BOUNDS.with(|b| b.borrow().len()) + SIZES.with(|b| b.borrow().len())
 }

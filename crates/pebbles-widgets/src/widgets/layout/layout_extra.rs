@@ -20,7 +20,7 @@ use pebbles_render::{
 
 use crate::widgets::{Opacity, SizedBox, clip_rrect, column, ignore_pointer, overflow_box, row, stack};
 use pebbles_core::widget::{AnyWidget, IntoWidget, RenderWidget};
-use pebbles_core::{Element, component_props, use_bounds};
+use pebbles_core::{Element, component_props, use_size};
 
 // ===========================================================================
 // Offstage — in the tree, but zero-size + not painted/hit
@@ -657,7 +657,7 @@ impl RenderWidget for Flow {
 /// `LayoutBuilder`.
 ///
 /// NOTE: Pebbles builds the widget tree before layout, so — unlike Flutter — this
-/// reads the size from the *previous* frame ([`use_bounds`]) and is therefore one
+/// reads the size from the *previous* frame ([`use_size`]) and is therefore one
 /// frame behind on the first paint and on a resize. It reports the size this widget
 /// was actually given, so let it stretch (e.g. inside an `Expanded`/stretch column)
 /// for a responsive width.
@@ -678,6 +678,5 @@ impl IntoWidget for LayoutBuilder {
 }
 
 fn render_layout_builder(b: &LayoutBuilder) -> Element {
-    let bounds = use_bounds(); // window-space rect, one frame behind
-    (b.builder)(Size::new(bounds.width(), bounds.height()))
+    (b.builder)(use_size()) // one frame behind
 }

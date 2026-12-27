@@ -1021,6 +1021,30 @@ mod tests {
         assert_eq!(SEEN.with(Cell::get), super::DEFAULT_WINDOW.width, "builder got the window width");
     }
 
+    fn scaled_probe() -> impl IntoWidget {
+        pebbles_widgets::Transform::scale(
+            0.5,
+            pebbles_widgets::sized_box(pebbles_widgets::layout_builder(|size| {
+                SEEN.with(|s| s.set(size.width));
+                container().height(20.0)
+            }))
+            .width(300.0),
+        )
+    }
+
+    /// Flutter's `LayoutBuilder` gets the room in its own units: a scaled (zoomed) parent does not change it.
+    #[test]
+    fn layout_builder_sees_its_own_size_under_a_scale() {
+        SEEN.with(|s| s.set(0.0));
+        let mut h = Harness::new();
+        h.mount_widget(pebbles_widgets::align(
+            pebbles_foundation::Alignment::TOP_LEFT,
+            component(scaled_probe).into_widget(),
+        ));
+        h.draw();
+        assert_eq!(SEEN.with(Cell::get), 300.0);
+    }
+
     // ----- a hover-delayed tooltip opens headless -------------------------
 
     fn tooltip_probe() -> impl IntoWidget {
