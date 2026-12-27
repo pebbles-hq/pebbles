@@ -52,6 +52,7 @@ All notable changes to Pebbles are documented here. The format follows
 - `cargo run -p pebbles --example looks` shows the widgets in the three looks.
 
 ### Fixed
+- A list inside a labelled `Semantics` group erased the group's name for screen readers; it takes it now.
 - A thick border had its square corners rounded off.
 - `paragraph_style` dropped overline, decoration style, colour and thickness, word spacing, font
   features and variations, and the strut.
