@@ -1,7 +1,7 @@
 //! The same widgets in Pebbles' three looks: compact, modern and material.
 //!
 //! `cargo run -p pebbles --example looks` opens a window with a switch between them;
-//! `cargo run -p pebbles --example looks -- folder` writes one picture of each instead.
+//! `cargo run -p pebbles --example looks -- folder` writes two pictures of each instead.
 
 use pebbles::prelude::*;
 
@@ -84,6 +84,47 @@ fn page() -> AnyWidget {
     .into_widget()
 }
 
+fn more() -> AnyWidget {
+    column(children![
+        line(children![search_bar().width(220.0), number_stepper(3.0), rating(3.0), kbd("Ctrl K")]),
+        line(children![
+            input_otp(4),
+            filter_chip("Filter").selected(true),
+            choice_chip("Off").disabled(true),
+            button("Off").disabled(true),
+            button("Off").variant(ButtonVariant::Outline).disabled(true),
+        ]),
+        row(children![
+            calendar(|_, _, _| {}).selected(2026, 12, 24),
+            container().width(240.0).child(
+                column(children![
+                    nav_item("Home").icon(tabler::HOME).selected(true),
+                    nav_item("Files").icon(tabler::FILE),
+                    breadcrumb(vec!["Shop".into(), "Orders".into(), "Order 12".into()]),
+                    timeline()
+                        .item(timeline_item("Ordered").time("9:00").tone(TimelineTone::Success))
+                        .item(timeline_item("Packed").time("9:40")),
+                    stat("Orders", "1,284"),
+                ])
+                .cross_axis_alignment(CrossAxisAlignment::Stretch)
+                .main_axis_size(MainAxisSize::Min)
+                .spacing(10.0)
+            ),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Start)
+        .spacing(20.0),
+        table(vec!["Item".into(), "Price".into()]).row(["Tea", "4.00"]).row(["Cake", "5.50"]),
+        bottom_nav()
+            .item(bottom_nav_item(tabler::HOME, "Home").selected(true))
+            .item(bottom_nav_item(tabler::SEARCH, "Search"))
+            .item(bottom_nav_item(tabler::USER, "Me")),
+    ])
+    .cross_axis_alignment(CrossAxisAlignment::Start)
+    .main_axis_size(MainAxisSize::Min)
+    .spacing(16.0)
+    .into_widget()
+}
+
 fn app() -> AnyWidget {
     let now = theme().design;
     let name = LOOKS.iter().find(|(_, l)| *l == now).map_or("compact", |l| l.0);
@@ -94,7 +135,7 @@ fn app() -> AnyWidget {
     });
     padding(
         EdgeInsets::all(24.0),
-        column(children![switcher, page()])
+        column(children![switcher, page(), more()])
             .cross_axis_alignment(CrossAxisAlignment::Start)
             .main_axis_size(MainAxisSize::Min)
             .spacing(20.0),
@@ -107,9 +148,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(folder) = std::env::args().nth(1) {
         for (name, look) in LOOKS {
             set_design(look);
-            let root = padding(EdgeInsets::all(20.0), page()).into_widget();
-            let png = pebbles::shell::capture::capture_png(root, 640, 820, background)?;
-            std::fs::write(std::path::Path::new(&folder).join(format!("{name}.png")), png)?;
+            for (part, build) in [("", page as fn() -> AnyWidget), ("-more", more)] {
+                let root = padding(EdgeInsets::all(20.0), build()).into_widget();
+                let png = pebbles::shell::capture::capture_png(root, 640, 860, background)?;
+                std::fs::write(std::path::Path::new(&folder).join(format!("{name}{part}.png")), png)?;
+            }
         }
         return Ok(());
     }

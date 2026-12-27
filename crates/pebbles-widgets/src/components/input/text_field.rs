@@ -1138,7 +1138,7 @@ fn render_field(p: &Props) -> AnyWidget {
         let pad = theme().pad_all(10.0);
         (pad.left + BASE_BORDER, pad.top + BASE_BORDER)
     } else {
-        (sm.padding_x + BASE_BORDER + lead_off, 10.0)
+        (theme().field_room(&sm) + BASE_BORDER + lead_off, 10.0)
     };
 
     let field: AnyWidget = if p.bare {
@@ -1154,7 +1154,11 @@ fn render_field(p: &Props) -> AnyWidget {
             (c.destructive, 1.5)
         } else {
             (
-                mix(hover_border(hovered.get() && !disabled, c.input, c.foreground), c.ring, fr as f32),
+                mix(
+                    hover_border(hovered.get() && !disabled, c.input, c.foreground),
+                    theme().active_line(),
+                    fr as f32,
+                ),
                 1.0 + fr,
             )
         };
@@ -1166,14 +1170,14 @@ fn render_field(p: &Props) -> AnyWidget {
         let (height, padding, align) = if p.multiline {
             (p.lines as f64 * 20.0 + 20.0 * th.density, th.pad_all(10.0), Alignment::TOP_LEFT)
         } else {
-            (sm.height, EdgeInsets::symmetric(sm.padding_x, 0.0), Alignment::CENTER_LEFT)
+            (sm.height, EdgeInsets::symmetric(theme().field_room(&sm), 0.0), Alignment::CENTER_LEFT)
         };
         // The field box's presentation as a base Style; the user's `.style(..)` merges
         // on top (bg / border / radius / shadow overrides), user wins.
         let base = crate::style::style()
             .background(bg)
             .border(pebbles_render::Border::new(border_color, BASE_BORDER))
-            .radius_all(th.radius);
+            .radius_all(th.corner(crate::design::look::Part::Field));
         let merged = base.merge(p.style.clone().unwrap_or_default());
         let deco = merged.decoration().unwrap_or_default();
         // Focus and error thicken the border as a foreground ring over the base one, so the content never moves.

@@ -162,6 +162,14 @@ impl Style {
         self.border = Some(border);
         self
     }
+    /// The fill, line, corners and shadows of `d`.
+    pub(crate) fn surface(mut self, d: BoxDecoration) -> Self {
+        self.background = d.color.or(self.background);
+        self.border = d.border.or(self.border);
+        self.radius = Some(d.radius);
+        self.shadows = d.shadows;
+        self
+    }
     pub fn radius(mut self, radius: BorderRadius) -> Self {
         self.radius = Some(radius);
         self

@@ -17,7 +17,7 @@ pub struct Progress {
     value: f64,
     max: f64,
     width: f64,
-    thickness: f64,
+    thickness: Option<f64>,
     color: Option<Color>,
     indeterminate: bool,
 }
@@ -25,7 +25,7 @@ pub struct Progress {
 /// Create a [`Progress`] bar of the given width. `value` is a fraction (`0.0..=1.0`)
 /// by default; call [`max`](Progress::max) to use another domain (e.g. `0..=100`).
 pub fn progress(value: f64, width: f64) -> Progress {
-    Progress { value, max: 1.0, width, thickness: 8.0, color: None, indeterminate: false }
+    Progress { value, max: 1.0, width, thickness: None, color: None, indeterminate: false }
 }
 
 impl Progress {
@@ -34,9 +34,9 @@ impl Progress {
         self.max = max.max(1e-9);
         self
     }
-    /// Bar thickness (default `8`).
+    /// Bar thickness (default `8`; Material `4`).
     pub fn thickness(mut self, t: f64) -> Self {
-        self.thickness = t;
+        self.thickness = Some(t);
         self
     }
     /// Custom indicator color (defaults to the theme primary).
@@ -61,11 +61,12 @@ fn render_progress(p: &Progress) -> AnyWidget {
     let c = theme().colors;
     let color = p.color.unwrap_or(c.primary);
     let radius = BorderRadius::all(theme().pill());
+    let thickness = p.thickness.unwrap_or(if theme().m3() { 4.0 } else { 8.0 });
     let track = || {
         Container::new()
             .decoration(BoxDecoration::new().color(c.muted).radius(radius))
             .width(p.width)
-            .height(p.thickness)
+            .height(thickness)
     };
 
     if p.indeterminate {
@@ -76,7 +77,7 @@ fn render_progress(p: &Progress) -> AnyWidget {
         let bar = Container::new()
             .decoration(BoxDecoration::new().color(color).radius(radius))
             .width(seg)
-            .height(p.thickness);
+            .height(thickness);
         let bar =
             track().child(ClipRRect::new(radius, stack(children![Positioned::new(bar).left(x).top(0.0)])));
         // C7: an indeterminate ProgressBar (no value).
@@ -89,7 +90,7 @@ fn render_progress(p: &Progress) -> AnyWidget {
         Container::new()
             .decoration(BoxDecoration::new().color(color).radius(radius))
             .width(p.width * frac)
-            .height(p.thickness),
+            .height(thickness),
     );
     // C7: a determinate ProgressBar announced with its percentage.
     crate::widgets::semantics(pebbles_render::SemanticsRole::ProgressBar, "", bar)

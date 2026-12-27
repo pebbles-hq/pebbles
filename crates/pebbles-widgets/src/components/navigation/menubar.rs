@@ -320,7 +320,11 @@ fn render_menubar(p: &Props) -> AnyWidget {
         let trigger = Container::new()
             .height(trigger_h)
             .alignment(Alignment::CENTER)
-            .decoration(BoxDecoration::new().color(bg).radius(BorderRadius::all(th.radius)))
+            .decoration(
+                BoxDecoration::new()
+                    .color(bg)
+                    .radius(BorderRadius::all(th.corner(crate::design::look::Part::Small))),
+            )
             .padding(trigger_pad)
             .child(text(m.label.clone()).size(label_size).color(fg));
 
@@ -354,7 +358,7 @@ fn render_menubar(p: &Props) -> AnyWidget {
                 .foreground_decoration(
                     BoxDecoration::new()
                         .border(Border::new(c.ring, 2.0))
-                        .radius(BorderRadius::all(th.radius)),
+                        .radius(BorderRadius::all(th.corner(crate::design::look::Part::Small))),
                 )
                 .child(g)
                 .into_widget();

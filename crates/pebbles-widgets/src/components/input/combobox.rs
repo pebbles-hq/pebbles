@@ -46,7 +46,7 @@ fn trigger_box(
     let deco = crate::style::style()
         .background(c.input_background)
         .border(Border::all(side))
-        .radius_all(theme().radius)
+        .radius_all(theme().corner(crate::design::look::Part::Field))
         .merge(user.unwrap_or_default())
         .decoration()
         .unwrap_or_default();
@@ -316,7 +316,7 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
             .foreground_decoration(
                 BoxDecoration::new()
                     .border(Border::new(theme().colors.ring, 2.0))
-                    .radius(BorderRadius::all(theme().radius)),
+                    .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Field))),
             )
             .child(trigger)
             .into_widget();

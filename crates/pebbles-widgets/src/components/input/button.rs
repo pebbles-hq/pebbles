@@ -24,7 +24,8 @@ use pebbles_core::widget::{AnyWidget, IntoWidget};
 
 use super::button_style::{ButtonStyle, Moment, OutlinedBorder};
 use crate::components::icon;
-use crate::design::widget_state::{WidgetState, WidgetStates};
+use crate::design::look::Part;
+use crate::design::widget_state::{WidgetState, WidgetStateProperty, WidgetStates};
 
 /// The visual style of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -354,6 +355,59 @@ fn interactive_bg(
     }
 }
 
+/// Material 3's buttons as Flutter has them (filled, tonal, outlined, text), under the developer's own style;
+/// `None` in the other looks. `bg` and `fg` are the button's own colours, `own_*` what the developer set by hand.
+fn material_style(
+    variant: ButtonVariant,
+    bg: Option<Color>,
+    fg: Color,
+    own_shades: bool,
+    own_corners: bool,
+) -> Option<ButtonStyle> {
+    let th = theme();
+    if !th.m3() {
+        return None;
+    }
+    let c = th.colors;
+    let off = |a: f32| c.foreground.with_alpha(a);
+    let filled =
+        matches!(variant, ButtonVariant::Primary | ButtonVariant::Secondary | ButtonVariant::Destructive);
+    // An outlined button's text is in the primary colour, like a text button's; one given a colour keeps it.
+    let fg = if filled || fg != c.foreground { fg } else { c.primary };
+    let veil = |a: f32| fg.with_alpha(a);
+    let mut s = ButtonStyle::new()
+        .foreground_color(WidgetStateProperty::all(fg).when(WidgetState::Disabled, off(0.38)))
+        .elevation(if filled {
+            WidgetStateProperty::all(0.0).when(WidgetState::Hovered, 1.0).when(WidgetState::Pressed, 0.0)
+        } else {
+            WidgetStateProperty::all(0.0)
+        });
+    if !own_corners && th.corner(Part::Control) > 100.0 {
+        s = s.shape(OutlinedBorder::Stadium);
+    }
+    if !own_shades {
+        s = s.overlay_color(
+            WidgetStateProperty::new()
+                .when(WidgetState::Focused, veil(0.1))
+                .when(WidgetState::Hovered, veil(0.08))
+                .when(WidgetState::Pressed, veil(0.1)),
+        );
+    }
+    let rest = if filled { bg.unwrap_or(c.primary) } else { Color::TRANSPARENT };
+    if filled {
+        s = s.background_color(WidgetStateProperty::all(rest).when(WidgetState::Disabled, off(0.12)));
+    } else if variant == ButtonVariant::Outline {
+        // The page shows through, unless the button has a fill of its own.
+        let rest = bg.filter(|b| *b != c.background).unwrap_or(rest);
+        let line = BorderSide::new(c.input, th.border_width);
+        s = s.background_color(rest).side(
+            WidgetStateProperty::all(line)
+                .when(WidgetState::Disabled, BorderSide::new(off(0.12), th.border_width)),
+        );
+    }
+    Some(s)
+}
+
 /// Where a button is between its states.
 pub(super) fn moment(hover: f64, press: f64, focused: bool, disabled: bool) -> Moment {
     let states = WidgetStates::NONE.with(WidgetState::Focused, focused).with(WidgetState::Disabled, disabled);
@@ -407,7 +461,8 @@ fn render_button(b: &Button) -> Element {
     let th = theme();
     let (base_bg, fg, border) = b.resolved_colors();
     let inert = b.disabled || b.loading;
-    let st = &b.style;
+    let material = material_style(b.variant, base_bg, fg, b.state_fill.is_some(), b.radius.is_some());
+    let st = &material.map_or_else(|| b.style.clone(), |m| b.style.clone().merge(&m));
     let (hover_secs, press_secs) = st.animation_duration.map_or((0.12, 0.07), |s| (s, s));
     let hv = if inert { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, hover_secs) };
     let pr = if inert { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, press_secs) };
@@ -473,20 +528,13 @@ fn render_button(b: &Button) -> Element {
         Align::new(at, content).width_factor(1.0).height_factor(1.0).into_widget()
     };
 
-    let outline = Outline::of(now.pick(&st.shape), BorderRadius::all(b.radius.unwrap_or(th.radius)));
+    let outline =
+        Outline::of(now.pick(&st.shape), BorderRadius::all(b.radius.unwrap_or(th.corner(Part::Control))));
     let mut decoration = outline.on(BoxDecoration::new());
     if let Some(shadows) = st.shadows(&now) {
         decoration.shadows = shadows;
     } else if let Some(shadow) = b.shadow {
         decoration = decoration.shadow(shadow);
-    } else if th.design == crate::DesignLanguage::Material
-        && !inert
-        && matches!(b.variant, ButtonVariant::Primary | ButtonVariant::Secondary | ButtonVariant::Destructive)
-        && let Some(sh) = th.elevation_shadow(th.elevation)
-    {
-        // Filled buttons lift only under Material; Default/Tailwind keep buttons
-        // flat (surfaces like cards still use the elevation token more broadly).
-        decoration = decoration.shadow(sh);
     }
     if let Some(bg) = bg {
         decoration = decoration.color(bg);
@@ -742,9 +790,11 @@ fn render_icon_button(b: &IconButton) -> Element {
         ButtonVariant::Secondary => (Some(th.colors.secondary), th.colors.secondary_foreground, false),
         ButtonVariant::Outline => (Some(th.colors.background), th.colors.foreground, true),
         ButtonVariant::Destructive => (Some(th.colors.destructive), th.colors.destructive_foreground, false),
+        _ if th.m3() => (None, th.colors.muted_foreground, false),
         _ => (None, th.colors.foreground, false),
     };
-    let st = &b.style;
+    let material = material_style(b.variant, base_bg, fg, false, false);
+    let st = &material.map_or_else(|| b.style.clone(), |m| b.style.clone().merge(&m));
     let (hover_secs, press_secs) = st.animation_duration.map_or((0.12, 0.07), |s| (s, s));
     let hv = if b.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, hover_secs) };
     let pr = if b.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, press_secs) };
@@ -755,7 +805,7 @@ fn render_icon_button(b: &IconButton) -> Element {
     });
     let fg = now.color(&st.icon_color, now.color(&st.foreground_color, fg));
 
-    let outline = Outline::of(now.pick(&st.shape), BorderRadius::all(th.radius));
+    let outline = Outline::of(now.pick(&st.shape), BorderRadius::all(th.corner(Part::Control)));
     let mut decoration = outline.on(BoxDecoration::new());
     if let Some(shadows) = st.shadows(&now) {
         decoration.shadows = shadows;

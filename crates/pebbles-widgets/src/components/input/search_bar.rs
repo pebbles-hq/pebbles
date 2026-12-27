@@ -10,8 +10,12 @@ use std::rc::Rc;
 
 use pebbles_core::Signal;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
+use pebbles_render::Border;
 
 use super::{InputKind, text_field};
+use crate::design::look::Part;
+use crate::style::style;
+use crate::theme::theme;
 
 /// A handler that gets the text.
 type TextCallback = Rc<dyn Fn(&str)>;
@@ -93,6 +97,12 @@ impl IntoWidget for SearchBar {
         }
         if let Some(cb) = self.on_search {
             f = f.on_submit(move |v| cb(v));
+        }
+        let th = theme();
+        if th.m3() {
+            // Material's search bar: a filled stadium without a line.
+            let round = style().radius_all(th.corner(Part::Search)).background(th.colors.muted);
+            f = f.style(round.border(Border::new(th.colors.muted, th.border_width)));
         }
         f.into_widget()
     }

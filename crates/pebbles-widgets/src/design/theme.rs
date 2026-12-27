@@ -180,6 +180,10 @@ const fn cm(height: f64, font: f32, padding_x: f64, icon: f64) -> ControlMetrics
 }
 
 impl DesignLanguage {
+    /// The radius its themes start with.
+    pub(crate) const fn radius(self) -> f64 {
+        self.tokens().radius
+    }
     const fn tokens(self) -> DesignTokens {
         match self {
             // Sharp, tight, flat — power-user chrome. Zero radius (truly square).
@@ -233,7 +237,8 @@ impl DesignLanguage {
                 control_pad_y: 10.0,
                 control_height: 40.0,
                 border_width: 1.0,
-                elevation: 3.0,
+                // A card's (Material 3); menus, dialogs and the like have their own.
+                elevation: 1.0,
                 density: 1.2,
                 font_size: 14.0,
                 sizes: SizeScale {

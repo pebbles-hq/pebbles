@@ -82,7 +82,7 @@ impl IntoWidget for ButtonGroup {
             .decoration(
                 BoxDecoration::new()
                     .border(Border::new(th.colors.border, th.border_width))
-                    .radius(BorderRadius::all(th.radius)),
+                    .radius(BorderRadius::all(th.corner(crate::design::look::Part::Control))),
             )
             .clip()
             .child(line);

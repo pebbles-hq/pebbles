@@ -91,10 +91,14 @@ fn measure(theme: &Theme, size: ControlSize) -> (Ui, Vec<(String, Offset, Size)>
 fn assert_uniform(theme: &Theme, size: ControlSize) {
     let h = theme.size(size).height;
     let (_, rects) = measure(theme, size);
-    let top = rects[0].1.y;
+    let mid = rects[0].1.y + rects[0].2.height / 2.0;
     for (name, o, s) in &rects {
+        // Material's chip is 32 beside a 40 px button; it stays centred on the row.
+        let small = theme.design == DesignLanguage::Material && name.contains("chip");
+        let h = if small { h * 0.8 } else { h };
         assert!((s.height - h).abs() < 0.01, "{size:?}: {name} is {} tall, expected {h}", s.height);
-        assert!((o.y - top).abs() < 0.01, "{size:?}: {name} top {} != {top} (row not level)", o.y);
+        let middle = o.y + s.height / 2.0;
+        assert!((middle - mid).abs() < 0.01, "{size:?}: {name} middle {middle} != {mid} (row not level)");
     }
     let icon = rects.iter().find(|r| r.0 == "icon_button").unwrap().2;
     assert!((icon.width - h).abs() < 0.01, "{size:?}: icon button is square ({icon:?})");

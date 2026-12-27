@@ -152,7 +152,9 @@ fn render_tile(p: &TileProps) -> AnyWidget {
     // Surface: tile color → selected tint → the user Style (wins) → hover tint
     // (computed after everything, per the styling contract).
     let mut bg = p.color.unwrap_or(c.background);
-    if p.selected {
+    // Material says it with the title's colour instead.
+    let m3 = theme().m3();
+    if p.selected && (!m3 || p.selected_color.is_some()) {
         bg = mix(bg, p.selected_color.unwrap_or(c.accent), 0.14);
     }
     // Row padding follows the design language's density (Default tight, Material
@@ -162,9 +164,10 @@ fn render_tile(p: &TileProps) -> AnyWidget {
     let base = crate::style::style().background(bg).padding(p.content_padding.unwrap_or(default_pad));
     let merged = base.merge(p.style.clone().unwrap_or_default());
     // Read the Style's text props first (merged is consumed to build the surface).
-    let title_color = if p.disabled { c.muted_foreground } else { merged.color.unwrap_or(c.foreground) };
-    let title_size = merged.font_size.unwrap_or(14.0);
-    let title_weight = merged.font_weight.unwrap_or(500.0);
+    let own = if m3 && p.selected { c.primary } else { c.foreground };
+    let title_color = if p.disabled { c.muted_foreground } else { merged.color.unwrap_or(own) };
+    let title_size = merged.font_size.unwrap_or(if m3 { 16.0 } else { 14.0 });
+    let title_weight = merged.font_weight.unwrap_or(if m3 { 400.0 } else { 500.0 });
     let final_bg = mix(merged.background.unwrap_or(c.background), c.foreground, 0.05 * hv as f32);
     let surface = merged.background(final_bg);
 

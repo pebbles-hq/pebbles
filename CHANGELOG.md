@@ -32,6 +32,17 @@ All notable changes to Pebbles are documented here. The format follows
 - `BorderSide::lerp`.
 - `BoxDecoration::elevation` and `BoxShadow::elevation`: Material's shadows, 0 to 24.
 
+### Changed: Material looks like Material 3
+- With `DesignLanguage::Material` every ready-made widget takes Material 3's shape, as Flutter draws
+  it: stadium buttons with a veil on hover and press, a rounder FAB, fields and menus with corner 4,
+  cards 12 with elevation 1 and no line, dialogs, sheets and calendars 28, round days, outlined chips
+  and segments that get a check when chosen, the wide switch with the growing thumb, heavier checkbox
+  and radio lines, a filled slider thumb, a 4 px progress bar, a label-wide tab line, a pill behind the
+  chosen place in a navigation, dark tooltips and snack bars. Structure, sizes and the API stay the
+  same, and a theme with a radius of its own keeps it. Compact and Tailwind look as before.
+- The segments of a `segmented` / `toggle_group` have one line between them, not three.
+- `cargo run -p pebbles --example looks` shows the widgets in the three looks.
+
 ### Fixed
 - `paragraph_style` dropped overline, decoration style, colour and thickness, word spacing, font
   features and variations, and the strut.

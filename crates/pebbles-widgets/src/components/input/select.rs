@@ -347,20 +347,16 @@ fn render_select_menu(p: &MenuProps) -> AnyWidget {
     // Raised: a lighter surface and a deeper shadow in dark, where a shadow alone barely shows.
     let dark = theme().dark;
     let (surface, shadow) = (menu_surface(), if dark { 150 } else { 45 });
+    let own = theme().m3().then(|| theme().surface(crate::design::look::Part::Menu, c.popover));
     let panel = Container::new()
         .width(p.width)
-        .decoration(
+        .decoration(own.unwrap_or_else(|| {
             BoxDecoration::new()
                 .color(surface)
                 .border(Border::new(if dark { c.input } else { c.border }, theme().border_width))
-                .radius(BorderRadius::all(theme().radius))
-                .shadow(BoxShadow::new(
-                    Color::from_rgba8(0, 0, 0, shadow),
-                    Offset::new(0.0, 8.0),
-                    22.0,
-                    -4.0,
-                )),
-        )
+                .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Menu)))
+                .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, shadow), Offset::new(0.0, 8.0), 22.0, -4.0))
+        }))
         .padding(theme().pad_all(4.0))
         .child(body);
     semantics(SemanticsRole::ListBox, "", panel).into_widget()
@@ -443,7 +439,11 @@ fn render_menu_item(p: &MenuItemProps) -> AnyWidget {
 
     let body = Container::new()
         .width(p.width)
-        .decoration(BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius_sm())))
+        .decoration(
+            BoxDecoration::new()
+                .color(bg)
+                .radius(BorderRadius::all(theme().corner(crate::design::look::Part::MenuRow))),
+        )
         .padding(theme().pad(8.0, 7.0))
         .child(row(kids));
 
@@ -661,7 +661,7 @@ fn render_select(p: &Props) -> AnyWidget {
     let line = if d.error_text.is_some() {
         c.destructive
     } else if open.get() {
-        c.ring
+        theme().active_line()
     } else {
         crate::design::theme::hover_border(hovered.get(), c.input, c.foreground)
     };
@@ -669,11 +669,11 @@ fn render_select(p: &Props) -> AnyWidget {
     let deco = crate::style::style()
         .background(c.input_background)
         .border(Border::all(side))
-        .radius_all(theme().radius)
+        .radius_all(theme().corner(crate::design::look::Part::Field))
         .merge(p.style.clone().unwrap_or_default())
         .decoration()
         .unwrap_or_default();
-    let own_room = pebbles_foundation::EdgeInsets::symmetric(sm.padding_x, 0.0);
+    let own_room = pebbles_foundation::EdgeInsets::symmetric(theme().field_room(&sm), 0.0);
     let trigger = d.around(
         row(trigger_kids).into_widget(),
         d.boxed(deco, None, side, side.width, states),

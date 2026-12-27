@@ -9,8 +9,9 @@ use pebbles_foundation::{Alignment, Color, EdgeInsets, MainAxisSize, Offset};
 use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, IconData};
 
 use super::button::{Outline, dimmed, moment, side_now};
-use super::button_style::ButtonStyle;
+use super::button_style::{ButtonStyle, OutlinedBorder};
 use crate::components::icon;
+use crate::design::widget_state::{WidgetState, WidgetStateProperty};
 use crate::theme::theme;
 use crate::widgets::{Align, Container, GestureDetector, center, gap_w, row, text};
 use pebbles_core::animated;
@@ -93,7 +94,21 @@ fn render_fab(f: &Fab) -> Element {
     let own_shadow = BoxShadow::new(Color::from_rgba8(0, 0, 0, 55), Offset::new(0.0, 5.0), 16.0, -3.0);
     let extended = f.label.is_some();
     let focused = !f.disabled && node.is_focus_visible();
-    let st = &f.style;
+    let material = th.m3().then(|| {
+        let veil = |a: f32| c.primary_foreground.with_alpha(a);
+        ButtonStyle::new()
+            .shape(OutlinedBorder::rounded(if f.mini { 12.0 } else { 16.0 }))
+            .elevation(
+                WidgetStateProperty::all(6.0).when(WidgetState::Hovered, 8.0).when(WidgetState::Pressed, 6.0),
+            )
+            .overlay_color(
+                WidgetStateProperty::new()
+                    .when(WidgetState::Focused, veil(0.1))
+                    .when(WidgetState::Hovered, veil(0.08))
+                    .when(WidgetState::Pressed, veil(0.1)),
+            )
+    });
+    let st = &material.map_or_else(|| f.style.clone(), |m| f.style.clone().merge(&m));
     let hovered = create_signal(false);
     let pressed = create_signal(false);
     let (hover_secs, press_secs) = st.animation_duration.map_or((0.12, 0.07), |s| (s, s));
@@ -131,7 +146,11 @@ fn render_fab(f: &Fab) -> Element {
     }
     // Focus ring: a foreground decoration, so focus never moves the content (PB2).
     let ring = focused.then(|| outline.on(BoxDecoration::new()).border(Border::new(c.ring, 2.0)));
-    let own_height = if f.mini { 40.0 } else { 48.0 };
+    let own_height = match (f.mini, th.m3()) {
+        (true, _) => 40.0,
+        (false, true) => 56.0,
+        (false, false) => 48.0,
+    };
     let sizes = st.constraints(&now, if extended { own_height } else { 0.0 });
     let pad = now.pick(&st.padding);
     let pill = Container::new().decoration(deco);

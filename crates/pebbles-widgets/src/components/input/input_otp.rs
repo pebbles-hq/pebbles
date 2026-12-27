@@ -201,7 +201,7 @@ fn render_otp(p: &Props) -> AnyWidget {
                 BoxDecoration::new()
                     .color(c.background)
                     .border(Border::new(border_color, border_w))
-                    .radius(BorderRadius::all(theme().radius)),
+                    .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Field))),
             )
             .child(glyph.unwrap_or_else(|| gap_w(0.0).into_widget()));
         cells.push(cell.into_widget());

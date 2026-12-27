@@ -105,3 +105,64 @@ fn a_chip_hugs_its_label_in_a_wrap() {
     }
     set_design(DesignLanguage::Default);
 }
+
+/// `w` in the window's corner, at its own size.
+fn corner(w: impl pebbles_core::IntoWidget) -> pebbles_core::widget::AnyWidget {
+    pebbles_core::IntoWidget::into_widget(pebbles_widgets::align(pebbles_foundation::Alignment::TOP_LEFT, w))
+}
+
+/// The first box drawn for `build` in `look`: its corners, whether it has a line, whether it is lifted, its height.
+fn first_box(look: DesignLanguage, build: fn() -> pebbles_core::widget::AnyWidget) -> (f64, bool, bool, f64) {
+    set_design(look);
+    let mut h = Harness::new().window(600.0, 400.0);
+    h.mount(build);
+    h.draw();
+    let id = h.find::<pebbles_render::RenderDecoratedBox>().expect("a box");
+    let d = h.object::<pebbles_render::RenderDecoratedBox>(id).decoration.clone();
+    let line = d.border.is_some_and(|b| b.top.width > 0.0 && b.top.color.components[3] > 0.0);
+    let out = (d.radius.max(), line, !d.shadows.is_empty(), h.size_of(id).height);
+    set_design(DesignLanguage::Default);
+    out
+}
+
+/// The same widget keeps its structure and takes the look's corners, line and lift.
+#[test]
+fn a_look_decides_corners_line_and_lift() {
+    use pebbles_widgets::{ButtonVariant, card, chip, text};
+    let [compact, modern, material] =
+        [DesignLanguage::Default, DesignLanguage::Tailwind, DesignLanguage::Material];
+
+    let a_card = || corner(card().child(text("x")));
+    let (r, line, lifted, _) = first_box(compact, a_card);
+    assert_eq!((r, line, lifted), (0.0, true, false), "compact: square, a hairline, flat");
+    let (r, line, _, _) = first_box(modern, a_card);
+    assert_eq!((r, line), (8.0, true), "modern: the theme's corners and a hairline");
+    let (r, line, lifted, _) = first_box(material, a_card);
+    assert_eq!((r, line, lifted), (12.0, false, true), "material: corner 12, elevation 1, no line");
+
+    let a_button = || corner(button("Go").variant(ButtonVariant::Primary).on_pressed(|| {}));
+    assert_eq!(first_box(compact, a_button).0, 0.0);
+    assert_eq!(first_box(modern, a_button).0, 8.0);
+    let (r, _, lifted, h) = first_box(material, a_button);
+    assert!(r >= h / 2.0, "material: a stadium, {r} on {h}");
+    assert!(!lifted, "material: a filled button lies flat at rest");
+    assert_eq!(h, 40.0);
+
+    let (r, line, _, h) = first_box(material, || corner(chip("Chip")));
+    assert_eq!((r, line, h), (8.0, true, 32.0), "material: 32 high, corner 8, outlined");
+}
+
+/// A theme with corners of the developer's own keeps them, in Material too.
+#[test]
+fn own_corners_win_over_materials() {
+    set_design(DesignLanguage::Material);
+    let mut own = theme();
+    own.radius = 3.0;
+    set_theme(own);
+    let mut h = Harness::new().window(300.0, 200.0);
+    h.mount(|| corner(pebbles_widgets::card().child(pebbles_widgets::text("x"))));
+    h.draw();
+    let id = h.find::<pebbles_render::RenderDecoratedBox>().expect("the card");
+    assert_eq!(h.object::<pebbles_render::RenderDecoratedBox>(id).decoration.radius.max(), 3.0);
+    set_theme(Theme::light());
+}
