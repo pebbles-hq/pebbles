@@ -30,7 +30,8 @@ fn xvfb() -> Option<Xvfb> {
     let n = 40 + std::process::id() % 400;
     let display = format!(":{n}");
     let child = Command::new("Xvfb")
-        .args([display.as_str(), "-screen", "0", "800x600x24", "-nolisten", "tcp"])
+        // `-noreset`: without it the server starts over when the connection that waits for it below closes.
+        .args([display.as_str(), "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -110,7 +111,8 @@ fn serve(c: RustConnection, w: Window, atoms: Atoms) -> (Vec<u32>, Vec<u8>) {
                 assert_eq!(r.type_, atoms.uri_list);
                 let ev = ClientMessageEvent::new(32, source, atoms.finished, [w, 1, atoms.action_copy, 0, 0]);
                 c.send_event(false, source, EventMask::NO_EVENT, ev).unwrap();
-                c.flush().unwrap();
+                // Wait until the server has it: a connection that closes right after sending may lose what it sent.
+                c.get_input_focus().unwrap().reply().unwrap();
                 return (types, r.value);
             }
             _ => {}
