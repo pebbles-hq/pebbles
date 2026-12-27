@@ -120,6 +120,7 @@ impl From<&TextSpanStyle> for SpanSpec {
                 || s.decoration.is_some()
                 || !s.shadows.is_empty()
                 || !s.font_variations.is_empty()
+                || s.gradient.is_some()
                 || s.decoration_color.is_some()
                 || s.decoration_style.is_some()
                 || s.decoration_thickness.is_some(),

@@ -1,11 +1,11 @@
 //! What a box can have in Pebbles that Flutter's `BoxDecoration` doesn't: a shadow that falls into it, and a border in
-//! a gradient. Dashed, dotted and double lines are in `border_styles`.
+//! a gradient, and text in a gradient. Dashed, dotted and double lines are in `border_styles`.
 //!
 //! `cargo run -p pebbles --example beyond_flutter` opens a window; with a file name it writes a picture instead.
 
 use pebbles::prelude::*;
 
-const SIZE: (u32, u32) = (820, 320);
+const SIZE: (u32, u32) = (820, 480);
 
 fn page() -> AnyWidget {
     let (blue, pink) = (Color::from_rgb8(37, 99, 235), Color::from_rgb8(219, 39, 119));
@@ -47,7 +47,38 @@ fn page() -> AnyWidget {
             .top(40.0 + (i / 5) as f64 * 140.0)
             .into_widget()
     };
-    stack(boxes.into_iter().enumerate().map(place).collect::<Vec<_>>()).into_widget()
+    // Text in a gradient: over its box, with its line, on two lines, one word, over a shadow.
+    let big = |t: &str| text(t).size(28.0).weight(700.0);
+    let shade = TextShadow { offset: Offset::new(0.0, 3.0), blur_sigma: 3.0, color: dark(70) };
+    let words = [
+        big("Gradient").gradient(fade()).into_widget(),
+        big("With line").underline().gradient(fade()).into_widget(),
+        big("Down two lines")
+            .gradient(Gradient::css_linear(180.0, vec![(None, blue), (None, pink)]))
+            .into_widget(),
+        text_rich(vec![span("Only "), span("one").gradient(fade()), span(" word")])
+            .size(28.0)
+            .weight(700.0)
+            .into_widget(),
+        text("Shadow")
+            .text_style(
+                &TextStyle::new()
+                    .font_size(28.0)
+                    .font_weight(FontWeight::W700)
+                    .gradient(fade())
+                    .shadows(vec![shade]),
+            )
+            .into_widget(),
+    ];
+    let line = |(i, w): (usize, AnyWidget)| {
+        Positioned::new(container().width(150.0).child(w))
+            .left(30.0 + i as f64 * 158.0)
+            .top(330.0)
+            .into_widget()
+    };
+    let mut all: Vec<AnyWidget> = boxes.into_iter().enumerate().map(place).collect();
+    all.extend(words.into_iter().enumerate().map(line));
+    stack(all).into_widget()
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

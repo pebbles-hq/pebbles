@@ -3,7 +3,7 @@
 
 use pebbles_core::{IntoWidget, Ui, component};
 use pebbles_foundation::{Size, palette};
-use pebbles_render::{RenderParagraph, TextEnv};
+use pebbles_render::{RenderParagraph, TextEnv, TextStyle};
 use pebbles_widgets::{View, default_text_style, text};
 
 /// Mount `root` and return the (single) resolved paragraph style.
@@ -119,4 +119,30 @@ fn rich_text_inherits_unset_properties_and_keeps_explicit_ones() {
     let s = paragraph_style(rich_under_provider);
     assert_eq!(s.color, palette::RED, "inherited colour");
     assert_eq!(s.font_size, 13.0, "explicit size wins");
+}
+
+fn fade() -> pebbles_render::Gradient {
+    pebbles_render::Gradient::horizontal([palette::RED, palette::BLUE])
+}
+
+/// A gradient is inherited like a colour, and a text with a colour of its own is that colour.
+#[test]
+fn a_gradient_is_inherited_until_a_colour_is_set() {
+    let s = paragraph_style(|| {
+        default_text_style(text("hi")).text_style(&TextStyle::new().gradient(fade())).into_widget()
+    });
+    assert_eq!(s.gradient, Some(fade()));
+    let s = paragraph_style(|| {
+        default_text_style(text("hi").color(palette::RED))
+            .text_style(&TextStyle::new().gradient(fade()))
+            .into_widget()
+    });
+    assert_eq!((s.gradient, s.color), (None, palette::RED));
+    // Both on one text: the gradient shows, in whichever order they were set.
+    let s = paragraph_style(|| text("hi").gradient(fade()).color(palette::RED).into_widget());
+    assert_eq!(s.gradient, Some(fade()));
+    // Merging styles goes the same way.
+    let base = TextStyle::new().gradient(fade());
+    assert_eq!(base.merge(&TextStyle::new().color(palette::RED)).gradient, None);
+    assert_eq!(base.merge(&TextStyle::new().font_size(20.0)).gradient, Some(fade()));
 }

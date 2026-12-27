@@ -459,7 +459,7 @@ pub enum BoxShape {
 
 /// A multi-stop color gradient fill. Endpoints are given as [`Alignment`]s
 /// (`-1..1` within the box), like CSS/Flutter, so a gradient scales with any size.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Gradient {
     /// A linear gradient from `begin` to `end` through evenly-spaced `colors`.
     Linear { begin: Alignment, end: Alignment, colors: Vec<Color>, paint: GradientPaint },

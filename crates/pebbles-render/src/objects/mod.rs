@@ -5,7 +5,7 @@ mod aspect;
 mod basic;
 mod boundary;
 mod canvas;
-mod decorated;
+pub(crate) mod decorated;
 mod effects;
 mod effects_extra;
 mod fitted;
