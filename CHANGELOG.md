@@ -14,7 +14,7 @@ All notable changes to Pebbles are documented here. The format follows
   `TextDecoration`. `span` has `letter_spacing` and `line_height` too.
 - A paragraph has its own `shadows` and `background` (before: only a span).
 - `DecorationImage` for the picture behind a box: alignment, repeat, opacity, colour filter, centre
-  slice; `ImageFit` has `FitWidth`, `FitHeight` and `ScaleDown`. `.image(picture)` works as before.
+  slice, scale; `ImageFit` has `FitWidth`, `FitHeight` and `ScaleDown`. `.image(picture)` works as before.
 - Gradients take `stops`, `tile_mode` (clamp, repeated, mirror, decal), `rotation`, `center` and, for a
   radial one, `focal`. The variants of `Gradient` have new fields; its constructors are unchanged.
 - `BorderSide` has `stroke_align` (inside, centre, outside) and `style` (none, solid);

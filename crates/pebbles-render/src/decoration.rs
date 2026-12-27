@@ -95,6 +95,9 @@ pub struct DecorationImage {
     /// The part of the picture (in its own pixels) that stretches; what is around it keeps its size (nine
     /// slices). The picture then fills the box: fit, alignment and repeat don't apply.
     pub center_slice: Option<kurbo::Rect>,
+    /// How many of the picture's pixels make one logical pixel, for a picture drawn at its own size (2 for one
+    /// made for a screen of twice the density).
+    pub scale: f64,
 }
 
 impl From<Image> for DecorationImage {
@@ -113,6 +116,7 @@ impl DecorationImage {
             opacity: 1.0,
             color_filter: None,
             center_slice: None,
+            scale: 1.0,
         }
     }
     pub fn fit(mut self, fit: ImageFit) -> Self {
@@ -133,6 +137,10 @@ impl DecorationImage {
     }
     pub fn color_filter(mut self, color: Color, blend: BlendMode) -> Self {
         self.color_filter = Some((color, blend));
+        self
+    }
+    pub fn scale(mut self, scale: f64) -> Self {
+        self.scale = scale;
         self
     }
     pub fn center_slice(mut self, slice: kurbo::Rect) -> Self {

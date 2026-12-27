@@ -290,7 +290,11 @@ fn paint_image(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoratio
         cx.scene.draw_image_nine(image, slice, rect, Affine::IDENTITY);
         rect
     } else {
-        let (sx, sy) = p.fit.unwrap_or(d.image_fit).scale(natural, (rect.width(), rect.height()));
+        // The picture's size in logical pixels, which `None` and `ScaleDown` start from.
+        let per = if p.scale.is_finite() && p.scale > 0.0 { p.scale } else { 1.0 };
+        let own = (natural.0 / per, natural.1 / per);
+        let (kx, ky) = p.fit.unwrap_or(d.image_fit).scale(own, (rect.width(), rect.height()));
+        let (sx, sy) = (kx / per, ky / per);
         let (dw, dh) = (natural.0 * sx, natural.1 * sy);
         let tx = rect.x0 + (rect.width() - dw) * (p.alignment.x + 1.0) / 2.0;
         let ty = rect.y0 + (rect.height() - dh) * (p.alignment.y + 1.0) / 2.0;
@@ -696,6 +700,9 @@ mod tests {
         assert_eq!(size(ImageFit::FitHeight, pic(50, 100)), (25.0, 50.0));
         assert_eq!(size(ImageFit::ScaleDown, pic(20, 10)), (20.0, 10.0), "never larger than it is");
         assert_eq!(size(ImageFit::ScaleDown, pic(200, 200)), (50.0, 50.0));
+        // Two of its pixels to one of the box's: half as large at its own size, the same when it is fitted.
+        assert_eq!(size(ImageFit::None, pic(40, 20).scale(2.0)), (20.0, 10.0));
+        assert_eq!(size(ImageFit::Contain, pic(40, 40).scale(2.0)), (50.0, 50.0));
     }
 
     #[test]
