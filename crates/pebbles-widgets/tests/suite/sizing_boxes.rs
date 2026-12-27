@@ -3,7 +3,7 @@
 //! plus a sweep-gradient paint smoke test. Copy of the house frame loop.
 
 use pebbles_core::{IntoWidget, Ui, component};
-use pebbles_foundation::{Alignment, BoxFit, Point, Size, palette};
+use pebbles_foundation::{Alignment, BoxFit, EdgeInsets, Point, Size, palette};
 use pebbles_render::{
     BorderRadius, BoxDecoration, Gradient, RenderFittedBox, RenderFractionallySizedBox,
     RenderIntrinsicHeight, RenderIntrinsicWidth, RenderLimitedBox, RenderOverflowBox, RenderParagraph,
@@ -266,6 +266,34 @@ fn intrinsic_height_of_a_row_of_expanded_texts_uses_the_share_of_each_child() {
         h > 2.5 * one_line,
         "the long text wraps in its 100 px share, so the row is several lines tall: {h}"
     );
+}
+
+/// A padded text is measured at the width its padding leaves it: with 40 px on the left and right the text wraps, and the
+/// row that holds it is as tall as the wrapped text.
+#[test]
+fn intrinsic_height_of_a_padded_text_counts_the_side_insets() {
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(
+        View::new(
+            palette::WHITE,
+            component(|| {
+                column(vec![
+                    intrinsic_height(
+                        container()
+                            .padding(EdgeInsets::symmetric(40.0, 0.0))
+                            .child(text("Acme Corporation Limited")),
+                    )
+                    .into_widget(),
+                ])
+            }),
+        )
+        .into_widget(),
+    );
+    ui.layout(&mut env, Size::new(220.0, 300.0));
+    let (outer, text) = (probe_size::<RenderIntrinsicHeight>(&ui), probe_size::<RenderParagraph>(&ui));
+    assert!(text.height > 25.0, "140 px are too few for one line: {text:?}");
+    assert_eq!(outer.height, text.height);
 }
 
 /// A child with no intrinsic extent (a Wrap) is laid out by the box protocol: it used to be tightened to an unbounded height and collapse to 0.

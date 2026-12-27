@@ -53,6 +53,8 @@ All notable changes to Pebbles are documented here. The format follows
 
 ### Fixed
 - A list inside a labelled `Semantics` group erased the group's name for screen readers; it takes it now.
+- A padded box asked how tall its content is counted the insets of the wrong sides: a text in a box with side
+  padding was measured on fewer lines than it takes, and cut.
 - A thick border had its square corners rounded off.
 - `paragraph_style` dropped overline, decoration style, colour and thickness, word spacing, font
   features and variations, and the strut.
