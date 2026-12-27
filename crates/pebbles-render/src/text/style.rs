@@ -11,7 +11,7 @@ use cosmic_text::{Attrs, AttrsList, Metrics, Style, UnderlineStyle, Weight};
 use pebbles_foundation::TextAlign;
 
 use super::fonts::FontRegistry;
-use crate::objects::{ParagraphStyle, TextFieldStyle, TextSpanStyle};
+use crate::objects::{FontStyle, ParagraphStyle, TextDecoration, TextFieldStyle, TextSpanStyle};
 
 /// TAB advance in space widths (`ParagraphStyle::tab_width` default; text fields always).
 pub const DEFAULT_TAB_WIDTH: u16 = 1;
@@ -49,6 +49,10 @@ pub(crate) struct SpanSpec {
     pub(crate) has_color: bool,
     pub(crate) family: Option<String>,
     pub(crate) size: Option<f32>,
+    pub(crate) font_style: Option<FontStyle>,
+    pub(crate) decoration: Option<TextDecoration>,
+    pub(crate) letter_spacing: Option<f32>,
+    pub(crate) line_height: Option<f32>,
     pub(crate) word_spacing: Option<f32>,
     pub(crate) features: Vec<crate::objects::FontFeature>,
     pub(crate) variations: Vec<crate::objects::FontVariation>,
@@ -113,6 +117,7 @@ impl From<&TextSpanStyle> for SpanSpec {
                 || s.underline
                 || s.overline
                 || s.strikethrough
+                || s.decoration.is_some()
                 || !s.shadows.is_empty()
                 || !s.font_variations.is_empty()
                 || s.decoration_color.is_some()
@@ -120,6 +125,10 @@ impl From<&TextSpanStyle> for SpanSpec {
                 || s.decoration_thickness.is_some(),
             family: s.family.clone(),
             size: s.size,
+            font_style: s.font_style,
+            decoration: s.decoration,
+            letter_spacing: s.letter_spacing,
+            line_height: s.line_height,
             word_spacing: s.word_spacing,
             features: s.font_features.clone(),
             variations: s.font_variations.clone(),
@@ -178,6 +187,8 @@ struct Merged<'s> {
     features: &'s [crate::objects::FontFeature],
     family: Option<&'s str>,
     size: f32,
+    letter_spacing: f32,
+    line_height: f32,
     slot: usize,
 }
 
@@ -192,20 +203,22 @@ impl<'s> Merged<'s> {
             features: &spec.features,
             family: spec.family.as_deref(),
             size: spec.font_size,
+            letter_spacing: spec.letter_spacing,
+            line_height: spec.line_height,
             slot: 0,
         }
     }
 
     /// The cosmic attributes of this segment; `family` is its resolved family (borrowed).
-    fn attrs<'f>(&self, spec: &TextStyleSpec, family: &'f cosmic_text::FamilyOwned) -> Attrs<'f> {
+    fn attrs<'f>(&self, family: &'f cosmic_text::FamilyOwned) -> Attrs<'f> {
         let size = sanitize_size(self.size);
         let mut attrs = Attrs::new()
             .family(family.as_family())
             .weight(weight_of(self.weight))
             .style(if self.italic { Style::Italic } else { Style::Normal })
-            .metrics(Metrics::relative(size, sanitize_lh(spec.line_height)))
+            .metrics(Metrics::relative(size, sanitize_lh(self.line_height)))
             .metadata(self.slot);
-        let ls = if spec.letter_spacing.is_finite() { spec.letter_spacing } else { 0.0 };
+        let ls = if self.letter_spacing.is_finite() { self.letter_spacing } else { 0.0 };
         if ls != 0.0 && size != 0.0 {
             attrs = attrs.letter_spacing(ls / size);
         }
@@ -254,7 +267,7 @@ pub(crate) fn attrs_list_for(
 ) -> AttrsList {
     let base = Merged::base(spec);
     let family = fonts.resolve_family(base.family());
-    let mut list = AttrsList::new(&base.attrs(spec, &family));
+    let mut list = AttrsList::new(&base.attrs(&family));
     let slice = &text[para.clone()];
     let len = slice.len();
     // Rebased, clamped ranges; empty / out-of-text spans are skipped (§3.5.2 step 4).
@@ -294,6 +307,19 @@ pub(crate) fn attrs_list_for(
             merged.underline |= s.underline;
             merged.strikethrough |= s.strikethrough;
             merged.overline |= s.overline;
+            if let Some(style) = s.font_style {
+                merged.italic = style == FontStyle::Italic;
+            }
+            if let Some(d) = s.decoration {
+                (merged.underline, merged.overline, merged.strikethrough) =
+                    (d.underline, d.overline, d.line_through);
+            }
+            if let Some(px) = s.letter_spacing {
+                merged.letter_spacing = px;
+            }
+            if let Some(factor) = s.line_height {
+                merged.line_height = factor;
+            }
             if !s.features.is_empty() {
                 merged.features = &s.features;
             }
@@ -309,7 +335,7 @@ pub(crate) fn attrs_list_for(
         }
         if merged != base {
             let family = fonts.resolve_family(merged.family());
-            list.add_span(seg, &merged.attrs(spec, &family));
+            list.add_span(seg, &merged.attrs(&family));
         }
     }
     list
@@ -352,6 +378,9 @@ pub(crate) fn shape_hash(text: &str, spec: &TextStyleSpec, spans: &[SpanSpec], g
         (s.italic, s.underline, s.strikethrough, s.overline, s.has_color).hash(&mut h);
         s.family.hash(&mut h);
         s.size.map(f32::to_bits).hash(&mut h);
+        (s.font_style, s.decoration).hash(&mut h);
+        s.letter_spacing.map(f32::to_bits).hash(&mut h);
+        s.line_height.map(f32::to_bits).hash(&mut h);
         s.word_spacing.map(f32::to_bits).hash(&mut h);
         hash_font_settings(&s.features, &s.variations, &mut h);
     }

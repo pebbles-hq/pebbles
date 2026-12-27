@@ -90,6 +90,7 @@ mod tabs;
 mod text_box;
 mod text_direction;
 mod text_edge;
+mod text_style;
 mod time_field;
 mod transform;
 mod virtualization;

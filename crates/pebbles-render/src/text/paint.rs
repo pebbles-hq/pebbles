@@ -2,8 +2,10 @@
 //! of glyphs sharing face, weight, size, synthesis flags and brush slot. Text never
 //! rasterizes; the renderer owns the atlas (DR-07).
 
+use std::ops::Range;
+
 use kurbo::{Affine, Rect};
-use pebbles_foundation::Offset;
+use pebbles_foundation::{Color, Offset};
 use peniko::{Brush, Fill};
 
 use super::TextEnv;
@@ -48,7 +50,7 @@ impl TextPaint {
             decoration_style: style.decoration_style,
             decoration_brush: Brush::Solid(style.decoration_color.unwrap_or(style.color)),
             decoration_thickness: style.decoration_thickness,
-            shadows: Vec::new(),
+            shadows: style.shadows.clone(),
             variations: style.font_variations.clone(),
         }
     }
@@ -67,7 +69,7 @@ impl TextPaint {
             decoration_style: span.decoration_style.unwrap_or(self.decoration_style),
             decoration_brush,
             decoration_thickness: span.decoration_thickness.unwrap_or(self.decoration_thickness),
-            shadows: span.shadows.clone(),
+            shadows: if span.shadows.is_empty() { self.shadows.clone() } else { span.shadows.clone() },
             variations: if span.font_variations.is_empty() {
                 self.variations.clone()
             } else {
@@ -245,13 +247,31 @@ pub(crate) fn paint_backgrounds(
     visible: Rect,
     layout: &TextLayout,
     origin: Offset,
+    base: Option<Color>,
     spans: &[TextSpanStyle],
 ) {
+    let mut fills: Vec<(Range<usize>, Color)> = Vec::new();
+    // The paragraph's own fill, except behind the ranges that have another.
+    if let Some(color) = base {
+        let mut own: Vec<Range<usize>> =
+            spans.iter().filter(|s| s.background.is_some()).map(|s| s.range.clone()).collect();
+        own.sort_by_key(|r| r.start);
+        let (mut at, end) = (0, layout.shaped.text.len());
+        for r in own {
+            if r.start > at {
+                fills.push((at..r.start, color));
+            }
+            at = at.max(r.end);
+        }
+        if at < end {
+            fills.push((at..end, color));
+        }
+    }
+    fills.extend(spans.iter().filter_map(|s| Some((s.range.clone(), s.background?))));
     let mut boxes = Vec::new();
-    for span in spans {
-        let Some(color) = span.background else { continue };
+    for (range, color) in fills {
         boxes.clear();
-        layout.range_boxes(span.range.clone(), &mut boxes);
+        layout.range_boxes(range, &mut boxes);
         boxes.sort_by(|a, b| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
         let mut merged: Vec<Rect> = Vec::new();
         for r in boxes.iter().copied() {
@@ -709,7 +729,7 @@ mod tests {
     /// Background fills for `text` with span `range` on `background`.
     fn backgrounds(
         text: &str,
-        range: std::ops::Range<usize>,
+        range: Range<usize>,
         width: Option<f32>,
     ) -> (Vec<Rect>, std::rc::Rc<TextLayout>) {
         let mut env = TextEnv::new();
@@ -718,7 +738,7 @@ mod tests {
         let layout = layout_for_test(&mut env, text, &style("JetBrains Mono", 20.0), &[], width);
         let mut scene = Scene::new();
         let mut p = Painter::new(&mut scene);
-        paint_backgrounds(&mut p, ALL, &layout, Offset::new(0.0, 0.0), &[span]);
+        paint_backgrounds(&mut p, ALL, &layout, Offset::new(0.0, 0.0), None, &[span]);
         (fills(&scene), layout)
     }
 
@@ -732,6 +752,21 @@ mod tests {
             near(r.y0, 0.0, 0.01) && near(r.y1, f64::from(layout.lines[0].height), 0.01),
             "full line box: {r:?}"
         );
+    }
+
+    /// The paragraph's own fill stops where a span has another, so a see-through one doesn't mix with it.
+    #[test]
+    fn paragraph_background_leaves_out_spans_with_their_own() {
+        use pebbles_foundation::palette::{BLUE, RED};
+        let mut env = TextEnv::new();
+        let mut span = TextSpanStyle::new(2..4);
+        span.background = Some(RED);
+        let layout = layout_for_test(&mut env, "abcdef", &style("JetBrains Mono", 20.0), &[], None);
+        let mut scene = Scene::new();
+        let mut p = Painter::new(&mut scene);
+        paint_backgrounds(&mut p, ALL, &layout, Offset::new(0.0, 0.0), Some(BLUE), &[span]);
+        let xs: Vec<(f64, f64)> = fills(&scene).iter().map(|r| (r.x0.round(), r.x1.round())).collect();
+        assert_eq!(xs, [(0.0, 24.0), (48.0, 72.0), (24.0, 48.0)]);
     }
 
     #[test]

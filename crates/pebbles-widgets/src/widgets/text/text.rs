@@ -2,7 +2,7 @@
 //! [`pebbles_render::RenderParagraph`].
 
 use pebbles_foundation::{Color, TextAlign};
-use pebbles_render::{ParagraphStyle, RenderObject, RenderParagraph};
+use pebbles_render::{FontStyle, ParagraphStyle, RenderObject, RenderParagraph, TextDecoration, TextStyle};
 
 use pebbles_core::IntoWidget;
 use pebbles_core::widget::{AnyWidget, RenderWidget};
@@ -70,30 +70,43 @@ fn group_leaf_at(group: u64, gx: f64, gy: f64) -> Option<(usize, u64, f64, f64)>
 /// inherited [`default_text_style`](crate::default_text_style). Unset properties fall
 /// through to the ancestor's style (Flutter's `DefaultTextStyle` inheritance).
 #[derive(Clone, Copy, Default)]
-pub(crate) struct TextFields(u16);
+pub(crate) struct TextFields(u32);
 
 impl TextFields {
-    pub(crate) const FONT_SIZE: u16 = 1 << 0;
-    pub(crate) const COLOR: u16 = 1 << 1;
-    pub(crate) const LINE_HEIGHT: u16 = 1 << 2;
-    pub(crate) const WEIGHT: u16 = 1 << 3;
-    pub(crate) const ALIGN: u16 = 1 << 4;
-    pub(crate) const LETTER_SPACING: u16 = 1 << 5;
-    pub(crate) const ITALIC: u16 = 1 << 6;
-    pub(crate) const UNDERLINE: u16 = 1 << 7;
-    pub(crate) const STRIKETHROUGH: u16 = 1 << 8;
-    pub(crate) const FONT_FAMILY: u16 = 1 << 9;
-    pub(crate) const MAX_LINES: u16 = 1 << 10;
-    pub(crate) const ELLIPSIS: u16 = 1 << 11;
-    pub(crate) const SOFT_WRAP: u16 = 1 << 12;
-    pub(crate) const TAB_WIDTH: u16 = 1 << 13;
+    pub(crate) const FONT_SIZE: u32 = 1 << 0;
+    pub(crate) const COLOR: u32 = 1 << 1;
+    pub(crate) const LINE_HEIGHT: u32 = 1 << 2;
+    pub(crate) const WEIGHT: u32 = 1 << 3;
+    pub(crate) const ALIGN: u32 = 1 << 4;
+    pub(crate) const LETTER_SPACING: u32 = 1 << 5;
+    pub(crate) const ITALIC: u32 = 1 << 6;
+    pub(crate) const UNDERLINE: u32 = 1 << 7;
+    pub(crate) const STRIKETHROUGH: u32 = 1 << 8;
+    pub(crate) const FONT_FAMILY: u32 = 1 << 9;
+    pub(crate) const MAX_LINES: u32 = 1 << 10;
+    pub(crate) const ELLIPSIS: u32 = 1 << 11;
+    pub(crate) const SOFT_WRAP: u32 = 1 << 12;
+    pub(crate) const TAB_WIDTH: u32 = 1 << 13;
+    pub(crate) const WORD_SPACING: u32 = 1 << 14;
+    pub(crate) const OVERLINE: u32 = 1 << 15;
+    pub(crate) const DECORATION_STYLE: u32 = 1 << 16;
+    pub(crate) const DECORATION_COLOR: u32 = 1 << 17;
+    pub(crate) const DECORATION_THICKNESS: u32 = 1 << 18;
+    pub(crate) const FONT_FEATURES: u32 = 1 << 19;
+    pub(crate) const FONT_VARIATIONS: u32 = 1 << 20;
+    pub(crate) const SHADOWS: u32 = 1 << 21;
+    pub(crate) const BACKGROUND: u32 = 1 << 22;
+    pub(crate) const STRUT: u32 = 1 << 23;
+    /// What a [`TextStyle`] describes (the rest is the paragraph's: alignment, lines, wrapping).
+    pub(crate) const TEXT_STYLE: u32 = Self::ALL
+        & !(Self::ALIGN | Self::MAX_LINES | Self::ELLIPSIS | Self::SOFT_WRAP | Self::TAB_WIDTH | Self::STRUT);
     /// Every property (used by `.paragraph_style(..)`, which sets them all).
-    pub(crate) const ALL: u16 = (1 << 14) - 1;
+    pub(crate) const ALL: u32 = (1 << 24) - 1;
 
-    pub(crate) fn mark(&mut self, bit: u16) {
+    pub(crate) fn mark(&mut self, bit: u32) {
         self.0 |= bit;
     }
-    pub(crate) fn has(self, bit: u16) -> bool {
+    pub(crate) fn has(self, bit: u32) -> bool {
         self.0 & bit != 0
     }
 }
@@ -160,6 +173,110 @@ pub(crate) fn overlay_fields(base: &mut ParagraphStyle, style: &ParagraphStyle, 
     }
     if set.has(TextFields::TAB_WIDTH) {
         base.tab_width = style.tab_width;
+    }
+    if set.has(TextFields::WORD_SPACING) {
+        base.word_spacing = style.word_spacing;
+    }
+    if set.has(TextFields::OVERLINE) {
+        base.overline = style.overline;
+    }
+    if set.has(TextFields::DECORATION_STYLE) {
+        base.decoration_style = style.decoration_style;
+    }
+    if set.has(TextFields::DECORATION_COLOR) {
+        base.decoration_color = style.decoration_color;
+    }
+    if set.has(TextFields::DECORATION_THICKNESS) {
+        base.decoration_thickness = style.decoration_thickness;
+    }
+    if set.has(TextFields::FONT_FEATURES) {
+        base.font_features.clone_from(&style.font_features);
+    }
+    if set.has(TextFields::FONT_VARIATIONS) {
+        base.font_variations.clone_from(&style.font_variations);
+    }
+    if set.has(TextFields::SHADOWS) {
+        base.shadows.clone_from(&style.shadows);
+    }
+    if set.has(TextFields::BACKGROUND) {
+        base.background = style.background;
+    }
+    if set.has(TextFields::STRUT) {
+        base.strut.clone_from(&style.strut);
+    }
+}
+
+/// Write what `ts` sets into `style`, marked in `set`.
+pub(crate) fn apply_text_style(style: &mut ParagraphStyle, set: &mut TextFields, ts: &TextStyle) {
+    if !ts.inherit {
+        let d = ParagraphStyle { color: style.color, ..ParagraphStyle::default() };
+        overlay_fields(style, &d, TextFields(TextFields::TEXT_STYLE));
+        set.mark(TextFields::TEXT_STYLE & !TextFields::COLOR);
+    }
+    let mut mark = |bit| set.mark(bit);
+    if let Some(v) = ts.color {
+        style.color = v;
+        mark(TextFields::COLOR);
+    }
+    if let Some(v) = ts.background_color {
+        style.background = Some(v);
+        mark(TextFields::BACKGROUND);
+    }
+    if let Some(v) = ts.font_size {
+        style.font_size = v;
+        mark(TextFields::FONT_SIZE);
+    }
+    if let Some(v) = ts.font_weight {
+        style.weight = v.0;
+        mark(TextFields::WEIGHT);
+    }
+    if let Some(v) = ts.font_style {
+        style.italic = v == FontStyle::Italic;
+        mark(TextFields::ITALIC);
+    }
+    if let Some(v) = ts.letter_spacing {
+        style.letter_spacing = v;
+        mark(TextFields::LETTER_SPACING);
+    }
+    if let Some(v) = ts.word_spacing {
+        style.word_spacing = v;
+        mark(TextFields::WORD_SPACING);
+    }
+    if let Some(v) = ts.height {
+        style.line_height = v;
+        mark(TextFields::LINE_HEIGHT);
+    }
+    if let Some(v) = ts.decoration {
+        (style.underline, style.overline, style.strikethrough) = (v.underline, v.overline, v.line_through);
+        mark(TextFields::UNDERLINE | TextFields::OVERLINE | TextFields::STRIKETHROUGH);
+    }
+    if let Some(v) = ts.decoration_color {
+        style.decoration_color = Some(v);
+        mark(TextFields::DECORATION_COLOR);
+    }
+    if let Some(v) = ts.decoration_style {
+        style.decoration_style = v;
+        mark(TextFields::DECORATION_STYLE);
+    }
+    if let Some(v) = ts.decoration_thickness {
+        style.decoration_thickness = v;
+        mark(TextFields::DECORATION_THICKNESS);
+    }
+    if let Some(v) = ts.families() {
+        style.font_family = Some(v);
+        mark(TextFields::FONT_FAMILY);
+    }
+    if let Some(v) = &ts.shadows {
+        style.shadows.clone_from(v);
+        mark(TextFields::SHADOWS);
+    }
+    if let Some(v) = &ts.font_features {
+        style.font_features.clone_from(v);
+        mark(TextFields::FONT_FEATURES);
+    }
+    if let Some(v) = &ts.font_variations {
+        style.font_variations.clone_from(v);
+        mark(TextFields::FONT_VARIATIONS);
     }
 }
 
@@ -299,6 +416,20 @@ impl Text {
     pub fn soft_wrap(mut self, wrap: bool) -> Self {
         self.style.soft_wrap = wrap;
         self.set.mark(TextFields::SOFT_WRAP);
+        self
+    }
+
+    /// Everything Flutter's `TextStyle` says about how text looks, in one value; what it leaves out keeps
+    /// coming from the setters used before and the style around this text.
+    ///
+    /// ```
+    /// use pebbles_render::{FontWeight, TextStyle};
+    /// use pebbles_widgets::text;
+    /// let title = TextStyle::new().font_size(24.0).font_weight(FontWeight::W600);
+    /// let _ = text("Orders").text_style(&title);
+    /// ```
+    pub fn text_style(mut self, style: &TextStyle) -> Self {
+        apply_text_style(&mut self.style, &mut self.set, style);
         self
     }
 
@@ -477,6 +608,51 @@ impl TextSpan {
         }
         self
     }
+    /// The run's style as one [`TextStyle`], over its paragraph's. A decoration or font style set here is
+    /// exactly that: `TextDecoration::NONE` draws no line in an underlined paragraph.
+    pub fn text_style(mut self, style: &TextStyle) -> Self {
+        let e = &mut self.extra;
+        if !style.inherit {
+            let d = ParagraphStyle::default();
+            (self.weight, self.size, self.family) =
+                (Some(d.weight), Some(d.font_size), Some(pebbles_render::DEFAULT_FAMILY.into()));
+            (e.decoration, e.font_style) = (Some(TextDecoration::NONE), Some(FontStyle::Normal));
+            (e.letter_spacing, e.word_spacing, e.line_height) = (Some(0.0), Some(0.0), Some(d.line_height));
+        }
+        self.color = style.color.or(self.color);
+        self.weight = style.font_weight.map(|w| w.0).or(self.weight);
+        self.size = style.font_size.or(self.size);
+        self.family = style.families().or(self.family);
+        e.background = style.background_color.or(e.background);
+        e.font_style = style.font_style.or(e.font_style);
+        e.letter_spacing = style.letter_spacing.or(e.letter_spacing);
+        e.word_spacing = style.word_spacing.or(e.word_spacing);
+        e.line_height = style.height.or(e.line_height);
+        e.decoration = style.decoration.or(e.decoration);
+        e.decoration_color = style.decoration_color.or(e.decoration_color);
+        e.decoration_style = style.decoration_style.or(e.decoration_style);
+        e.decoration_thickness = style.decoration_thickness.or(e.decoration_thickness);
+        if let Some(v) = &style.shadows {
+            e.shadows.clone_from(v);
+        }
+        if let Some(v) = &style.font_features {
+            e.font_features.clone_from(v);
+        }
+        if let Some(v) = &style.font_variations {
+            e.font_variations.clone_from(v);
+        }
+        self
+    }
+    /// Extra spacing between the run's letters (px; may be negative).
+    pub fn letter_spacing(mut self, px: f32) -> Self {
+        self.extra.letter_spacing = Some(px);
+        self
+    }
+    /// The run's line height as a multiple of its font size; a line is as high as its highest run.
+    pub fn line_height(mut self, factor: f32) -> Self {
+        self.extra.line_height = Some(factor);
+        self
+    }
     /// A line over the run.
     pub fn overline(mut self) -> Self {
         self.extra.overline = true;
@@ -650,6 +826,11 @@ impl RichText {
     pub fn weight(mut self, w: f32) -> Self {
         self.base.weight = w;
         self.set.mark(TextFields::WEIGHT);
+        self
+    }
+    /// The paragraph's style as one [`TextStyle`]; a span overrides what it sets itself.
+    pub fn text_style(mut self, style: &TextStyle) -> Self {
+        apply_text_style(&mut self.base, &mut self.set, style);
         self
     }
     /// Style the whole paragraph from an explicit [`ParagraphStyle`].

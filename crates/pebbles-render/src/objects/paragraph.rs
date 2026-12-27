@@ -14,6 +14,7 @@ use pebbles_foundation::{Axis, Color, Offset, Rect, Size, TextAlign, TextDirecti
 use peniko::Fill;
 use smallvec::SmallVec;
 
+use super::text_style::{FontStyle, TextDecoration};
 use crate::constraints::BoxConstraints;
 use crate::object::RenderObject;
 use crate::text::layout::LayoutParams;
@@ -127,6 +128,10 @@ pub struct ParagraphStyle {
     pub strikethrough: bool,
     /// A line over the text, at the font's ascent.
     pub overline: bool,
+    /// Glyph shadows, painted under the glyphs in list order.
+    pub shadows: Vec<TextShadow>,
+    /// A fill behind the text, spanning each line's box.
+    pub background: Option<Color>,
     /// How underline / overline / strikethrough lines are drawn.
     pub decoration_style: TextDecorationStyle,
     /// Decoration color (`None` = the text color).
@@ -168,6 +173,8 @@ impl Default for ParagraphStyle {
             underline: false,
             strikethrough: false,
             overline: false,
+            shadows: Vec::new(),
+            background: None,
             decoration_style: TextDecorationStyle::Solid,
             decoration_color: None,
             decoration_thickness: 1.0,
@@ -197,6 +204,14 @@ pub struct TextSpanStyle {
     pub strikethrough: bool,
     /// Overline the range.
     pub overline: bool,
+    /// Exactly these lines, whatever the paragraph and the flags above say (`TextDecoration::NONE` draws none).
+    pub decoration: Option<TextDecoration>,
+    /// Upright or italic, whatever the paragraph and `italic` say.
+    pub font_style: Option<FontStyle>,
+    /// Letter-spacing override for the range (px).
+    pub letter_spacing: Option<f32>,
+    /// Line-height override for the range (a multiple of its font size); a line is as high as its highest range.
+    pub line_height: Option<f32>,
     /// Decoration style override for the range.
     pub decoration_style: Option<TextDecorationStyle>,
     /// Decoration color override for the range.
@@ -238,6 +253,10 @@ impl TextSpanStyle {
             underline: false,
             strikethrough: false,
             overline: false,
+            decoration: None,
+            font_style: None,
+            letter_spacing: None,
+            line_height: None,
             decoration_style: None,
             decoration_color: None,
             decoration_thickness: None,
@@ -463,7 +482,14 @@ impl RenderObject for RenderParagraph {
         let mut rects: Vec<Rect> = Vec::new();
 
         // Span backgrounds, behind everything (Flutter `TextStyle.background`).
-        crate::text::paint::paint_backgrounds(&mut cx.scene, visible, layout, offset, &self.spans);
+        crate::text::paint::paint_backgrounds(
+            &mut cx.scene,
+            visible,
+            layout,
+            offset,
+            self.style.background,
+            &self.spans,
+        );
 
         // Selection highlight, over the backgrounds (only when a non-empty range is set).
         if let Some((a, f)) = self.selection

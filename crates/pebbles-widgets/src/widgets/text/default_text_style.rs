@@ -9,9 +9,9 @@
 //! and overlays only what it sets.
 
 use pebbles_foundation::{Color, TextAlign};
-use pebbles_render::ParagraphStyle;
+use pebbles_render::{ParagraphStyle, TextStyle};
 
-use super::text::{InheritedTextStyle, TextFields, ambient_text_style, overlay_fields};
+use super::text::{InheritedTextStyle, TextFields, ambient_text_style, apply_text_style, overlay_fields};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{animated, component_props, provide_context};
 
@@ -128,6 +128,11 @@ impl DefaultTextStyle {
     pub fn soft_wrap(mut self, wrap: bool) -> Self {
         self.style.soft_wrap = wrap;
         self.set.mark(TextFields::SOFT_WRAP);
+        self
+    }
+    /// Everything a [`TextStyle`] sets, for the whole subtree (Flutter `DefaultTextStyle.style`).
+    pub fn text_style(mut self, style: &TextStyle) -> Self {
+        apply_text_style(&mut self.style, &mut self.set, style);
         self
     }
     /// Set the ambient style from an explicit [`ParagraphStyle`] (all properties).

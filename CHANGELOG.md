@@ -6,6 +6,18 @@ All notable changes to Pebbles are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: styling as in Flutter
+- `TextStyle` with Flutter's settings (colour, background, size, weight, style, letter and word
+  spacing, height, decoration with colour, style and thickness, family with fallbacks, shadows,
+  font features and variations, `inherit`, `merge`), taken by `text`, `span`, `text_rich` and
+  `default_text_style` through `.text_style(&style)`. With `FontWeight`, `FontStyle` and
+  `TextDecoration`. `span` has `letter_spacing` and `line_height` too.
+- A paragraph has its own `shadows` and `background` (before: only a span).
+
+### Fixed
+- `paragraph_style` dropped overline, decoration style, colour and thickness, word spacing, font
+  features and variations, and the strut.
+
 ### Changed — one tab design (underline strips)
 - `Tabs` underline variant: the selected tab carries a 2 px accent underline on its bottom
   edge spanning the tab (was 3 px), hover / pressed tint the tab, disabled labels are dimmed.
