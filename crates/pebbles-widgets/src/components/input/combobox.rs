@@ -7,8 +7,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, IconKind, PointerEvent};
+use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, IconKind, PointerEvent};
 
+use super::input_decoration::{InputDecoration, input_states};
 use super::list_nav::list_nav;
 use super::menu::{ActionRowProps, action_row};
 use super::popover::{anchor_below, popover_surface};
@@ -16,7 +17,9 @@ use super::text_field::text_field;
 use crate::components::icon;
 use crate::overlay::{hide_overlay, is_open as overlay_is_open, show_overlay_guarded};
 use crate::theme::theme;
-use crate::widgets::{Container, GestureDetector, SingleChildScrollView, column, gap_h, row, spacer, text};
+use crate::widgets::{
+    Container, GestureDetector, SingleChildScrollView, column, gap_h, gap_w, row, spacer, text,
+};
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
@@ -27,27 +30,44 @@ type SelectionCb = Rc<dyn Fn(&[usize])>;
 
 /// A trigger that looks like the [`Select`](super::Select) trigger: bordered box,
 /// value-or-placeholder text, trailing chevron.
-fn trigger_box(label: String, filled: bool, width: f64, user: Option<crate::style::Style>) -> AnyWidget {
+fn trigger_box(
+    label: String,
+    filled: bool,
+    width: f64,
+    user: Option<crate::style::Style>,
+    d: &InputDecoration,
+    focused: bool,
+) -> AnyWidget {
     let c = theme().colors;
     let fg = if filled { c.foreground } else { c.muted_foreground };
+    let states = input_states(false, focused, d.error_text.is_some(), false);
+    let line = if d.error_text.is_some() { c.destructive } else { c.input };
+    let side = BorderSide::new(line, theme().border_width);
     let deco = crate::style::style()
         .background(c.input_background)
-        .border(Border::new(c.input, theme().border_width))
+        .border(Border::all(side))
         .radius_all(theme().radius)
         .merge(user.unwrap_or_default())
         .decoration()
         .unwrap_or_default();
-    Container::new()
-        .width(width)
-        .height(theme().control_height)
-        .decoration(deco)
-        .padding(theme().pad(12.0, 0.0))
-        .alignment(Alignment::CENTER_LEFT)
-        .child(row(children![
-            text(label).size(14.0).color(fg),
-            spacer(),
-            icon(IconKind::ChevronDown).size(16.0).color(c.muted_foreground),
-        ]))
+    let label = if filled { label } else { d.hint_text.clone().unwrap_or(label) };
+    let mut shown = text(label).size(14.0).color(fg);
+    if let Some(hint) = d.hint_style.as_ref().filter(|_| !filled) {
+        shown = shown.text_style(hint);
+    }
+    let mut kids: Vec<AnyWidget> = Vec::new();
+    if let Some(lead) = d.prefix_icon {
+        let own = InputDecoration::icon_color(&d.prefix_icon_color, states, c.muted_foreground);
+        kids.push(icon(lead).size(16.0).color(own).into_widget());
+        kids.push(gap_w(8.0).into_widget());
+    }
+    kids.push(shown.into_widget());
+    kids.push(spacer().into_widget());
+    let trail = d.suffix_icon.unwrap_or_else(|| IconKind::ChevronDown.into());
+    let own = InputDecoration::icon_color(&d.suffix_icon_color, states, c.muted_foreground);
+    kids.push(icon(trail).size(16.0).color(own).into_widget());
+    let shell = d.boxed(deco, None, side, side.width, states);
+    d.around(row(kids).into_widget(), shell, theme().pad(12.0, 0.0), theme().control_height, Some(width))
         .into_widget()
 }
 
@@ -178,6 +198,7 @@ pub struct Combobox {
     empty: String,
     width: f64,
     on_changed: Option<ChangedCb>,
+    decoration: InputDecoration,
     style: Option<crate::style::Style>,
 }
 
@@ -222,6 +243,12 @@ impl Combobox {
         self.on_changed = Some(Rc::new(f));
         self
     }
+    /// What surrounds the field, as Flutter's [`InputDecoration`]: fill, line per state, room, icons, texts and
+    /// their styles.
+    pub fn decoration(mut self, decoration: InputDecoration) -> Self {
+        self.decoration = decoration;
+        self
+    }
     /// Merge a [`Style`](crate::Style) onto the trigger box.
     pub fn style(mut self, s: crate::style::Style) -> Self {
         self.style = Some(s);
@@ -237,6 +264,7 @@ struct ComboProps {
     empty: String,
     width: f64,
     on_changed: Option<ChangedCb>,
+    decoration: InputDecoration,
     style: Option<crate::style::Style>,
 }
 
@@ -253,6 +281,7 @@ impl IntoWidget for Combobox {
                 width: self.width,
                 on_changed: self.on_changed,
                 style: self.style,
+                decoration: self.decoration,
             },
         )
         .into_widget()
@@ -279,9 +308,10 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
     // The trigger's window rect, reported each paint so keyboard-open can anchor the
     // menu with no pointer event (see the position_probe below).
     let trigger_rect = create_signal_with(|| Rc::new(Cell::new(None::<(f64, f64, f64, f64)>))).peek();
-    let mut trigger = trigger_box(label, has_value, width, p.style.clone());
-    // Focus ring when the trigger holds keyboard focus.
-    if node.is_focus_visible() {
+    let mut trigger =
+        trigger_box(label, has_value, width, p.style.clone(), &p.decoration, node.is_focus_visible());
+    // Focus ring when the trigger holds keyboard focus, unless its decoration has a line for it.
+    if node.is_focus_visible() && p.decoration.focused_border.is_none() {
         trigger = Container::new()
             .foreground_decoration(
                 BoxDecoration::new()
@@ -298,7 +328,9 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
     let open_menu: Rc<dyn Fn(f64, f64)> = {
         let menu_options = options.clone();
         let on_changed = on_changed.clone();
+        let trigger_rect = trigger_rect.clone();
         Rc::new(move |trigger_left: f64, trigger_top: f64| {
+            let trigger_h = trigger_rect.get().map_or(trigger_h, |r| r.3);
             let est = (menu_options.len().min(6) as f64) * 34.0 + 60.0;
             let (left, top) = anchor_below(trigger_left, trigger_top, trigger_h, width, est);
             let opts = menu_options.clone();
@@ -368,8 +400,9 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
         .value(if has_value { name } else { String::new() })
         .into_widget();
     let sink = trigger_rect.clone();
-    crate::widgets::position_probe(move |o, s| sink.set(Some((o.x, o.y, s.width, s.height))), labelled)
-        .into_widget()
+    let probed =
+        crate::widgets::position_probe(move |o, s| sink.set(Some((o.x, o.y, s.width, s.height))), labelled);
+    p.decoration.with_texts(probed.into_widget())
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +419,7 @@ pub struct MultiSelect {
     empty: String,
     width: f64,
     on_changed: Option<SelectionCb>,
+    decoration: InputDecoration,
     style: Option<crate::style::Style>,
 }
 
@@ -430,6 +464,12 @@ impl MultiSelect {
         self.on_changed = Some(Rc::new(f));
         self
     }
+    /// What surrounds the field, as Flutter's [`InputDecoration`]: fill, line per state, room, icons, texts and
+    /// their styles.
+    pub fn decoration(mut self, decoration: InputDecoration) -> Self {
+        self.decoration = decoration;
+        self
+    }
     /// Merge a [`Style`](crate::Style) onto the trigger box.
     pub fn style(mut self, s: crate::style::Style) -> Self {
         self.style = Some(s);
@@ -445,6 +485,7 @@ struct MultiProps {
     empty: String,
     width: f64,
     on_changed: Option<SelectionCb>,
+    decoration: InputDecoration,
     style: Option<crate::style::Style>,
 }
 
@@ -461,6 +502,7 @@ impl IntoWidget for MultiSelect {
                 width: self.width,
                 on_changed: self.on_changed,
                 style: self.style,
+                decoration: self.decoration,
             },
         )
         .into_widget()
@@ -486,16 +528,20 @@ fn render_multi(p: &MultiProps) -> AnyWidget {
     } else {
         format!("{} selected", sel.len())
     };
-    let trigger = trigger_box(label, !sel.is_empty(), width, p.style.clone());
+    let trigger = trigger_box(label, !sel.is_empty(), width, p.style.clone(), &p.decoration, false);
 
+    // Its height as laid out: a decoration may give it another than the theme's.
+    let height = create_signal_with(|| Rc::new(Cell::new(trigger_h))).peek();
+    let sink = height.clone();
+    let trigger = crate::widgets::position_probe(move |_, s| sink.set(s.height), trigger);
     let menu_options = options.clone();
-    GestureDetector::new(trigger)
+    let control = GestureDetector::new(trigger)
         .cursor(crate::design::theme::action_cursor())
         .on_tap(action_event(move |e: PointerEvent| {
             let trigger_left = e.global.x - e.position.x;
             let trigger_top = e.global.y - e.position.y;
             let est = (menu_options.len().min(6) as f64) * 34.0 + 60.0;
-            let (left, top) = anchor_below(trigger_left, trigger_top, trigger_h, width, est);
+            let (left, top) = anchor_below(trigger_left, trigger_top, height.get(), width, est);
 
             let opts = menu_options.clone();
             let is_selected: Rc<dyn Fn(usize) -> bool> = Rc::new(move |i| selected.get().contains(&i));
@@ -522,5 +568,6 @@ fn render_multi(p: &MultiProps) -> AnyWidget {
                 move || selected.alive(),
             );
         }))
-        .into_widget()
+        .into_widget();
+    p.decoration.with_texts(control)
 }

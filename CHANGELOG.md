@@ -23,6 +23,12 @@ All notable changes to Pebbles are documented here. The format follows
   text style, background, foreground, overlay, shadow colour, elevation, padding, least / fixed /
   greatest size, icon colour and size, side, shape, cursor, alignment and duration. Each takes a
   plain value or one per state: `WidgetStateProperty::all(v).when(WidgetState::Hovered, w)`.
+- `InputDecoration` with Flutter's settings for `text_field`, `text_area`, `select`, `combobox`,
+  `multi_select`, `date_field` and `time_field` through `.decoration(..)`: a line (`InputBorder`
+  none, underline, outline) for enabled, focused, error, focused error and disabled, fill per state,
+  hover and focus colour, content padding, constraints, icons with their colours, prefix and suffix
+  text, and the texts and styles of label, hint, helper, error and counter. The label stays above.
+- `TextField::text_style`, `cursor_color`, `cursor_width`, `cursor_radius`.
 - `BorderSide::lerp`.
 - `BoxDecoration::elevation` and `BoxShadow::elevation`: Material's shadows, 0 to 24.
 

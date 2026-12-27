@@ -52,12 +52,12 @@
 //! [`theme()`](fn@crate::theme), never a style cascade.
 
 use pebbles_foundation::{Alignment, Color, EdgeInsets, TextAlign};
-#[cfg(feature = "image-view")]
-use pebbles_render::image_from_rgba8;
 use pebbles_render::{
     Affine, BlendMode, Border, BorderRadius, BorderSide, BoxConstraints, BoxDecoration, BoxShadow, BoxShape,
-    Cursor, DecorationImage, Gradient, Image, ImageFit,
+    Cursor, DecorationImage, Gradient, ImageFit,
 };
+#[cfg(feature = "image-view")]
+use pebbles_render::{Image, image_from_rgba8};
 
 use crate::widgets::{
     Align, ConstrainedBox, DecoratedBox, GestureDetector, Opacity, Padding, SizedBox, aspect_ratio, transform,

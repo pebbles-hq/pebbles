@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use pebbles_render::{IconKind, PointerEvent, tabler};
 
+use super::input_decoration::InputDecoration;
 use super::menu::{ActionRowProps, action_row};
 use super::popover::{anchor_below, popover_surface};
 use super::text_field::text_field;
@@ -62,6 +63,7 @@ pub struct TimeField {
     width: Option<f64>,
     hour12: bool,
     step: u32,
+    decoration: InputDecoration,
     style: Option<Style>,
     on_changed: Option<StrCb>,
 }
@@ -90,6 +92,12 @@ impl TimeField {
         self.step = minutes;
         self
     }
+    /// What surrounds the field, as Flutter's [`InputDecoration`]: fill, line per state, room, icons, texts and
+    /// their styles.
+    pub fn decoration(mut self, decoration: InputDecoration) -> Self {
+        self.decoration = decoration;
+        self
+    }
     /// Style the input box (background, border, radius, margin, …).
     pub fn style(mut self, style: Style) -> Self {
         self.style = Some(style);
@@ -107,6 +115,7 @@ struct Props {
     width: Option<f64>,
     hour12: bool,
     step: u32,
+    decoration: InputDecoration,
     style: Option<Style>,
     on_changed: Option<StrCb>,
 }
@@ -121,6 +130,7 @@ impl IntoWidget for TimeField {
                 hour12: self.hour12,
                 step: self.step,
                 style: self.style,
+                decoration: self.decoration,
                 on_changed: self.on_changed,
             },
         )
@@ -188,14 +198,17 @@ fn render_time(p: &Props) -> AnyWidget {
 
     let ph = p.placeholder.clone().unwrap_or_else(|| if hour12 { "hh:mm AM".into() } else { "HH:MM".into() });
     let oc_edit = oc.clone();
-    let mut tf =
-        text_field().leading(tabler::CLOCK).placeholder(ph).bind(text).trailing(open_btn).on_changed(
-            move |s| {
-                if let Some(cb) = &oc_edit {
-                    cb(s);
-                }
-            },
-        );
+    let mut tf = text_field()
+        .decoration(p.decoration.clone())
+        .leading(tabler::CLOCK)
+        .placeholder(ph)
+        .bind(text)
+        .trailing(open_btn)
+        .on_changed(move |s| {
+            if let Some(cb) = &oc_edit {
+                cb(s);
+            }
+        });
     // 24-hour typing is masked to HH:MM; 12-hour allows the AM/PM suffix.
     if hour12 {
         tf = tf.filter(|c| c.is_ascii_digit() || c == ':' || c == ' ' || c.is_ascii_alphabetic());

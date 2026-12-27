@@ -12,9 +12,11 @@
 
 use std::rc::Rc;
 
+use super::input_decoration::{InputDecoration, input_states};
 use pebbles_foundation::{Alignment, Color, MainAxisSize, Offset};
 use pebbles_render::{
-    Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconData, IconKind, PointerEvent, SemanticsRole,
+    Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, Cursor, IconData, IconKind, PointerEvent,
+    SemanticsRole,
 };
 
 use super::list_nav::list_nav;
@@ -121,6 +123,7 @@ pub struct Select {
     clearable: bool,
     on_changed: Option<ChangedCb>,
     on_cleared: Option<Rc<dyn Fn()>>,
+    decoration: InputDecoration,
     style: Option<crate::style::Style>,
     size: crate::theme::ControlSize,
     autofocus: bool,
@@ -189,6 +192,12 @@ impl Select {
         self.size = size;
         self
     }
+    /// What surrounds the field, as Flutter's [`InputDecoration`]: fill, line per state, room, icons, texts and
+    /// their styles.
+    pub fn decoration(mut self, decoration: InputDecoration) -> Self {
+        self.decoration = decoration;
+        self
+    }
     pub fn style(mut self, s: crate::style::Style) -> Self {
         self.style = Some(s);
         self
@@ -222,6 +231,7 @@ struct Props {
     clearable: bool,
     on_changed: Option<ChangedCb>,
     on_cleared: Option<Rc<dyn Fn()>>,
+    decoration: InputDecoration,
     style: Option<crate::style::Style>,
     size: crate::theme::ControlSize,
     autofocus: bool,
@@ -244,6 +254,7 @@ impl IntoWidget for Select {
                 on_changed: self.on_changed,
                 on_cleared: self.on_cleared,
                 style: self.style,
+                decoration: self.decoration,
                 size: self.size,
                 autofocus: self.autofocus,
                 arrows_open: self.arrows_open.unwrap_or(true),
@@ -483,11 +494,13 @@ fn render_select(p: &Props) -> AnyWidget {
     // is no room below; shift horizontally to stay on-screen). Shared by the pointer
     // tap and the keyboard-open paths.
     let open_menu: Rc<dyn Fn(f64, f64)> = {
+        let trigger_rect = trigger_rect.clone();
         let options = options.clone();
         let on_changed = on_changed.clone();
         let enabled = enabled.clone();
         Rc::new(move |trigger_left: f64, trigger_top: f64| {
-            let trigger_h = control_h;
+            // Its own height when the decoration gives it another.
+            let trigger_h = trigger_rect.get().map_or(control_h, |r| r.3);
             let (ww, wh) = window_size();
             let group_count = options.iter().filter(|o| o.group.is_some()).count();
             // A row is 14 px text + 2 x 7 padding (about 29); a group header about 26; the panel adds 4 + 4 padding and a border.
@@ -602,17 +615,26 @@ fn render_select(p: &Props) -> AnyWidget {
         None => (p.placeholder.clone(), None),
     };
     let has_value = selected.get().is_some();
+    let d = &p.decoration;
+    let label = if has_value { label } else { d.hint_text.clone().unwrap_or(label) };
     let label_color = if has_value { c.foreground } else { c.placeholder() };
-    let lead = p.leading.or(sel_icon);
+    let lead = d.prefix_icon.or(p.leading).or(sel_icon);
+    // The border nudges toward the text colour while the pointer is over the trigger, as a text field's does.
+    let hovered = create_signal(false);
+    let states = input_states(hovered.get(), open.get(), d.error_text.is_some(), false);
 
     let mut trigger_kids: Vec<AnyWidget> = Vec::new();
     if let Some(li) = lead {
-        trigger_kids.push(icon(li).size(sm.icon).color(c.muted_foreground).into_widget());
+        let own = InputDecoration::icon_color(&d.prefix_icon_color, states, c.muted_foreground);
+        trigger_kids.push(icon(li).size(sm.icon).color(own).into_widget());
         trigger_kids.push(gap_w(8.0).into_widget());
     }
     // The label takes the room the icons leave and ellipsizes, so the chevron stays inside.
-    trigger_kids
-        .push(expanded(text(label.clone()).size(sm.font).color(label_color).ellipsis()).into_widget());
+    let mut shown = text(label.clone()).size(sm.font).color(label_color).ellipsis();
+    if let Some(hint) = d.hint_style.as_ref().filter(|_| !has_value) {
+        shown = shown.text_style(hint);
+    }
+    trigger_kids.push(expanded(shown).into_widget());
     trigger_kids.push(gap_w(6.0).into_widget());
     if p.clearable && has_value {
         let on_cleared = p.on_cleared.clone();
@@ -631,33 +653,34 @@ fn render_select(p: &Props) -> AnyWidget {
             .into_widget(),
         );
     } else {
-        let trail = p.trailing.unwrap_or_else(|| IconKind::ChevronDown.into());
-        trigger_kids.push(icon(trail).size(sm.icon).color(c.muted_foreground).into_widget());
+        let trail = d.suffix_icon.or(p.trailing).unwrap_or_else(|| IconKind::ChevronDown.into());
+        let own = InputDecoration::icon_color(&d.suffix_icon_color, states, c.muted_foreground);
+        trigger_kids.push(icon(trail).size(sm.icon).color(own).into_widget());
     }
 
-    // The border nudges toward the text colour while the pointer is over the trigger, as a text field's does.
-    let hovered = create_signal(false);
+    let line = if d.error_text.is_some() {
+        c.destructive
+    } else if open.get() {
+        c.ring
+    } else {
+        crate::design::theme::hover_border(hovered.get(), c.input, c.foreground)
+    };
+    let side = BorderSide::new(line, theme().border_width);
     let deco = crate::style::style()
         .background(c.input_background)
-        .border(Border::new(
-            if open.get() {
-                c.ring
-            } else {
-                crate::design::theme::hover_border(hovered.get(), c.input, c.foreground)
-            },
-            theme().border_width,
-        ))
+        .border(Border::all(side))
         .radius_all(theme().radius)
         .merge(p.style.clone().unwrap_or_default())
         .decoration()
         .unwrap_or_default();
-    let trigger = Container::new()
-        .width(width)
-        .height(control_h)
-        .decoration(deco)
-        .padding(pebbles_foundation::EdgeInsets::symmetric(sm.padding_x, 0.0))
-        .alignment(Alignment::CENTER_LEFT)
-        .child(row(trigger_kids));
+    let own_room = pebbles_foundation::EdgeInsets::symmetric(sm.padding_x, 0.0);
+    let trigger = d.around(
+        row(trigger_kids).into_widget(),
+        d.boxed(deco, None, side, side.width, states),
+        own_room,
+        control_h,
+        Some(width),
+    );
 
     let control = GestureDetector::new(trigger)
         .cursor(crate::design::theme::action_cursor())
@@ -678,6 +701,7 @@ fn render_select(p: &Props) -> AnyWidget {
         .into_widget();
     // Report the trigger's window rect every paint so keyboard-open can anchor the menu.
     let sink = trigger_rect.clone();
-    crate::widgets::position_probe(move |o, s| sink.set(Some((o.x, o.y, s.width, s.height))), labelled)
-        .into_widget()
+    let probed =
+        crate::widgets::position_probe(move |o, s| sink.set(Some((o.x, o.y, s.width, s.height))), labelled);
+    d.with_texts(probed.into_widget())
 }

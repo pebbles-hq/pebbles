@@ -11,6 +11,7 @@ use pebbles_render::{IconKind, PointerEvent};
 use std::rc::Rc;
 
 use super::calendar::{CaptionLayout, Date, calendar};
+use super::input_decoration::InputDecoration;
 use super::text_field::text_field;
 use super::{ButtonVariant, icon_button};
 use crate::overlay::{hide_overlay, show_overlay_guarded, window_size};
@@ -162,6 +163,7 @@ pub struct DateField {
     width: Option<f64>,
     caption: CaptionLayout,
     format: DateFormat,
+    decoration: InputDecoration,
     style: Option<Style>,
     calendar_style: Option<Style>,
     range: bool,
@@ -196,6 +198,12 @@ impl DateField {
     /// The date format — order + separator (default: `DateFormat::MDY`).
     pub fn format(mut self, format: DateFormat) -> Self {
         self.format = format;
+        self
+    }
+    /// What surrounds the field, as Flutter's [`InputDecoration`]: fill, line per state, room, icons, texts and
+    /// their styles.
+    pub fn decoration(mut self, decoration: InputDecoration) -> Self {
+        self.decoration = decoration;
         self
     }
     /// Style the input box (background, border, radius, margin, …).
@@ -260,6 +268,7 @@ struct DateProps {
     width: Option<f64>,
     caption: CaptionLayout,
     format: DateFormat,
+    decoration: InputDecoration,
     style: Option<Style>,
     calendar_style: Option<Style>,
     range: bool,
@@ -282,6 +291,7 @@ impl IntoWidget for DateField {
                 caption: self.caption,
                 format: self.format,
                 style: self.style,
+                decoration: self.decoration,
                 calendar_style: self.calendar_style,
                 range: self.range,
                 range_value: self.range_value,
@@ -414,7 +424,7 @@ fn render_date(p: &DateProps) -> AnyWidget {
         .placeholder
         .clone()
         .unwrap_or_else(|| if range_mode { "Pick a range".to_string() } else { fmt.hint() });
-    let mut tf = text_field().placeholder(ph).bind(text);
+    let mut tf = text_field().decoration(p.decoration.clone()).placeholder(ph).bind(text);
     if clearable && !text.get().is_empty() {
         // ✕ resets to the placeholder; the calendar button stays to the right.
         let clear = icon_button(IconKind::Close)

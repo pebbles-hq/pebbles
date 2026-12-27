@@ -169,8 +169,47 @@ fn buttons() -> AnyWidget {
     .into_widget()
 }
 
+/// `InputDecoration`: a line for every state, room, icons and texts, the same for every kind of input.
+fn inputs() -> AnyWidget {
+    let (blue, grey) = (Color::from_rgb8(37, 99, 235), Color::from_rgb8(148, 163, 184));
+    let lined = InputDecoration::new()
+        .fill_color(Color::from_rgb8(241, 245, 249))
+        .content_padding(EdgeInsets::symmetric(14.0, 11.0))
+        .enabled_border(InputBorder::underline(BorderSide::new(grey, 1.0)))
+        .focused_border(InputBorder::underline(BorderSide::new(blue, 2.0)));
+    let round = InputDecoration::new()
+        .content_padding(EdgeInsets::symmetric(18.0, 11.0))
+        .border(InputBorder::outline(BorderSide::new(grey, 1.0), 22.0))
+        .hint_style(TextStyle::new().font_style(FontStyle::Italic));
+    let cell = |w: AnyWidget| container().width(160.0).child(w);
+    row(children![
+        cell(
+            text_field()
+                .value("49.90")
+                .decoration(lined.clone().label_text("Price").prefix_text("€").counter_text("5 / 10"))
+                .into_widget()
+        ),
+        cell(
+            text_field()
+                .value("no at sign")
+                .decoration(round.clone().label_text("Email").error_text("Not an address"))
+                .into_widget()
+        ),
+        cell(
+            select(["Red", "Green"])
+                .width(160.0)
+                .decoration(round.label_text("Colour").hint_text("Pick one").prefix_icon(tabler::PALETTE))
+                .into_widget()
+        ),
+    ])
+    .cross_axis_alignment(CrossAxisAlignment::Start)
+    .main_axis_size(MainAxisSize::Min)
+    .spacing(18.0)
+    .into_widget()
+}
+
 fn app() -> AnyWidget {
-    let both = column(children![text_styles(), boxes(), buttons()])
+    let both = column(children![text_styles(), boxes(), buttons(), inputs()])
         .cross_axis_alignment(CrossAxisAlignment::Start)
         .main_axis_size(MainAxisSize::Min)
         .spacing(28.0);
@@ -180,13 +219,13 @@ fn app() -> AnyWidget {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let background = theme().colors.background;
     if let Some(out) = std::env::args().nth(1) {
-        let png = pebbles::shell::capture::capture_png(component(app).into_widget(), 580, 750, background)?;
+        let png = pebbles::shell::capture::capture_png(component(app).into_widget(), 580, 860, background)?;
         std::fs::write(out, png)?;
         return Ok(());
     }
     App::new(component(app))
         .title("Pebbles: styles as in Flutter")
-        .size(580, 750)
+        .size(580, 860)
         .background(background)
         .run()
 }

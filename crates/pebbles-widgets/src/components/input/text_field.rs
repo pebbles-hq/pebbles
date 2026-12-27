@@ -8,22 +8,27 @@
 //! Ctrl+C/X/V clipboard, Ctrl+Z/Ctrl+Shift+Z undo/redo, and mouse (click to place
 //! the caret, drag to select, double-click to select a word, Shift-click to extend).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
-use pebbles_foundation::{Alignment, CrossAxisAlignment, EdgeInsets, MainAxisSize};
+use pebbles_foundation::{Alignment, Color, CrossAxisAlignment, EdgeInsets, Offset};
 use pebbles_render::text_edit as edit;
-use pebbles_render::{Cursor, IconData, IconKind, PointerEvent, TextFieldStyle, tabler};
+use pebbles_render::{
+    BorderSide, BoxConstraints, Cursor, FontStyle, IconData, IconKind, PointerEvent, TextFieldStyle,
+    TextStyle, tabler,
+};
 
+use super::input_decoration::{InputDecoration, input_states};
 use super::{ButtonVariant, icon_button};
 use crate::components::icon;
 use crate::theme::{hover_border, mix, theme};
 use crate::widgets::{
-    Container, Expanded, GestureDetector, Opacity, column, editable, gap_h, gap_w, row, text,
+    Container, Expanded, GestureDetector, Opacity, editable, gap_w, position_probe, row, text,
 };
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{
     KeyInput, Motion, Signal, action_event, animated, clipboard, component_props, create_cleanup,
-    create_focus, create_signal, keyboard,
+    create_focus, create_signal, create_signal_with, keyboard,
 };
 
 type StrFmt = Rc<dyn Fn(&str) -> String>;
@@ -147,6 +152,14 @@ fn format_currency(s: &str) -> String {
     }
 }
 
+/// The caret, where it isn't the theme's.
+#[derive(Clone, Copy, Default)]
+struct CursorLook {
+    color: Option<Color>,
+    width: Option<f64>,
+    radius: Option<f64>,
+}
+
 /// A themed text input. Build with [`text_field`] / [`text_area`].
 #[derive(Clone, Default)]
 pub struct TextField {
@@ -180,6 +193,9 @@ pub struct TextField {
     on_nav: Option<Rc<dyn Fn(KeyInput) -> bool>>,
     on_key_event: Option<pebbles_core::focus::RawKeyHandler>,
     style: Option<crate::style::Style>,
+    decoration: InputDecoration,
+    text_style: TextStyle,
+    cursor: CursorLook,
     size: crate::theme::ControlSize,
 }
 
@@ -236,6 +252,32 @@ impl TextField {
     /// shadow / width overrides). The label and helper/error text stay themed.
     pub fn style(mut self, s: crate::style::Style) -> Self {
         self.style = Some(s);
+        self
+    }
+    /// What surrounds the field, as Flutter's [`InputDecoration`]: fill, line per state, room, icons, texts and
+    /// their styles. It wins over the field's own label, helper, error, placeholder and leading icon.
+    pub fn decoration(mut self, decoration: InputDecoration) -> Self {
+        self.decoration = decoration;
+        self
+    }
+    /// The typed text's style (Flutter `TextField.style`).
+    pub fn text_style(mut self, style: TextStyle) -> Self {
+        self.text_style = style;
+        self
+    }
+    /// The caret's colour.
+    pub fn cursor_color(mut self, color: Color) -> Self {
+        self.cursor.color = Some(color);
+        self
+    }
+    /// The caret's width (default 1.5).
+    pub fn cursor_width(mut self, px: f64) -> Self {
+        self.cursor.width = Some(px);
+        self
+    }
+    /// Round the caret's corners.
+    pub fn cursor_radius(mut self, px: f64) -> Self {
+        self.cursor.radius = Some(px);
         self
     }
     /// Obscure input (password). Renders each character as `•`.
@@ -420,6 +462,9 @@ struct Props {
     on_nav: Option<Rc<dyn Fn(KeyInput) -> bool>>,
     on_key_event: Option<pebbles_core::focus::RawKeyHandler>,
     style: Option<crate::style::Style>,
+    decoration: InputDecoration,
+    text_style: TextStyle,
+    cursor: CursorLook,
     size: crate::theme::ControlSize,
 }
 
@@ -458,6 +503,9 @@ impl IntoWidget for TextField {
                 on_nav: self.on_nav,
                 on_key_event: self.on_key_event,
                 style: self.style,
+                decoration: self.decoration,
+                text_style: self.text_style,
+                cursor: self.cursor,
                 size: self.size,
             },
         )
@@ -808,7 +856,12 @@ impl Editor {
 fn render_field(p: &Props) -> AnyWidget {
     let c = theme().colors;
     let disabled = p.disabled;
-    let has_error = p.error.is_some();
+    // The field's own setters are part of its decoration, which wins where both say something.
+    let mut d = p.decoration.clone();
+    d.label_text = d.label_text.or_else(|| p.label.clone());
+    d.helper_text = d.helper_text.or_else(|| p.helper.clone());
+    d.error_text = d.error_text.or_else(|| p.error.clone());
+    let has_error = d.error_text.is_some();
     let focus = create_focus();
     // Controlled (bound to an external signal) or uncontrolled (internal).
     let value = match p.bind {
@@ -858,9 +911,12 @@ fn render_field(p: &Props) -> AnyWidget {
     let visible = create_signal(false); // password show/hide
     let eff_filter = p.char_filter.clone().or_else(|| kind_filter(kind));
     let eff_format = p.format.clone().or_else(|| kind_format(kind));
-    let eff_leading = p.leading.or_else(|| kind_leading(kind));
-    let eff_placeholder =
-        if p.placeholder.is_empty() { kind_placeholder(kind).to_string() } else { p.placeholder.clone() };
+    let eff_leading = d.prefix_icon.or(p.leading).or_else(|| kind_leading(kind));
+    let eff_placeholder = match &d.hint_text {
+        Some(hint) => hint.clone(),
+        None if p.placeholder.is_empty() => kind_placeholder(kind).to_string(),
+        None => p.placeholder.clone(),
+    };
     let eff_obscure = if kind == InputKind::Password { (!visible.get()).then_some('•') } else { p.obscure };
 
     // Only a live (enabled) field is focusable + edits. A read-only field is still
@@ -939,20 +995,34 @@ fn render_field(p: &Props) -> AnyWidget {
 
     let fg = if disabled { c.muted_foreground } else { c.foreground };
     let sm = p.size.metrics();
-    let style = TextFieldStyle {
+    let mut style = TextFieldStyle {
         font_size: sm.font,
         weight: 400.0,
         line_height: 1.3,
         color: fg,
         placeholder_color: c.placeholder(),
-        caret_color: c.foreground,
+        caret_color: p.cursor.color.unwrap_or(c.foreground),
         selection_color: {
             let [r, g, b, _] = c.primary.components;
-            pebbles_foundation::Color::new([r, g, b, 0.25])
+            Color::new([r, g, b, 0.25])
         },
+        caret_width: p.cursor.width.unwrap_or(1.5),
+        caret_radius: p.cursor.radius.unwrap_or(0.0),
+        ..TextFieldStyle::default()
     };
+    style_text(&mut style, &p.text_style);
 
     let val = ed.value.get();
+    // The hint is drawn in the typed text's place, so its style takes over while nothing is typed.
+    if let Some(hint) = &d.hint_style
+        && val.is_empty()
+        && ed.preedit.get().is_empty()
+    {
+        let typed = style.color;
+        style_text(&mut style, hint);
+        style.placeholder_color = hint.color.unwrap_or(style.placeholder_color);
+        style.color = typed;
+    }
     let (sel_a, sel_f) = (snap_boundary(&val, ed.anchor.get()), snap_boundary(&val, ed.focus.get()));
     let caret_visible = if focused && !p.read_only {
         if ed.preedit.peek().is_empty() {
@@ -972,11 +1042,26 @@ fn render_field(p: &Props) -> AnyWidget {
         .obscure(eff_obscure)
         .multiline(p.multiline)
         .field_id(ed.id)
-        .style(style);
+        .style(style.clone());
+    // Where the text lies in the window, against the field's corner: a press finds its letter whatever stands
+    // before it. Not reactive: reported while painting.
+    let spots = create_signal_with(|| Rc::new(Spots::default())).peek();
+    let moved = d.moves_text();
+    let inner = if moved {
+        let spots = spots.clone();
+        position_probe(move |at, _| spots.text.set(Some(at)), inner).into_widget()
+    } else {
+        inner.into_widget()
+    };
 
+    let hovered = create_signal(false);
+    let states = input_states(hovered.get(), focused, has_error, disabled);
     // Built-in trailing affordance for password/search (unless one was set).
     let eff_trailing: Option<AnyWidget> = if let Some(t) = p.trailing.clone() {
         Some(t)
+    } else if let Some(kind) = d.suffix_icon {
+        let own = InputDecoration::icon_color(&d.suffix_icon_color, states, c.muted_foreground);
+        Some(icon(kind).size(sm.icon).color(own).into_widget())
     } else if disabled {
         None
     } else {
@@ -1012,13 +1097,28 @@ fn render_field(p: &Props) -> AnyWidget {
     };
 
     // Compose with an optional leading icon and/or trailing widget.
-    let content: AnyWidget = if (eff_leading.is_some() || eff_trailing.is_some()) && !p.multiline {
+    let beside = |words: &Option<String>, own: &Option<TextStyle>| {
+        let t = words.clone().map(|t| text(t).size(sm.font).line_height(1.3).color(c.muted_foreground))?;
+        Some(t.text_style(own.as_ref().unwrap_or(&p.text_style)))
+    };
+    let (before, after) = (beside(&d.prefix_text, &d.prefix_style), beside(&d.suffix_text, &d.suffix_style));
+    let alone = eff_leading.is_none() && eff_trailing.is_none() && before.is_none() && after.is_none();
+    let content: AnyWidget = if !alone && !p.multiline {
         let mut kids: Vec<AnyWidget> = Vec::new();
         if let Some(lead) = eff_leading {
-            kids.push(icon(lead).size(sm.icon).color(c.muted_foreground).into_widget());
+            let own = InputDecoration::icon_color(&d.prefix_icon_color, states, c.muted_foreground);
+            kids.push(icon(lead).size(sm.icon).color(own).into_widget());
             kids.push(gap_w(8.0).into_widget());
         }
+        if let Some(t) = before {
+            kids.push(t.into_widget());
+            kids.push(gap_w(4.0).into_widget());
+        }
         kids.push(Expanded::new(inner).into_widget());
+        if let Some(t) = after {
+            kids.push(gap_w(4.0).into_widget());
+            kids.push(t.into_widget());
+        }
         if let Some(trail) = eff_trailing {
             kids.push(gap_w(6.0).into_widget());
             kids.push(trail);
@@ -1028,7 +1128,7 @@ fn render_field(p: &Props) -> AnyWidget {
         inner.into_widget()
     };
 
-    let lead_off = if eff_leading.is_some() { 24.0 } else { 0.0 };
+    let lead_off = if eff_leading.is_some() { sm.icon + 8.0 } else { 0.0 };
     // Bare (SelectableText) has no padding, so the content starts at the gesture origin.
     // The border (BASE_BORDER) takes layout space inside the box, so the content starts at border + padding.
     const BASE_BORDER: f64 = 1.0;
@@ -1041,7 +1141,6 @@ fn render_field(p: &Props) -> AnyWidget {
         (sm.padding_x + BASE_BORDER + lead_off, 10.0)
     };
 
-    let hovered = create_signal(false);
     let field: AnyWidget = if p.bare {
         // Plain selectable text: no border / background / padding.
         match p.width {
@@ -1083,10 +1182,32 @@ fn render_field(p: &Props) -> AnyWidget {
                 .radius(deco.radius)
                 .border(pebbles_render::Border::new(b.top.color, b.top.width + border_w - BASE_BORDER))
         });
-        let mut field =
-            Container::new().decoration(deco).padding(padding).height(height).alignment(align).child(content);
-        if let Some(ring) = ring {
-            field = field.foreground_decoration(ring);
+        let side = BorderSide::new(border_color, border_w);
+        let shell = d.boxed(deco, ring, side, BASE_BORDER, states);
+        // Room of its own: the field is as high as its text and that room, not as the size says (Flutter).
+        let pad = d.content_padding.unwrap_or(padding);
+        let more = shell.inset;
+        let pad = EdgeInsets::only(pad.left + more, pad.top + more, pad.right + more, pad.bottom + more);
+        let mut field = Container::new().decoration(shell.deco).padding(pad);
+        field = match (d.content_padding, p.multiline) {
+            (None, _) => field.height(height).alignment(align).child(content),
+            (Some(_), false) => field.child(content),
+            (Some(_), true) => {
+                let least = f64::from(p.lines) * f64::from(style.font_size * style.line_height);
+                let room = BoxConstraints {
+                    min_width: 0.0,
+                    max_width: f64::INFINITY,
+                    min_height: least + pad.top + pad.bottom,
+                    max_height: f64::INFINITY,
+                };
+                field.constraints(room).child(content)
+            }
+        };
+        if let Some(c) = d.constraints {
+            field = field.constraints(c);
+        }
+        if let Some(line) = shell.line {
+            field = field.foreground_decoration(line);
         }
         if let Some(w) = merged.width.or(p.width) {
             field = field.width(w);
@@ -1095,6 +1216,14 @@ fn render_field(p: &Props) -> AnyWidget {
     };
 
     // The interactive (or disabled) field box.
+    let field = if moved {
+        let spots = spots.clone();
+        position_probe(move |at, _| spots.field.set(Some(at)), field).into_widget()
+    } else {
+        field
+    };
+    let starts: Rc<dyn Fn() -> (f64, f64)> = Rc::new(move || spots.start().unwrap_or((cl, ct)));
+    let (press, drag, word) = (starts.clone(), starts.clone(), starts);
     let field_box: AnyWidget = if disabled {
         GestureDetector::new(Opacity::new(0.6, field)).cursor(Cursor::NotAllowed).into_widget()
     } else {
@@ -1111,10 +1240,12 @@ fn render_field(p: &Props) -> AnyWidget {
             // a click with a hand wobble never does.
             .on_pointer_down(action_event(move |e: PointerEvent| {
                 focus.request_focus();
+                let (cl, ct) = press();
                 place_caret(ed, e, cl, ct, keyboard::shift_held());
                 blink.restart();
             }))
             .on_pan_update(action_event(move |e: PointerEvent| {
+                let (cl, ct) = drag();
                 let (tx, ty) = (e.position.x - cl, e.position.y - ct);
                 let v = ed.value.peek();
                 let (pa, pf) = (snap_boundary(&v, ed.anchor.peek()), snap_boundary(&v, ed.focus.peek()));
@@ -1125,6 +1256,7 @@ fn render_field(p: &Props) -> AnyWidget {
                 }
             }))
             .on_double_tap(action_event(move |e: PointerEvent| {
+                let (cl, ct) = word();
                 let (tx, ty) = (e.position.x - cl, e.position.y - ct);
                 if let Some((a, f)) = edit::word_at(ed.id, tx, ty) {
                     ed.anchor.set(a);
@@ -1137,34 +1269,43 @@ fn render_field(p: &Props) -> AnyWidget {
 
     // Accessibility: a text input announcing its name (label, else placeholder), its
     // current value and disabled state.
-    let a11y_name = p.label.clone().unwrap_or_else(|| eff_placeholder.clone());
+    let a11y_name = d.label_text.clone().unwrap_or_else(|| eff_placeholder.clone());
     let field_box = crate::widgets::semantics(crate::widgets::SemanticsRole::TextInput, a11y_name, field_box)
         .value(ed.value.peek())
         .disabled(disabled)
         .into_widget();
 
-    // Wrap with an optional label above and helper/error below (shadcn form field).
-    // Bare (selectable text) has no chrome, so it returns the plain box.
-    if p.bare || (p.label.is_none() && p.helper.is_none() && p.error.is_none()) {
-        return field_box;
+    // The label above and the helper or error below (shadcn form field). Bare (selectable text) has no chrome.
+    if p.bare { field_box } else { d.with_texts(field_box) }
+}
+
+/// Where the text and the field's corner are in the window, as last painted.
+#[derive(Default)]
+struct Spots {
+    field: Cell<Option<Offset>>,
+    text: Cell<Option<Offset>>,
+}
+
+impl Spots {
+    /// The text's place in the field.
+    fn start(&self) -> Option<(f64, f64)> {
+        let (f, t) = (self.field.get()?, self.text.get()?);
+        Some((t.x - f.x, t.y - f.y))
     }
-    let mut col: Vec<AnyWidget> = Vec::new();
-    if let Some(lbl) = &p.label {
-        col.push(text(lbl.clone()).size(13.5).weight(500.0).color(c.foreground).into_widget());
-        col.push(gap_h(7.0).into_widget());
+}
+
+/// What `ts` sets, on the typed text's style.
+fn style_text(style: &mut TextFieldStyle, ts: &TextStyle) {
+    style.color = ts.color.unwrap_or(style.color);
+    style.font_size = ts.font_size.unwrap_or(style.font_size);
+    style.weight = ts.font_weight.map_or(style.weight, |w| w.0);
+    style.line_height = ts.height.unwrap_or(style.line_height);
+    style.italic = ts.font_style.map_or(style.italic, |s| s == FontStyle::Italic);
+    style.letter_spacing = ts.letter_spacing.unwrap_or(style.letter_spacing);
+    style.word_spacing = ts.word_spacing.unwrap_or(style.word_spacing);
+    if let Some(families) = ts.families() {
+        style.font_family = Some(families);
     }
-    col.push(field_box);
-    if let Some(err) = &p.error {
-        col.push(gap_h(6.0).into_widget());
-        col.push(text(err.clone()).size(12.5).color(c.destructive).into_widget());
-    } else if let Some(help) = &p.helper {
-        col.push(gap_h(6.0).into_widget());
-        col.push(text(help.clone()).size(12.5).color(c.muted_foreground).into_widget());
-    }
-    column(col)
-        .cross_axis_alignment(CrossAxisAlignment::Start)
-        .main_axis_size(MainAxisSize::Min)
-        .into_widget()
 }
 
 /// Place the caret from a pointer press. With `extend`, keep the anchor (Shift-click).
