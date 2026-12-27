@@ -103,23 +103,23 @@ impl Canvas<'_> {
     /// Fill an axis-aligned rectangle with a gradient positioned within it.
     pub fn fill_rect_gradient(&mut self, rect: Rect, gradient: &Gradient) {
         let r = KRect::new(rect.x0, rect.y0, rect.x1, rect.y1);
-        let brush = Brush::Gradient(gradient_brush(gradient, rect));
-        self.scene.fill(Fill::NonZero, self.xf(), &brush, None, &r);
+        let (brush, turn) = gradient_brush(gradient, rect);
+        self.scene.fill(Fill::NonZero, self.xf(), &brush, turn, &r);
     }
 
     /// Fill a rounded rectangle with a gradient positioned within it.
     pub fn fill_rrect_gradient(&mut self, rect: Rect, radius: f64, gradient: &Gradient) {
         let r = RoundedRect::new(rect.x0, rect.y0, rect.x1, rect.y1, radius);
-        let brush = Brush::Gradient(gradient_brush(gradient, rect));
-        self.scene.fill(Fill::NonZero, self.xf(), &brush, None, &r);
+        let (brush, turn) = gradient_brush(gradient, rect);
+        self.scene.fill(Fill::NonZero, self.xf(), &brush, turn, &r);
     }
 
     /// Fill an arbitrary kurbo path with a gradient positioned within the path's
     /// bounding box (non-zero winding).
     pub fn fill_path_gradient(&mut self, path: &BezPath, gradient: &Gradient) {
         let bounds = path.bounding_box();
-        let brush = Brush::Gradient(gradient_brush(gradient, bounds));
-        self.scene.fill(Fill::NonZero, self.xf(), &brush, None, path);
+        let (brush, turn) = gradient_brush(gradient, bounds);
+        self.scene.fill(Fill::NonZero, self.xf(), &brush, turn, path);
     }
 
     // ---- dashed strokes -----------------------------------------------------

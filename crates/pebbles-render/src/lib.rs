@@ -40,23 +40,23 @@ pub fn scroll_debug() -> bool {
 
 pub use constraints::BoxConstraints;
 pub use decoration::{
-    BlendMode, Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, BoxShape, Gradient, Image,
-    ImageFit, image_from_rgba8,
+    BlendMode, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BoxShadow, BoxShape,
+    DecorationImage, Gradient, GradientPaint, Image, ImageFit, ImageRepeat, TileMode, image_from_rgba8,
 };
 pub use direction::{set_text_direction, text_direction};
 pub use inspect::{InspectNode, format_chain, inspect_at};
 // (Image = peniko ImageBrush)
 pub use fonts::{
-    BUILTIN_FAMILIES, available_families, builtin_families, builtin_fonts, font_family_names, has_family,
-    is_builtin, register_runtime_font, register_user_font,
+    BUILTIN_FAMILIES, DEFAULT_FAMILY, available_families, builtin_families, builtin_fonts, font_family_names,
+    has_family, is_builtin, register_runtime_font, register_user_font,
 };
 pub use object::{HitBehavior, RenderObject, SemanticsFlag};
 pub use objects::{
-    Canvas, Cursor, FlexParentData, FontFeature, FontVariation, IconData, IconKind, IconPrim, ParagraphStyle,
-    Placeholder, PlaceholderAlignment, PointerButton, PointerEvent, PointerScrollEvent,
-    PointerSignalCallback, RefreshState, RenderAlign, RenderAspectRatio, RenderBackdropFilter,
-    RenderBaseline, RenderBoundary, RenderCanvas, RenderClipOval, RenderClipPath, RenderClipRRect,
-    RenderColorFilter, RenderColoredBox, RenderConstrainedBox, RenderCustomMultiChild,
+    Canvas, Cursor, FlexParentData, FontFeature, FontStyle, FontVariation, FontWeight, IconData, IconKind,
+    IconPrim, ParagraphStyle, Placeholder, PlaceholderAlignment, PointerButton, PointerEvent,
+    PointerScrollEvent, PointerSignalCallback, RefreshState, RenderAlign, RenderAspectRatio,
+    RenderBackdropFilter, RenderBaseline, RenderBoundary, RenderCanvas, RenderClipOval, RenderClipPath,
+    RenderClipRRect, RenderColorFilter, RenderColoredBox, RenderConstrainedBox, RenderCustomMultiChild,
     RenderCustomSingleChild, RenderDecoratedBox, RenderFittedBox, RenderFlex, RenderFlow,
     RenderFractionalTranslation, RenderFractionallySizedBox, RenderIcon, RenderImageFilter,
     RenderIntrinsicHeight, RenderIntrinsicWidth, RenderLimitedBox, RenderList, RenderMeasureProbe,
@@ -65,8 +65,8 @@ pub use objects::{
     RenderShaderMask, RenderSizedOverflowBox, RenderSpinner, RenderStack, RenderTable, RenderTextField,
     RenderTransform, RenderView, RenderWrap, ScrollEvent, ScrollHandle, ScrollMetrics, ScrollNotification,
     ScrollPhysics, ScrollUnit, ScrollbarPolicy, ScrollbarStyle, SemanticsNode, SemanticsProps, SemanticsRole,
-    SizeFn, StackFit, StackParentData, StrutStyle, TableColumnWidth, TapCallback, TextDecorationStyle,
-    TextFieldStyle, TextShadow, TextSpanStyle, set_icon_override, tabler,
+    SizeFn, StackFit, StackParentData, StrutStyle, TableColumnWidth, TapCallback, TextDecoration,
+    TextDecorationStyle, TextFieldStyle, TextShadow, TextSpanStyle, TextStyle, set_icon_override, tabler,
 };
 pub use text::{SystemFonts, TextCensus, TextEnv, TextLayout, measure_text, monospace_cell};
 pub use tree::{IntrinsicCx, LayoutCx, PaintCx, RenderId, RenderNode, RenderTree};

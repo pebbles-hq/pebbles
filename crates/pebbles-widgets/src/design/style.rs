@@ -56,7 +56,7 @@ use pebbles_foundation::{Alignment, Color, EdgeInsets, TextAlign};
 use pebbles_render::image_from_rgba8;
 use pebbles_render::{
     Affine, BlendMode, Border, BorderRadius, BorderSide, BoxConstraints, BoxDecoration, BoxShadow, BoxShape,
-    Cursor, Gradient, Image, ImageFit,
+    Cursor, DecorationImage, Gradient, Image, ImageFit,
 };
 
 use crate::widgets::{
@@ -81,7 +81,7 @@ pub struct Style {
     pub shape: Option<BoxShape>,
     pub shadows: Vec<BoxShadow>,
     pub blend: Option<BlendMode>,
-    pub image: Option<Image>,
+    pub image: Option<DecorationImage>,
     pub image_fit: Option<ImageFit>,
     pub opacity: Option<f32>,
     pub align: Option<Alignment>,
@@ -189,8 +189,9 @@ impl Style {
         self
     }
     /// A background image (decode with [`image_from_path`] / [`image_from_bytes`]).
-    pub fn image(mut self, image: Image) -> Self {
-        self.image = Some(image);
+    /// Or a [`DecorationImage`], with its place, repeat, opacity…
+    pub fn image(mut self, image: impl Into<DecorationImage>) -> Self {
+        self.image = Some(image.into());
         self
     }
     /// How the background image scales to the box (default: `Cover`).
