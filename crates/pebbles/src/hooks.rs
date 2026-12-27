@@ -64,6 +64,7 @@
 //!
 //! ### Measurement & controllers
 //! * [`use_bounds`](pebbles_core::use_bounds) — the laid-out rect of a widget, after layout.
+//! * [`use_size`](pebbles_core::use_size) — its laid-out size in its own units (a zoom around it does not count).
 //! * [`use_scroll_controller`](pebbles_widgets::use_scroll_controller) — drive/observe a scroll view.
 //! * [`use_carousel_controller`](pebbles_widgets::use_carousel_controller) — drive/observe a carousel.
 //! * [`use_scroll_restoration`](pebbles_widgets::use_scroll_restoration) — save/restore a scroll
@@ -98,7 +99,7 @@ pub use pebbles_core::{
 pub use pebbles_core::{create_focus, create_focus_scope, create_shortcut, create_shortcut_if};
 
 // --- measurement & controllers ---------------------------------------------
-pub use pebbles_core::use_bounds;
+pub use pebbles_core::{use_bounds, use_size};
 pub use pebbles_widgets::{use_carousel_controller, use_scroll_controller, use_scroll_restoration};
 
 // --- routing ---------------------------------------------------------------

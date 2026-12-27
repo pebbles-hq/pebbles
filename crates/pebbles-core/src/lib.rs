@@ -52,7 +52,7 @@ pub use animation::{
     animated_spring, animated_with, clear_timeout, create_blink, create_loop, create_loop_while,
     create_timeout, has_timeout, prefers_reduced_motion, set_prefers_reduced_motion, set_timeout, transition,
 };
-pub use bounds::use_bounds;
+pub use bounds::{use_bounds, use_size};
 pub use component::{Component, Element, component, component_memo, component_props};
 pub use context::{Callback, IntoCallback, action, action_event};
 pub use element::{ElementId, Ui};

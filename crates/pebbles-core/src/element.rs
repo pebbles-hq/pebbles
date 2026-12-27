@@ -245,7 +245,8 @@ impl Ui {
     }
 
     /// Publish the laid-out window-space rect of every component reading
-    /// [`use_bounds`](crate::use_bounds) (GC-ing keys whose element unmounted) and of the
+    /// [`use_bounds`](crate::use_bounds) and the size of every one reading
+    /// [`use_size`](crate::use_size) (GC-ing keys whose element unmounted) and of the
     /// focused element ([`focus_bounds`](crate::bounds::focus_bounds)). Call after every
     /// [`layout`](Self::layout): the shell and the headless harness both do, so
     /// `layout_builder`, tooltip focus anchoring, … see the same geometry everywhere.
@@ -269,6 +270,15 @@ impl Ui {
             match crate::reactive::element_of_instance(w, iid).and_then(|e| self.render_of(e)) {
                 Some(rid) => changed |= crate::bounds::publish_bounds(w, iid, rect_of(rid)),
                 None => crate::bounds::forget_bounds(w, iid),
+            }
+        }
+        for (w, iid) in crate::bounds::wanted_sizes() {
+            if w != win {
+                continue;
+            }
+            match crate::reactive::element_of_instance(w, iid).and_then(|e| self.render_of(e)) {
+                Some(rid) => changed |= crate::bounds::publish_size(w, iid, tree.size_of(rid)),
+                None => crate::bounds::forget_size(w, iid),
             }
         }
         let focus_rect = crate::focus::focused_element_ffi(win)

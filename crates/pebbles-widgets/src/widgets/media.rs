@@ -19,7 +19,7 @@ use crate::overlay::window_size;
 use crate::widgets::padding;
 use pebbles_core::reactive::current_window;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
-use pebbles_core::{Element, Signal, component_props, create_root_signal, use_bounds};
+use pebbles_core::{Element, Signal, component_props, create_root_signal, use_size};
 
 // ---------------------------------------------------------------------------
 // Runtime metrics — the mutable, shell-reported slice of MediaQueryData.
@@ -280,7 +280,7 @@ impl IntoWidget for OrientationBuilder {
 }
 
 fn render_orientation_builder(b: &OrientationBuilder) -> Element {
-    let bounds = use_bounds(); // this widget's laid-out box, one frame behind
-    let o = if bounds.height() >= bounds.width() { Orientation::Portrait } else { Orientation::Landscape };
+    let size = use_size(); // one frame behind
+    let o = if size.height >= size.width { Orientation::Portrait } else { Orientation::Landscape };
     (b.builder)(o)
 }

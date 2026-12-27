@@ -55,6 +55,8 @@ All notable changes to Pebbles are documented here. The format follows
 - `cargo run -p pebbles --example looks` shows the widgets in the three looks.
 
 ### Fixed
+- `layout_builder` and `orientation_builder` got their size in window pixels: under a scale (a zoomed canvas, a
+  `FittedBox`) it was too small or too large. They get their own units now, as in Flutter. New hook `use_size`.
 - A list inside a labelled `Semantics` group erased the group's name for screen readers; it takes it now.
 - A padded box asked how tall its content is counted the insets of the wrong sides: a text in a box with side
   padding was measured on fewer lines than it takes, and cut.
