@@ -2,11 +2,14 @@
 //! border, rounded corners) behind and around its child.
 
 use kurbo::{Affine, BezPath, Cap, Circle, Point, Stroke};
-use pebbles_foundation::{Alignment, Axis, Offset, Rect, Size};
-use peniko::Fill;
+use pebbles_foundation::{Alignment, Axis, Color, Offset, Rect, Size};
+use peniko::{Extend, Fill};
 
 use crate::constraints::BoxConstraints;
-use crate::decoration::{BlendMode, BorderSide, BoxDecoration, BoxShape, Gradient, ImageFit};
+use crate::decoration::{
+    BlendMode, BorderSide, BoxDecoration, BoxShape, DecorationImage, Gradient, GradientPaint, ImageRepeat,
+    TileMode,
+};
 use crate::object::RenderObject;
 use crate::tree::{IntrinsicCx, LayoutCx, PaintCx};
 
@@ -26,11 +29,19 @@ impl RenderDecoratedBox {
 
 impl RenderObject for RenderDecoratedBox {
     fn paint_bounds(&self, size: Size) -> Rect {
-        // Drop shadows draw OUTSIDE the layout rect — grow the culling bounds by
+        // Drop shadows (and borders aligned outside) draw OUTSIDE the layout rect — grow the culling bounds by
         // each shadow's worst-case reach (offset + spread + blur falloff), or a
         // just-offscreen card's shadow would pop instead of bleeding into view.
         let mut r = Rect::from_origin_size((0.0, 0.0), size);
         for d in std::iter::once(&self.decoration).chain(self.foreground.as_ref()) {
+            if let Some(b) = &d.border {
+                r = r.union(Rect::new(
+                    -b.left.outset(),
+                    -b.top.outset(),
+                    size.width + b.right.outset(),
+                    size.height + b.bottom.outset(),
+                ));
+            }
             for s in &d.shadows {
                 let grow = s.spread.max(0.0) + 3.0 * s.blur_sigma();
                 r = r.union(Rect::new(
@@ -168,25 +179,32 @@ fn outline(d: &BoxDecoration, size: Size, rect: Rect) -> (Outline, f64) {
 }
 
 /// Fill `o` with `brush` (kurbo `Shape` is not dyn-compatible, hence the `match`).
-fn fill_outline<'b>(cx: &mut PaintCx<'_>, brush: impl Into<peniko::BrushRef<'b>>, o: Outline) {
+fn fill_outline<'b>(
+    cx: &mut PaintCx<'_>,
+    brush: impl Into<peniko::BrushRef<'b>>,
+    turn: Option<Affine>,
+    o: Outline,
+) {
     match o {
-        Outline::RRect(r) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, None, &r),
-        Outline::Circle(c) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, None, &c),
+        Outline::RRect(r) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, turn, &r),
+        Outline::Circle(c) => cx.scene.fill(Fill::NonZero, Affine::IDENTITY, brush, turn, &c),
     }
 }
 
-/// `o` moved inward by `d` on every side, corner radii shrunk by `d` (never below 0).
+/// `o` moved inward by `d` on every side (outward when negative), corner radii changed with it: never below 0,
+/// and a square corner stays square.
 fn deflate(o: Outline, d: f64) -> Outline {
     match o {
         Outline::Circle(c) => Outline::Circle(Circle::new(c.center, (c.radius - d).max(0.0))),
         Outline::RRect(r) => {
             let (b, q) = (r.rect(), r.radii());
             let rect = Rect::new(b.x0 + d, b.y0 + d, (b.x1 - d).max(b.x0 + d), (b.y1 - d).max(b.y0 + d));
+            let corner = |r: f64| if r > 0.0 { (r - d).max(0.0) } else { 0.0 };
             let radii = kurbo::RoundedRectRadii::new(
-                (q.top_left - d).max(0.0),
-                (q.top_right - d).max(0.0),
-                (q.bottom_right - d).max(0.0),
-                (q.bottom_left - d).max(0.0),
+                corner(q.top_left),
+                corner(q.top_right),
+                corner(q.bottom_right),
+                corner(q.bottom_left),
             );
             Outline::RRect(rect.to_rounded_rect(radii))
         }
@@ -232,46 +250,80 @@ fn fill_surface(cx: &mut PaintCx<'_>, rect: Rect, size: Size, path: Outline, d: 
                     ),
                 );
             }
-            let brush = gradient_brush(gradient, rect);
-            fill_outline(cx, &brush, path);
+            let (brush, turn) = gradient_brush(gradient, rect);
+            fill_outline(cx, &brush, turn, path);
         } else if let Some(color) = d.color {
-            fill_outline(cx, color, path);
+            fill_outline(cx, color, None, path);
         }
         if layered {
             cx.scene.pop_layer();
         }
     }
     if let Some(image) = &d.image {
-        let iw = image.image.width as f64;
-        let ih = image.image.height as f64;
-        if iw > 0.0 && ih > 0.0 {
-            let (sx, sy) = match d.image_fit {
-                ImageFit::Cover => {
-                    let s = (size.width / iw).max(size.height / ih);
-                    (s, s)
-                }
-                ImageFit::Contain => {
-                    let s = (size.width / iw).min(size.height / ih);
-                    (s, s)
-                }
-                ImageFit::Fill => (size.width / iw, size.height / ih),
-                ImageFit::None => (1.0, 1.0),
-            };
-            let (dw, dh) = (iw * sx, ih * sy);
-            let tx = rect.x0 + (size.width - dw) / 2.0;
-            let ty = rect.y0 + (size.height - dh) / 2.0;
-            let placement = Affine::translate((tx, ty)) * Affine::scale_non_uniform(sx, sy);
-            if pebbles_foundation::log::dev_mode() {
-                pebbles_foundation::log::trace(
-                    pebbles_foundation::log::Cat::Gpu,
-                    format!("paint image {}×{} (src)", image.image.width, image.image.height),
-                );
-            }
-            push_layer_outline(cx, BlendMode::Normal, path);
-            cx.scene.draw_image(image, placement);
-            cx.scene.pop_layer();
-        }
+        paint_image(cx, rect, path, d, image);
     }
+}
+
+/// Paint a decoration's picture, clipped to the box (Flutter `paintImage`).
+fn paint_image(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoration, p: &DecorationImage) {
+    let natural = (f64::from(p.image.image.width), f64::from(p.image.image.height));
+    let opacity = p.opacity.clamp(0.0, 1.0) as f32;
+    if natural.0 <= 0.0 || natural.1 <= 0.0 || opacity.is_nan() || opacity <= 0.0 {
+        return;
+    }
+    if pebbles_foundation::log::dev_mode() {
+        pebbles_foundation::log::trace(
+            pebbles_foundation::log::Cat::Gpu,
+            format!("paint image {}×{} (src)", natural.0, natural.1),
+        );
+    }
+    let faded;
+    let image = if opacity < 1.0 {
+        faded = p.image.clone().multiply_alpha(opacity);
+        &faded
+    } else {
+        &p.image
+    };
+    push_layer_outline(cx, BlendMode::Normal, path);
+    // What of the box the picture covers.
+    let area = if let Some(slice) = p.center_slice {
+        cx.scene.draw_image_nine(image, slice, rect, Affine::IDENTITY);
+        rect
+    } else {
+        let (sx, sy) = p.fit.unwrap_or(d.image_fit).scale(natural, (rect.width(), rect.height()));
+        let (dw, dh) = (natural.0 * sx, natural.1 * sy);
+        let tx = rect.x0 + (rect.width() - dw) * (p.alignment.x + 1.0) / 2.0;
+        let ty = rect.y0 + (rect.height() - dh) * (p.alignment.y + 1.0) / 2.0;
+        let placement = Affine::translate((tx, ty)) * Affine::scale_non_uniform(sx, sy);
+        let (x, y) = match p.repeat {
+            ImageRepeat::NoRepeat => (false, false),
+            ImageRepeat::RepeatX => (true, false),
+            ImageRepeat::RepeatY => (false, true),
+            ImageRepeat::Repeat => (true, true),
+        };
+        let area = Rect::new(
+            if x { rect.x0 } else { tx },
+            if y { rect.y0 } else { ty },
+            if x { rect.x1 } else { tx + dw },
+            if y { rect.y1 } else { ty + dh },
+        );
+        if p.repeat == ImageRepeat::NoRepeat {
+            cx.scene.draw_image(image, placement);
+        } else {
+            // One fill whose brush repeats, so a small tile costs no more than a large one.
+            let extend = |on| if on { Extend::Repeat } else { Extend::Pad };
+            let tiled = image.clone().with_x_extend(extend(x)).with_y_extend(extend(y));
+            cx.scene.fill(Fill::NonZero, Affine::IDENTITY, &tiled, Some(placement), &area);
+        }
+        area
+    };
+    if let Some((color, blend)) = p.color_filter {
+        cx.scene.push_layer(Fill::NonZero, blend, 1.0, Affine::IDENTITY, &area);
+        // Fades with the picture.
+        cx.scene.fill(Fill::NonZero, Affine::IDENTITY, color.multiply_alpha(opacity), None, &area);
+        cx.scene.pop_layer();
+    }
+    cx.scene.pop_layer();
 }
 
 /// Stroke a decoration's border (uniform strokes the outline; per-side strokes insets).
@@ -279,36 +331,30 @@ fn border_surface(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecora
     if let Some(border) = d.border {
         if border.is_uniform() {
             let side = border.top;
-            if side.width > 0.0 {
-                // Inside the box (CSS border-box, Flutter's `StrokeAlign.inside`): the stroke's outer
-                // edge is the box edge, so the outline moves in by w/2 and each corner radius shrinks by w/2.
-                stroke_outline(cx, &Stroke::new(side.width), side.color, deflate(path, side.width / 2.0));
+            if side.drawn() > 0.0 {
+                // By default inside the box (CSS border-box, Flutter's `strokeAlignInside`): the outline
+                // moves in by w/2 and each corner radius shrinks by w/2; an outside line moves out.
+                stroke_outline(
+                    cx,
+                    &Stroke::new(side.width),
+                    side.color,
+                    deflate(path, side.inset() - side.width / 2.0),
+                );
             }
         } else {
-            paint_side(
-                cx,
-                border.top,
-                (rect.x0, rect.y0 + border.top.width / 2.0),
-                (rect.x1, rect.y0 + border.top.width / 2.0),
-            );
-            paint_side(
-                cx,
-                border.bottom,
-                (rect.x0, rect.y1 - border.bottom.width / 2.0),
-                (rect.x1, rect.y1 - border.bottom.width / 2.0),
-            );
-            paint_side(
-                cx,
-                border.left,
-                (rect.x0 + border.left.width / 2.0, rect.y0),
-                (rect.x0 + border.left.width / 2.0, rect.y1),
-            );
-            paint_side(
-                cx,
-                border.right,
-                (rect.x1 - border.right.width / 2.0, rect.y0),
-                (rect.x1 - border.right.width / 2.0, rect.y1),
-            );
+            // The middle of each line, from the box's edge inwards; the lines reach over what lies outside.
+            let mid = |side: BorderSide| side.inset() - side.drawn() / 2.0;
+            let (top, right, bottom, left) =
+                (border.top.outset(), border.right.outset(), border.bottom.outset(), border.left.outset());
+            let (x0, x1, y0, y1) = (rect.x0 - left, rect.x1 + right, rect.y0 - top, rect.y1 + bottom);
+            let y = rect.y0 + mid(border.top);
+            paint_side(cx, border.top, (x0, y), (x1, y));
+            let y = rect.y1 - mid(border.bottom);
+            paint_side(cx, border.bottom, (x0, y), (x1, y));
+            let x = rect.x0 + mid(border.left);
+            paint_side(cx, border.left, (x, y0), (x, y1));
+            let x = rect.x1 - mid(border.right);
+            paint_side(cx, border.right, (x, y0), (x, y1));
         }
     }
 }
@@ -318,12 +364,13 @@ fn point_in(rect: Rect, a: Alignment) -> Point {
     Point::new(rect.x0 + (a.x + 1.0) / 2.0 * rect.width(), rect.y0 + (a.y + 1.0) / 2.0 * rect.height())
 }
 
-/// Build a peniko gradient positioned within `rect` from a [`Gradient`] spec.
-pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> peniko::Gradient {
+/// Build a peniko gradient positioned within `rect` from a [`Gradient`] spec, and how it is turned.
+pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> (peniko::Gradient, Option<Affine>) {
     use peniko::Gradient as PGrad;
+    let side = rect.width().min(rect.height());
     match g {
-        Gradient::Linear { begin, end, colors } => {
-            PGrad::new_linear(point_in(rect, *begin), point_in(rect, *end)).with_stops(&colors[..])
+        Gradient::Linear { begin, end, colors, paint } => {
+            painted(PGrad::new_linear(point_in(rect, *begin), point_in(rect, *end)), colors, paint, rect)
         }
         Gradient::CssLinear { angle_deg, stops } => {
             let a = angle_deg.to_radians();
@@ -331,30 +378,73 @@ pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> peniko::Gradient {
             // The gradient line passes through the centre; its length makes the corners land on 0 % and 100 %.
             let half = (rect.width() * a.sin().abs() + rect.height() * a.cos().abs()) / 2.0;
             let c = rect.center();
-            PGrad::new_linear(
+            let line = PGrad::new_linear(
                 (c.x - dir.0 * half, c.y - dir.1 * half),
                 (c.x + dir.0 * half, c.y + dir.1 * half),
-            )
-            .with_stops(&stops[..])
+            );
+            (line.with_stops(&stops[..]), None)
         }
-        Gradient::Radial { center, radius, colors } => {
-            let r = (rect.width().min(rect.height()) * radius) as f32;
-            PGrad::new_radial(point_in(rect, *center), r).with_stops(&colors[..])
+        Gradient::Radial { center, radius, colors, focal, paint } => {
+            let (at, r) = (point_in(rect, *center), (side * radius) as f32);
+            let base = match focal {
+                Some((from, r0)) => {
+                    PGrad::new_two_point_radial(point_in(rect, *from), (side * r0) as f32, at, r)
+                }
+                None => PGrad::new_radial(at, r),
+            };
+            painted(base, colors, paint, rect)
         }
-        Gradient::Sweep { center, start_angle, end_angle, colors } => {
+        Gradient::Sweep { center, start_angle, end_angle, colors, paint } => {
             // `center` offsets the pivot within the box (`-1..1` per axis); angles
             // are radians clockwise from the positive X axis.
             let pivot = point_in(rect, *center);
-            PGrad::new_sweep(pivot, *start_angle as f32, *end_angle as f32).with_stops(&colors[..])
+            painted(PGrad::new_sweep(pivot, *start_angle as f32, *end_angle as f32), colors, paint, rect)
         }
     }
+}
+
+/// `base` with its colours, their places, what lies past them, and its turn around the box's centre.
+fn painted(
+    base: peniko::Gradient,
+    colors: &[Color],
+    paint: &GradientPaint,
+    rect: Rect,
+) -> (peniko::Gradient, Option<Affine>) {
+    let last = colors.len().saturating_sub(1).max(1) as f32;
+    // Without a place for every colour they are spread evenly.
+    let places = paint.stops.as_deref().filter(|s| s.len() == colors.len());
+    let mut at = 0.0f32;
+    let mut stops: Vec<(f32, Color)> = colors
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let place = places.map_or(i as f32 / last, |s| s[i]);
+            at = if place.is_finite() { place.clamp(at, 1.0) } else { at };
+            (at, *c)
+        })
+        .collect();
+    if paint.tile_mode == TileMode::Decal
+        && let (Some(first), Some(end)) = (stops.first().copied(), stops.last().copied())
+    {
+        // Nothing past the ends: a see-through colour right at 0 and 1, which then goes on.
+        stops.splice(0..0, [(0.0, first.1.with_alpha(0.0)), (0.0, first.1)]);
+        stops.extend([(1.0, end.1), (1.0, end.1.with_alpha(0.0))]);
+    }
+    let extend = match paint.tile_mode {
+        TileMode::Clamp | TileMode::Decal => Extend::Pad,
+        TileMode::Repeated => Extend::Repeat,
+        TileMode::Mirror => Extend::Reflect,
+    };
+    let turn = (paint.rotation != 0.0 && paint.rotation.is_finite())
+        .then(|| Affine::rotate_about(paint.rotation, rect.center()));
+    (base.with_extend(extend).with_stops(&stops[..]), turn)
 }
 
 /// Stroke a single border edge as a straight line from `p0` to `p1`. Butt caps: the edge ends
 /// exactly at the box (kurbo's `Stroke::new` defaults to round caps, which bled `width / 2`
 /// past each corner and anti-aliased about a pixel outside a 1 px border).
 fn paint_side(cx: &mut PaintCx<'_>, side: BorderSide, p0: (f64, f64), p1: (f64, f64)) {
-    if side.width <= 0.0 {
+    if side.drawn() <= 0.0 {
         return;
     }
     let mut line = BezPath::new();
@@ -394,7 +484,7 @@ mod tests {
     }
 
     fn line(g: &Gradient, rect: Rect) -> (Point, Point) {
-        match gradient_brush(g, rect).kind {
+        match gradient_brush(g, rect).0.kind {
             peniko::GradientKind::Linear(l) => (l.start, l.end),
             k => panic!("not linear: {k:?}"),
         }
@@ -424,6 +514,7 @@ mod tests {
     fn pb5_stop_offsets_pass_through_and_missing_ones_fill_in() {
         let offsets = |g: Gradient| {
             gradient_brush(&g, Rect::new(0.0, 0.0, 10.0, 10.0))
+                .0
                 .stops
                 .iter()
                 .map(|s| s.offset)
@@ -560,5 +651,171 @@ mod tests {
                 "circle {kind} is not a Circle: {g:?}"
             );
         }
+    }
+
+    // ---- PF2 / PF3 / PF6 / PF7: what Flutter's BoxDecoration takes ----
+
+    use crate::decoration::{BorderStyle, BoxShadow, ImageFit};
+
+    /// A white `w` × `h` picture.
+    fn pic(w: u32, h: u32) -> DecorationImage {
+        DecorationImage::new(image_from_rgba8(w, h, vec![255; (w * h * 4) as usize]))
+    }
+
+    /// Where the one picture of `d` is drawn in the 100 × 50 box.
+    fn placed(d: BoxDecoration) -> Rect {
+        let ops = ops_of(d);
+        ops.iter()
+            .find_map(|op| match op {
+                Op::Image { image, transform, .. } => Some(transform.transform_rect_bbox(Rect::new(
+                    0.0,
+                    0.0,
+                    f64::from(image.image.width),
+                    f64::from(image.image.height),
+                ))),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no picture: {ops:?}"))
+    }
+
+    #[test]
+    fn a_picture_sits_where_its_alignment_says() {
+        let at = |a| placed(BoxDecoration::new().image(pic(20, 10).fit(ImageFit::None).alignment(a)));
+        assert_eq!(at(Alignment::CENTER), Rect::new(40.0, 20.0, 60.0, 30.0));
+        assert_eq!(at(Alignment::TOP_LEFT), Rect::new(0.0, 0.0, 20.0, 10.0));
+        assert_eq!(at(Alignment::BOTTOM_RIGHT), Rect::new(80.0, 40.0, 100.0, 50.0));
+    }
+
+    #[test]
+    fn a_picture_takes_every_fit() {
+        let size = |f, p: DecorationImage| {
+            let r = placed(BoxDecoration::new().image(p.fit(f)));
+            (r.width(), r.height())
+        };
+        assert_eq!(size(ImageFit::FitWidth, pic(50, 50)), (100.0, 100.0));
+        assert_eq!(size(ImageFit::FitHeight, pic(50, 100)), (25.0, 50.0));
+        assert_eq!(size(ImageFit::ScaleDown, pic(20, 10)), (20.0, 10.0), "never larger than it is");
+        assert_eq!(size(ImageFit::ScaleDown, pic(200, 200)), (50.0, 50.0));
+    }
+
+    #[test]
+    fn a_picture_repeats_along_the_sides_asked_for() {
+        let area = |r| {
+            let d = pic(10, 10).fit(ImageFit::None).alignment(Alignment::TOP_LEFT).repeat(r);
+            let ops = ops_of(BoxDecoration::new().image(d));
+            let fills: Vec<Rect> = ops
+                .iter()
+                .filter_map(|op| match op {
+                    Op::Fill { shape, .. } => Some(shape.bounding_box()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(fills.len(), 1, "one fill, whatever the size of the tile: {ops:?}");
+            fills[0]
+        };
+        assert_eq!(area(ImageRepeat::Repeat), Rect::new(0.0, 0.0, 100.0, 50.0));
+        assert_eq!(area(ImageRepeat::RepeatX), Rect::new(0.0, 0.0, 100.0, 10.0));
+        assert_eq!(area(ImageRepeat::RepeatY), Rect::new(0.0, 0.0, 10.0, 50.0));
+    }
+
+    #[test]
+    fn a_pictures_slices_filter_and_opacity_reach_the_scene() {
+        let slice = Rect::new(3.0, 3.0, 7.0, 7.0);
+        let ops = ops_of(BoxDecoration::new().image(pic(10, 10).center_slice(slice)));
+        assert!(
+            ops.iter().any(|op| matches!(op, Op::ImageNine { center, .. } if *center == slice)),
+            "{ops:?}"
+        );
+        let tint = pic(10, 10).color_filter(Color::from_rgb8(255, 0, 0), BlendMode::Multiply);
+        let layers = |d: DecorationImage| geometries(&ops_of(BoxDecoration::new().image(d))).len();
+        assert_eq!(layers(tint), layers(pic(10, 10)) + 2, "a blended layer with the colour");
+        assert!(ops_of(BoxDecoration::new().image(pic(10, 10).opacity(0.0))).is_empty());
+    }
+
+    fn stops_of(g: Gradient) -> (Vec<(f32, f32)>, Extend, Option<Affine>) {
+        let (b, turn) = gradient_brush(&g, Rect::new(0.0, 0.0, 100.0, 50.0));
+        (b.stops.iter().map(|s| (s.offset, s.color.components[3])).collect(), b.extend, turn)
+    }
+
+    #[test]
+    fn a_gradient_takes_stops_tile_mode_and_rotation() {
+        let g = || Gradient::horizontal([Color::BLACK, Color::WHITE, Color::BLACK]);
+        assert_eq!(stops_of(g()).0, [(0.0, 1.0), (0.5, 1.0), (1.0, 1.0)], "spread evenly");
+        let (stops, extend, turn) = stops_of(g().stops([0.1, 0.2, 0.9]).tile_mode(TileMode::Mirror));
+        assert_eq!(stops, [(0.1, 1.0), (0.2, 1.0), (0.9, 1.0)]);
+        assert_eq!((extend, turn), (Extend::Reflect, None));
+        assert_eq!(
+            stops_of(g().stops([0.5, 0.2, 2.0])).0,
+            [(0.5, 1.0), (0.5, 1.0), (1.0, 1.0)],
+            "kept in order"
+        );
+        assert_eq!(stops_of(g().stops([0.5])).0.len(), 3, "too few places: spread evenly");
+        let decal = stops_of(g().tile_mode(TileMode::Decal)).0;
+        assert_eq!((decal[0], decal[1], *decal.last().unwrap()), ((0.0, 0.0), (0.0, 1.0), (1.0, 0.0)));
+        // A quarter turn around the middle: the left edge's middle goes to the top.
+        let p = stops_of(g().rotation(std::f64::consts::FRAC_PI_2)).2.unwrap() * Point::new(0.0, 25.0);
+        assert!((p.x - 50.0).abs() < 1e-9 && (p.y + 25.0).abs() < 1e-9, "{p:?}");
+        assert_eq!(GradientPaint::default().tile_mode, TileMode::Clamp);
+    }
+
+    #[test]
+    fn a_radial_gradient_takes_a_focal_point() {
+        let g = Gradient::radial(0.5, [Color::WHITE, Color::BLACK]).focal(Alignment::TOP_LEFT, 0.1);
+        match gradient_brush(&g, Rect::new(0.0, 0.0, 100.0, 50.0)).0.kind {
+            peniko::GradientKind::Radial(r) => {
+                assert_eq!((r.start_center, r.end_center), (Point::new(0.0, 0.0), Point::new(50.0, 25.0)));
+                assert_eq!((r.start_radius, r.end_radius), (5.0, 25.0));
+            }
+            k => panic!("{k:?}"),
+        }
+    }
+
+    #[test]
+    fn a_border_lies_inside_on_or_outside_the_edge() {
+        let side = |align| BorderSide::new(Color::BLACK, 4.0).stroke_align(align);
+        let line = |b: Border| {
+            let ops = ops_of(BoxDecoration::new().border(b));
+            geometries(&ops)[0].1.bounding_box()
+        };
+        assert_eq!(line(Border::all(side(BorderSide::INSIDE))), Rect::new(2.0, 2.0, 98.0, 48.0));
+        assert_eq!(line(Border::all(side(BorderSide::CENTER))), Rect::new(0.0, 0.0, 100.0, 50.0));
+        assert_eq!(line(Border::all(side(BorderSide::OUTSIDE))), Rect::new(-2.0, -2.0, 102.0, 52.0));
+        // One side by itself.
+        let top = |align| Border::only(side(align), BorderSide::NONE, BorderSide::NONE, BorderSide::NONE);
+        assert_eq!(line(top(BorderSide::INSIDE)).y0, 2.0);
+        assert_eq!(line(top(BorderSide::OUTSIDE)).y0, -2.0);
+        assert_eq!(top(BorderSide::OUTSIDE).dimensions(), (0.0, 0.0, 0.0, 0.0), "it takes no room inside");
+        assert_eq!(top(BorderSide::CENTER).dimensions(), (0.0, 2.0, 0.0, 0.0));
+        let r = RenderDecoratedBox::new(BoxDecoration::new().border(Border::all(side(BorderSide::OUTSIDE))));
+        assert_eq!(
+            r.paint_bounds(Size::new(10.0, 10.0)),
+            Rect::new(-4.0, -4.0, 14.0, 14.0),
+            "not culled away"
+        );
+    }
+
+    #[test]
+    fn a_border_with_style_none_is_not_drawn_and_takes_no_room() {
+        let b = Border::all(BorderSide::new(Color::BLACK, 4.0).style(BorderStyle::None));
+        assert!(ops_of(BoxDecoration::new().border(b)).is_empty());
+        assert_eq!(b.dimensions(), (0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn elevation_is_materials_table() {
+        assert!(BoxShadow::elevation(0.0).is_empty() && BoxShadow::elevation(f64::NAN).is_empty());
+        let at =
+            |e| BoxShadow::elevation(e).iter().map(|s| (s.offset.y, s.blur, s.spread)).collect::<Vec<_>>();
+        assert_eq!(at(4.0), [(2.0, 4.0, -1.0), (4.0, 5.0, 0.0), (1.0, 10.0, 0.0)]);
+        assert_eq!(at(5.0)[1], (5.0, 7.5, 0.0), "half way from 4 to 6");
+        assert_eq!(at(99.0), at(24.0));
+        assert_eq!(BoxDecoration::new().elevation(2.0).shadows.len(), 3);
+    }
+
+    #[test]
+    fn corners_have_flutters_names() {
+        assert_eq!(BorderRadius::circular(4.0), BorderRadius::all(4.0));
+        assert_eq!(BorderRadius::vertical(1.0, 2.0), BorderRadius::only(1.0, 1.0, 2.0, 2.0));
+        assert_eq!(BorderRadius::horizontal(1.0, 2.0), BorderRadius::only(1.0, 2.0, 2.0, 1.0));
     }
 }

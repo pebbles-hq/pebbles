@@ -40,8 +40,8 @@ pub fn scroll_debug() -> bool {
 
 pub use constraints::BoxConstraints;
 pub use decoration::{
-    BlendMode, Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, BoxShape, Gradient, Image,
-    ImageFit, image_from_rgba8,
+    BlendMode, Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, BoxShadow, BoxShape,
+    DecorationImage, Gradient, GradientPaint, Image, ImageFit, ImageRepeat, TileMode, image_from_rgba8,
 };
 pub use direction::{set_text_direction, text_direction};
 pub use inspect::{InspectNode, format_chain, inspect_at};

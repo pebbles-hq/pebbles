@@ -252,6 +252,22 @@ impl RampKey {
         encode_ramp_ranges(&self.stops, self.cs, hue, self.alpha_space, &mut scratch, &mut ranges);
         let len = lut_len(&ranges);
         bake_ramp(&ranges, len, out);
+        // Two stops right at an end take no texel of their own, but the outer one is what goes on past it.
+        let color = |s: &ColorStop| {
+            s.color.to_alpha_color::<Srgb>().premultiply().components.map(|v| v.clamp(0.0, 1.0))
+        };
+        if let [first, second, ..] = &self.stops[..]
+            && second.offset <= 0.0
+            && let Some(texel) = out.first_mut()
+        {
+            *texel = color(first);
+        }
+        if let [.., second, last] = &self.stops[..]
+            && second.offset >= 1.0
+            && let Some(texel) = out.last_mut()
+        {
+            *texel = color(last);
+        }
         len
     }
 }

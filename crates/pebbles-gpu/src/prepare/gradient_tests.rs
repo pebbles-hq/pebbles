@@ -92,6 +92,17 @@ fn hard_stop_uses_2048() {
     assert_eq!(t[1024], [0, 0, 255, 255]);
 }
 
+/// Two colours at 0, or two at 1: past the end the outer one goes on (CSS, Skia), so the ramp's end texel is it.
+#[test]
+fn a_hard_stop_right_at_an_end_keeps_the_outer_color() {
+    let (red, clear) = (css::RED, Color::TRANSPARENT);
+    let (len, t) =
+        bake_of(&linear((0.0, 0.0), (1.0, 0.0), &[(0.0, clear), (0.0, red), (1.0, red), (1.0, clear)]));
+    let len = len as usize;
+    assert_eq!((t[0], t[len - 1]), ([0; 4], [0; 4]));
+    assert!(t[1..len - 1].iter().all(|&c| c == [255, 0, 0, 255]), "{:?} {:?}", t[1], t[len - 2]);
+}
+
 #[test]
 fn padding_holds_end_colors() {
     let red = css::RED;

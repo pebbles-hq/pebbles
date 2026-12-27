@@ -219,7 +219,7 @@ impl RenderObject for RenderShaderMask {
         // luminance is identical to sampling the luminance of the blended gradient — and
         // it needs only the isolated-layer + `DestIn` verbs (no dedicated mask-layer
         // primitive).
-        let mask = luminance_gradient(&self.gradient, bounds);
+        let (mask, turn) = luminance_gradient(&self.gradient, bounds);
         cx.scene.push_layer(
             Fill::NonZero,
             BlendMode::new(Mix::Normal, Compose::DestIn),
@@ -227,7 +227,7 @@ impl RenderObject for RenderShaderMask {
             Affine::IDENTITY,
             &bounds,
         );
-        cx.scene.fill(Fill::NonZero, Affine::IDENTITY, &mask, None, &bounds);
+        cx.scene.fill(Fill::NonZero, Affine::IDENTITY, &mask, turn, &bounds);
         cx.scene.pop_layer();
         cx.scene.pop_layer();
     }
@@ -243,7 +243,7 @@ impl RenderObject for RenderShaderMask {
 /// (`0.2126 R + 0.7152 G + 0.0722 B`) is linear in the color channels — and gradient
 /// stops interpolate linearly in those same channels — the per-stop derivation is exact:
 /// `luminance(lerp(a, b)) == lerp(luminance(a), luminance(b))`.
-fn luminance_gradient(g: &Gradient, rect: Rect) -> peniko::Gradient {
+fn luminance_gradient(g: &Gradient, rect: Rect) -> (peniko::Gradient, Option<Affine>) {
     fn to_luminance_alpha(c: &Color) -> Color {
         let [r, g, b, a] = c.components;
         let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -251,25 +251,15 @@ fn luminance_gradient(g: &Gradient, rect: Rect) -> peniko::Gradient {
         // keep it white so the stop is a pure alpha ramp.
         Color::new([1.0, 1.0, 1.0, lum * a])
     }
-    let derive = |colors: &[Color]| colors.iter().map(to_luminance_alpha).collect::<Vec<_>>();
-    let masked = match g {
-        Gradient::Linear { begin, end, colors } => {
-            Gradient::Linear { begin: *begin, end: *end, colors: derive(colors) }
+    let mut masked = g.clone();
+    match &mut masked {
+        Gradient::Linear { colors, .. }
+        | Gradient::Radial { colors, .. }
+        | Gradient::Sweep { colors, .. } => {
+            colors.iter_mut().for_each(|c| *c = to_luminance_alpha(c));
         }
-        Gradient::CssLinear { angle_deg, stops } => Gradient::CssLinear {
-            angle_deg: *angle_deg,
-            stops: stops.iter().map(|(o, c)| (*o, to_luminance_alpha(c))).collect(),
-        },
-        Gradient::Radial { center, radius, colors } => {
-            Gradient::Radial { center: *center, radius: *radius, colors: derive(colors) }
-        }
-        Gradient::Sweep { center, start_angle, end_angle, colors } => Gradient::Sweep {
-            center: *center,
-            start_angle: *start_angle,
-            end_angle: *end_angle,
-            colors: derive(colors),
-        },
-    };
+        Gradient::CssLinear { stops, .. } => stops.iter_mut().for_each(|(_, c)| *c = to_luminance_alpha(c)),
+    }
     gradient_brush(&masked, rect)
 }
 
