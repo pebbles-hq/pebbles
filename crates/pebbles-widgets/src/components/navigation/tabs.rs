@@ -281,7 +281,9 @@ fn render_tabs(p: &Tabs) -> AnyWidget {
             (m.decoration().unwrap_or_default(), None)
         }
         TabsVariant::Solid => {
-            let base = crate::style::style().background(th.colors.muted).radius_all(th.radius);
+            let base = crate::style::style()
+                .background(th.colors.muted)
+                .radius_all(th.corner(crate::design::look::Part::Control));
             let m = base.merge(p.style.clone().unwrap_or_default());
             (m.decoration().unwrap_or_default(), Some(th.pad_all(4.0)))
         }
@@ -391,13 +393,15 @@ fn render_tab_button(p: &TabButtonProps) -> AnyWidget {
                     .into_widget(),
             ];
             if p.selected {
-                layers.push(
-                    Positioned::new(tab_indicator(p.active_color))
-                        .left(0.0)
-                        .right(0.0)
-                        .bottom(0.0)
-                        .into_widget(),
-                );
+                let (bar, left, right) = if theme().m3() {
+                    let round =
+                        BoxDecoration::new().color(p.active_color).radius(BorderRadius::vertical(3.0, 0.0));
+                    let bar = Container::new().decoration(round).height(3.0).into_widget();
+                    (bar, p.tab_padding.left, p.tab_padding.right)
+                } else {
+                    (tab_indicator(p.active_color).into_widget(), 0.0, 0.0)
+                };
+                layers.push(Positioned::new(bar).left(left).right(right).bottom(0.0).into_widget());
             }
             stack(layers).into_widget()
         }
@@ -415,7 +419,11 @@ fn render_tab_button(p: &TabButtonProps) -> AnyWidget {
             let bg = if p.selected { c.background } else { palette::TRANSPARENT };
             let label_color = if p.selected { p.solid_active_label } else { label_color };
             Container::new()
-                .decoration(BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius)))
+                .decoration(
+                    BoxDecoration::new()
+                        .color(bg)
+                        .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Control))),
+                )
                 .child(Padding::new(
                     p.tab_padding,
                     text(p.label.clone()).size(p.size).weight(p.weight).color(label_color),

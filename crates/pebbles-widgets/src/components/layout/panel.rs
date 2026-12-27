@@ -57,7 +57,7 @@ impl IntoWidget for Panel {
             .decoration(
                 BoxDecoration::new()
                     .border(Border::new(c.border, th.border_width))
-                    .radius(BorderRadius::all(th.radius)),
+                    .radius(BorderRadius::all(th.corner(crate::design::look::Part::Card))),
             )
             .child(
                 column(children![header, Container::new().color(c.border).height(1.0), body,])

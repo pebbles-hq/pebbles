@@ -204,13 +204,51 @@ pub struct BorderSide {
     pub stroke_align: f64,
 }
 
-/// Whether a side is drawn (Flutter `BorderStyle`).
+/// How a side is drawn: Flutter's `BorderStyle`, and the dashed, dotted and double lines Flutter doesn't have, as
+/// browsers draw them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BorderStyle {
     /// Not drawn, and takes no room.
     None,
     #[default]
     Solid,
+    /// Dashes twice as long as the side is wide (three times under 3 px), spread so that both ends hold one.
+    Dashed,
+    /// Round dots as wide as the side (squares up to 3 px).
+    Dotted,
+    /// Two lines, each a third of the width (one line under 3 px).
+    Double,
+}
+
+impl BorderStyle {
+    /// The dashes of a line `length` long and `width` wide, as Chrome draws them: `(dash, gap, round)`.
+    /// `closed`: the line ends where it starts, so it has as many gaps as dashes. `None`: an unbroken line.
+    pub fn pattern(self, width: f64, length: f64, closed: bool) -> Option<(f64, f64, bool)> {
+        if width.is_nan() || width <= 0.0 || length.is_nan() || length <= 0.0 {
+            return None;
+        }
+        let (dash, gap, round) = match self {
+            BorderStyle::Dashed if width >= 3.0 => (2.0 * width, width, false),
+            BorderStyle::Dashed => (3.0 * width, 2.0 * width, false),
+            BorderStyle::Dotted => (width, width, width > 3.0),
+            BorderStyle::None | BorderStyle::Solid | BorderStyle::Double => return None,
+        };
+        if length <= 2.0 * dash {
+            return None;
+        }
+        if length <= 2.0 * dash + gap {
+            // Exactly two dashes, everything in proportion.
+            let k = length / (2.0 * dash + gap);
+            return Some((dash * k, gap * k, round));
+        }
+        // As many dashes as leave a gap nearest to the wanted one.
+        let room = if closed { length } else { length + gap };
+        let fewer = (room / (dash + gap)).floor();
+        let of = |n: f64| (length - n * dash) / if closed { n } else { n - 1.0 };
+        let (wide, tight) = (of(fewer), of(fewer + 1.0));
+        let gap = if tight <= 0.0 || (wide - gap).abs() < (tight - gap).abs() { wide } else { tight };
+        Some((dash, gap, round))
+    }
 }
 
 impl BorderSide {
@@ -236,6 +274,7 @@ impl BorderSide {
         self
     }
     /// `a` to `b` at `t` (Flutter `BorderSide.lerp`): a side that isn't drawn is the other one, see-through.
+    /// Two kinds of line have nothing in between: the new one shows from the middle on.
     pub fn lerp(a: Self, b: Self, t: f64) -> Self {
         let seen = |s: Self, other: Self| {
             if s.style == BorderStyle::None { other.color.with_alpha(0.0) } else { s.color }
@@ -245,13 +284,27 @@ impl BorderSide {
         BorderSide {
             color: Color::new(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t as f32)),
             width: mix(a.width, b.width),
-            style: BorderStyle::Solid,
+            style: match (a.style, b.style) {
+                (BorderStyle::None, BorderStyle::None) => BorderStyle::Solid,
+                (BorderStyle::None, s) | (s, BorderStyle::None) => s,
+                (from, to) => {
+                    if t < 0.5 {
+                        from
+                    } else {
+                        to
+                    }
+                }
+            },
             stroke_align: mix(a.stroke_align, b.stroke_align),
         }
     }
     /// The width that is drawn: 0 for a side that isn't.
     pub fn drawn(&self) -> f64 {
         if self.style == BorderStyle::None { 0.0 } else { self.width.max(0.0) }
+    }
+    /// How thick each of the two lines of a [`BorderStyle::Double`] side is; `None`: the side is one line.
+    pub fn double_line(&self) -> Option<f64> {
+        (self.style == BorderStyle::Double && self.width >= 3.0).then(|| (self.width / 3.0).round())
     }
     /// How much of the line lies inside the box.
     pub fn inset(&self) -> f64 {
@@ -637,5 +690,38 @@ impl BoxDecoration {
     pub fn image_fit(mut self, fit: ImageFit) -> Self {
         self.image_fit = fit;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Measured in Chrome 143 on a 203 x 61 box: `border: 2px dashed` is 6 on, 4 off along the top and 3.875… down the side.
+    #[test]
+    fn dashes_and_dots_are_spread_as_chrome_spreads_them() {
+        let at = |s: BorderStyle, w: f64, l: f64| {
+            s.pattern(w, l, false).map(|(d, g, r)| (d, (g * 1000.0).round() / 1000.0, r))
+        };
+        assert_eq!(at(BorderStyle::Solid, 2.0, 203.0), None);
+        assert_eq!(at(BorderStyle::Dashed, 1.0, 203.0), Some((3.0, 2.0, false)));
+        assert_eq!(at(BorderStyle::Dashed, 2.0, 203.0), Some((6.0, 3.85, false)));
+        assert_eq!(at(BorderStyle::Dashed, 6.0, 61.0), Some((12.0, 4.333, false)));
+        assert_eq!(at(BorderStyle::Dotted, 1.0, 203.0), Some((1.0, 1.0, false)));
+        assert_eq!(at(BorderStyle::Dotted, 6.0, 61.0), Some((6.0, 5.0, true)), "six dots and five gaps");
+        // Both ends hold a dash: n dashes and n - 1 gaps fill the line; a closed line has as many gaps as dashes.
+        for (w, l) in [(1.0, 100.0), (2.0, 77.0), (3.0, 203.0), (4.0, 61.0), (5.0, 1000.0)] {
+            for s in [BorderStyle::Dashed, BorderStyle::Dotted] {
+                let (d, g, _) = s.pattern(w, l, false).unwrap();
+                let n = (l + g) / (d + g);
+                assert!((n - n.round()).abs() < 1e-9, "{s:?} {w} {l}: {n}");
+                let (d, g, _) = s.pattern(w, l, true).unwrap();
+                let n = l / (d + g);
+                assert!((n - n.round()).abs() < 1e-9, "closed {s:?} {w} {l}: {n}");
+            }
+        }
+        // Too short for two dashes: one line. Room for two only: they shrink with their gap.
+        assert_eq!(at(BorderStyle::Dashed, 4.0, 15.0), None);
+        assert_eq!(at(BorderStyle::Dashed, 4.0, 18.0), Some((7.2, 3.6, false)));
     }
 }

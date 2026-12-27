@@ -12,8 +12,8 @@ use std::rc::Rc;
 // web_time, not std::time: SystemTime::now() panics on wasm.
 use web_time::{SystemTime, UNIX_EPOCH};
 
-use pebbles_foundation::{Alignment, Color, CrossAxisAlignment, MainAxisSize, Offset};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, Cursor, IconKind};
+use pebbles_foundation::{Alignment, CrossAxisAlignment, MainAxisSize};
+use pebbles_render::{BorderRadius, BoxDecoration, Cursor, IconKind};
 
 use super::{ButtonSize, ButtonVariant, button, icon_button};
 use crate::style::Style;
@@ -324,7 +324,8 @@ fn render_day_cell(p: &DayCellProps) -> AnyWidget {
     let hovered = create_signal(false);
     let (y, m, d) = (p.y, p.m, p.d);
 
-    let mut deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius_md()));
+    let mut deco =
+        BoxDecoration::new().radius(BorderRadius::all(theme().corner(crate::design::look::Part::Day)));
     // `in_range` and `today` are distinct states that happen to share styling today.
     #[allow(clippy::if_same_then_else)]
     let fg = if p.disabled {
@@ -366,7 +367,8 @@ fn render_day_cell(p: &DayCellProps) -> AnyWidget {
 /// A month/year chooser cell (used by the Months and Years panels).
 fn choice_cell(label: String, current: bool, on_tap: impl Fn() + 'static) -> AnyWidget {
     let c = theme().colors;
-    let mut deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let mut deco =
+        BoxDecoration::new().radius(BorderRadius::all(theme().corner(crate::design::look::Part::Control)));
     let fg = if current {
         deco = deco.color(c.primary);
         c.primary_foreground
@@ -626,16 +628,11 @@ fn render_calendar(p: &Props) -> AnyWidget {
 
     // The popover box: sensible defaults, each overridable via the caller's Style.
     let s = p.style.clone().unwrap_or_default();
-    let mut deco = BoxDecoration::new()
-        .color(s.background.unwrap_or(c.popover))
-        .border(s.border.unwrap_or(Border::new(c.border, theme().border_width)))
-        .radius(s.radius.unwrap_or(BorderRadius::all(theme().radius)));
-    if s.shadows.is_empty() {
-        deco = deco.shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 45), Offset::new(0.0, 8.0), 22.0, -4.0));
-    } else {
-        for sh in &s.shadows {
-            deco = deco.shadow(*sh);
-        }
+    let mut deco = theme().surface(crate::design::look::Part::Calendar, s.background.unwrap_or(c.popover));
+    deco.border = s.border.or(deco.border);
+    deco.radius = s.radius.unwrap_or(deco.radius);
+    if !s.shadows.is_empty() {
+        deco.shadows.clone_from(&s.shadows);
     }
     Container::new()
         .width(s.width.unwrap_or(BODY_W + 24.0))

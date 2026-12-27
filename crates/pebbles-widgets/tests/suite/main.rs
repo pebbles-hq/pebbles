@@ -41,6 +41,7 @@ mod global_menu;
 mod goldens;
 mod hovercard_menubar;
 mod ime;
+mod input_decoration;
 mod input_tokens;
 mod interactions;
 mod layout_extra;

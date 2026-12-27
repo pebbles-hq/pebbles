@@ -390,14 +390,18 @@ fn render_nav_item(w: &NavItem) -> AnyWidget {
         row(cells).into_widget()
     };
 
-    let deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius));
+    let deco = BoxDecoration::new()
+        .color(bg)
+        .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Nav)));
     let mut container = Container::new()
         .decoration(deco)
         .padding(theme().pad(if collapsed { 0.0 } else { 10.0 }, 9.0))
         .child(inner);
     if focused {
         container = container.foreground_decoration(
-            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+            BoxDecoration::new()
+                .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Nav)))
+                .border(Border::new(c.ring, 2.0)),
         );
     }
 
@@ -602,7 +606,11 @@ fn render_collapse_toggle(t: &CollapseToggle) -> AnyWidget {
 
     let mut gesture = GestureDetector::new(
         Container::new()
-            .decoration(BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius)))
+            .decoration(
+                BoxDecoration::new()
+                    .color(bg)
+                    .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Nav))),
+            )
             .padding(theme().pad_all(7.0))
             .child(icon(glyph).size(18.0).color(c.muted_foreground)),
     )
@@ -666,20 +674,36 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
     } else {
         c.muted_foreground
     };
+    let glyph = icon(w.icon).size(20.0).color(fg);
+    let glyph: AnyWidget = if theme().m3() {
+        let fill = if w.selected {
+            c.secondary
+        } else if hovered.get() {
+            c.foreground.with_alpha(0.08)
+        } else {
+            palette::TRANSPARENT
+        };
+        let pill = BoxDecoration::new().color(fill).radius(BorderRadius::all(999.0));
+        Container::new().width(64.0).height(32.0).decoration(pill).child(center(glyph)).into_widget()
+    } else {
+        glyph.into_widget()
+    };
     let content = column(children![
-        icon(w.icon).size(20.0).color(fg),
+        glyph,
         gap_h(4.0),
         text(w.label.clone()).size(11.0).weight(if w.selected { 600.0 } else { 500.0 }).color(fg),
     ])
     .cross_axis_alignment(CrossAxisAlignment::Center)
     .main_axis_size(MainAxisSize::Min);
 
-    let deco = BoxDecoration::new().radius(BorderRadius::all(theme().radius));
+    let deco = BoxDecoration::new().radius(BorderRadius::all(theme().corner(crate::design::look::Part::Nav)));
     let mut container =
         Container::new().decoration(deco).padding(theme().pad(16.0, 8.0)).child(center(content));
     if focused {
         container = container.foreground_decoration(
-            BoxDecoration::new().radius(BorderRadius::all(theme().radius)).border(Border::new(c.ring, 2.0)),
+            BoxDecoration::new()
+                .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Nav)))
+                .border(Border::new(c.ring, 2.0)),
         );
     }
 
@@ -707,12 +731,12 @@ fn render_bottom_nav_item(w: &BottomNavItem) -> AnyWidget {
 #[derive(Clone)]
 pub struct BottomNav {
     items: Vec<AnyWidget>,
-    height: f64,
+    height: Option<f64>,
 }
 
 /// Create an empty [`BottomNav`]; add items with `.item(..)`.
 pub fn bottom_nav() -> BottomNav {
-    BottomNav { items: Vec::new(), height: 62.0 }
+    BottomNav { items: Vec::new(), height: None }
 }
 
 impl BottomNav {
@@ -720,8 +744,9 @@ impl BottomNav {
         self.items.push(item.into_widget());
         self
     }
+    /// The bar's height (default `62`; Material `80`).
     pub fn height(mut self, height: f64) -> Self {
-        self.height = height;
+        self.height = Some(height);
         self
     }
 }
@@ -732,11 +757,12 @@ impl IntoWidget for BottomNav {
         let c = th.colors;
         let items: Vec<AnyWidget> =
             std::mem::take(&mut self.items).into_iter().map(|it| Expanded::new(it).into_widget()).collect();
+        let bar = BoxDecoration::new().color(c.background);
+        let (bar, height) =
+            if th.m3() { (bar, 80.0) } else { (bar.border(Border::new(c.border, th.border_width)), 62.0) };
         Container::new()
-            .decoration(
-                BoxDecoration::new().color(c.background).border(Border::new(c.border, th.border_width)),
-            )
-            .height(self.height)
+            .decoration(bar)
+            .height(self.height.unwrap_or(height))
             .child(
                 row(items)
                     .main_axis_alignment(MainAxisAlignment::SpaceEvenly)

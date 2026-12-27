@@ -193,7 +193,7 @@ fn mix_seen(a: Color, b: Color, t: f64) -> Color {
 }
 
 /// `top` drawn over `under`.
-fn over(top: Color, under: Color) -> Color {
+pub(crate) fn over(top: Color, under: Color) -> Color {
     let ([tr, tg, tb, ta], [ur, ug, ub, ua]) = (top.components, under.components);
     let a = ta + ua * (1.0 - ta);
     if a <= 0.0 {

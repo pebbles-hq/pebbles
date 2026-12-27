@@ -8,8 +8,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use pebbles_foundation::{Color, CrossAxisAlignment, MainAxisSize, Offset};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, IconKind};
+use pebbles_foundation::{Color, CrossAxisAlignment, MainAxisSize};
+use pebbles_render::{BorderRadius, BoxDecoration, IconKind};
 
 use crate::components::icon;
 use crate::overlay::window_size;
@@ -222,11 +222,27 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
         left.push(icon(ic).size(18.0).color(tint).into_widget());
         left.push(gap_w(10.0).into_widget());
     }
+    // Material's snack bar stands out by turning the page's colours around.
+    let turned = theme().m3();
+    let (fg, dim) = if turned {
+        (c.background, c.background.with_alpha(0.72))
+    } else {
+        (c.foreground, c.muted_foreground)
+    };
+    let (action, on_action) = if turned {
+        (c.background.with_alpha(0.16), c.background)
+    } else {
+        (c.secondary, c.secondary_foreground)
+    };
+    let mut box_ = theme().surface(crate::design::look::Part::Toast, c.popover);
+    if turned {
+        box_.color = Some(c.foreground);
+    }
     let mut textcol: Vec<AnyWidget> =
-        vec![text(e.title.clone()).size(14.0).weight(600.0).color(c.foreground).into_widget()];
+        vec![text(e.title.clone()).size(14.0).weight(600.0).color(fg).into_widget()];
     if let Some(d) = &e.description {
         textcol.push(gap_h(3.0).into_widget());
-        textcol.push(text(d.clone()).size(12.5).color(c.muted_foreground).into_widget());
+        textcol.push(text(d.clone()).size(12.5).color(dim).into_widget());
     }
     // The text takes the width left after the icon and the buttons and wraps there, so a
     // long description (a CLI error) can't push the action and close button off the card
@@ -248,11 +264,11 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
                 Container::new()
                     .decoration(
                         BoxDecoration::new()
-                            .color(c.secondary)
-                            .radius(BorderRadius::all(theme().radius_md())),
+                            .color(action)
+                            .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Control))),
                     )
                     .padding(theme().pad(10.0, 6.0))
-                    .child(text(label.clone()).size(12.5).weight(500.0).color(c.secondary_foreground)),
+                    .child(text(label.clone()).size(12.5).weight(500.0).color(on_action)),
             )
             .cursor(crate::design::theme::action_cursor())
             .on_tap(move || {
@@ -266,20 +282,14 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
         let id = e.id;
         r.push(gap_w(6.0).into_widget());
         r.push(
-            GestureDetector::new(icon(IconKind::Close).size(15.0).color(c.muted_foreground))
+            GestureDetector::new(icon(IconKind::Close).size(15.0).color(dim))
                 .cursor(crate::design::theme::action_cursor())
                 .on_tap(move || dismiss_toast(id))
                 .into_widget(),
         );
     }
 
-    let base = crate::style::style()
-        .width(WIDTH)
-        .background(c.popover)
-        .border(Border::new(c.border, theme().border_width))
-        .radius_all(theme().radius + 2.0)
-        .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 60), Offset::new(0.0, 8.0), 24.0, -6.0))
-        .padding(theme().pad(14.0, 12.0));
+    let base = crate::style::style().width(WIDTH).surface(box_).padding(theme().pad(14.0, 12.0));
     let card = crate::style::styled(
         row(r).cross_axis_alignment(CrossAxisAlignment::Center),
         base.merge(e.style.clone().unwrap_or_default()),

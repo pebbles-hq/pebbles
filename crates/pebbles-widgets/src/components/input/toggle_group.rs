@@ -12,11 +12,11 @@ use pebbles_foundation::MainAxisSize;
 use std::rc::Rc;
 
 use pebbles_foundation::CrossAxisAlignment;
-use pebbles_render::{Border, BorderRadius, BoxDecoration};
+use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, IconKind};
 
-use crate::components::{ToggleSize, ToggleVariant, toggle};
+use crate::components::{ToggleSize, ToggleVariant, icon, toggle};
 use crate::theme::theme;
-use crate::widgets::{Container, row, text};
+use crate::widgets::{Container, gap_w, row, text};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 
 type SelectionCb = Rc<dyn Fn(&[usize])>;
@@ -110,6 +110,7 @@ impl ToggleGroup {
         self.values = values.into();
         self
     }
+    /// `Outline` (the default) draws a frame and a line between the cells; `Default` draws neither.
     pub fn variant(mut self, variant: ToggleVariant) -> Self {
         self.variant = variant;
         self
@@ -152,9 +153,21 @@ impl IntoWidget for ToggleGroup {
         let mut cells = std::mem::take(&mut self.cells);
         if self.text_cells > 0 {
             let font = self.size.metrics().font;
+            let m = self.size.metrics();
             let mut built: Vec<AnyWidget> = self.labels[..self.text_cells]
                 .iter()
-                .map(|l| text(l.clone().unwrap_or_default()).size(font).into_widget())
+                .enumerate()
+                .map(|(i, l)| {
+                    let label = text(l.clone().unwrap_or_default()).size(font);
+                    if !(th.m3() && self.values.contains(&i)) {
+                        return label.into_widget();
+                    }
+                    // Material marks the chosen one with a check too.
+                    let check = icon(IconKind::Check).size(m.icon).color(th.colors.foreground);
+                    row(vec![check.into_widget(), gap_w(8.0).into_widget(), label.into_widget()])
+                        .main_axis_size(MainAxisSize::Min)
+                        .into_widget()
+                })
                 .collect();
             built.append(&mut cells);
             cells = built;
@@ -169,7 +182,8 @@ impl IntoWidget for ToggleGroup {
             let pressed = group.values.contains(&i);
             let g = group.clone();
             let mut t = toggle(pressed, cell)
-                .variant(group.variant)
+                // The strip draws the lines; a cell with its own would double them.
+                .variant(ToggleVariant::Default)
                 .size(cell_size)
                 .disabled(group.disabled)
                 .radius(0.0);
@@ -191,10 +205,13 @@ impl IntoWidget for ToggleGroup {
         // Joined segmented strip (the ONE look, shadcn's): flatten every cell's
         // radius, divide with a hairline, and clip the whole strip to a rounded
         // frame. The selected cell takes the secondary fill.
+        let lines = group.variant == ToggleVariant::Outline;
+        let line =
+            if lines { Border::new(th.colors.input, th.border_width) } else { Border::all(BorderSide::NONE) };
         let mut kids: Vec<AnyWidget> = Vec::with_capacity(n * 2);
         for (i, cell) in cells.into_iter().enumerate() {
             kids.push(cell_widget(i, cell));
-            if i + 1 < n {
+            if i + 1 < n && lines {
                 kids.push(Container::new().color(th.colors.input).width(1.0).into_widget());
             }
         }
@@ -202,8 +219,8 @@ impl IntoWidget for ToggleGroup {
             .decoration(
                 BoxDecoration::new()
                     .color(th.colors.input_background)
-                    .border(Border::new(th.colors.input, th.border_width))
-                    .radius(BorderRadius::all(th.radius)),
+                    .border(line)
+                    .radius(BorderRadius::all(th.corner(crate::design::look::Part::Control))),
             )
             .clip()
             // Exactly the size's height, even inside a taller cross-axis slot (the

@@ -52,12 +52,12 @@
 //! [`theme()`](fn@crate::theme), never a style cascade.
 
 use pebbles_foundation::{Alignment, Color, EdgeInsets, TextAlign};
-#[cfg(feature = "image-view")]
-use pebbles_render::image_from_rgba8;
 use pebbles_render::{
     Affine, BlendMode, Border, BorderRadius, BorderSide, BoxConstraints, BoxDecoration, BoxShadow, BoxShape,
-    Cursor, DecorationImage, Gradient, Image, ImageFit,
+    Cursor, DecorationImage, Gradient, ImageFit,
 };
+#[cfg(feature = "image-view")]
+use pebbles_render::{Image, image_from_rgba8};
 
 use crate::widgets::{
     Align, ConstrainedBox, DecoratedBox, GestureDetector, Opacity, Padding, SizedBox, aspect_ratio, transform,
@@ -160,6 +160,14 @@ impl Style {
     }
     pub fn border(mut self, border: Border) -> Self {
         self.border = Some(border);
+        self
+    }
+    /// The fill, line, corners and shadows of `d`.
+    pub(crate) fn surface(mut self, d: BoxDecoration) -> Self {
+        self.background = d.color.or(self.background);
+        self.border = d.border.or(self.border);
+        self.radius = Some(d.radius);
+        self.shadows = d.shadows;
         self
     }
     pub fn radius(mut self, radius: BorderRadius) -> Self {

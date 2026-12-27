@@ -126,7 +126,17 @@ fn render_chip(p: &Chip) -> AnyWidget {
     let node = create_focus();
     let focused = interactive && node.is_focus_visible();
 
-    let (base_bg, fg, border) = if p.disabled {
+    let m3 = th.m3();
+    let (base_bg, fg, border) = if m3 && !p.disabled {
+        // Material: an outline at rest, a quiet fill when chosen.
+        if p.selected {
+            (Some(c.secondary), c.secondary_foreground, false)
+        } else {
+            // On a fill of its own the quiet label would be lost.
+            let own = p.style.as_ref().is_some_and(|s| s.background.is_some());
+            (Some(c.background), if own { c.secondary_foreground } else { c.muted_foreground }, true)
+        }
+    } else if p.disabled {
         (Some(c.muted), c.muted_foreground, false)
     } else if p.selected {
         (Some(c.primary), c.primary_foreground, false)
@@ -145,12 +155,15 @@ fn render_chip(p: &Chip) -> AnyWidget {
         }
     });
 
-    let m = p.size.metrics();
+    let mut m = p.size.metrics();
+    if m3 {
+        // 32 px beside a 40 px button, and tighter.
+        (m.height, m.padding_x) = (m.height * 0.8, m.padding_x * 2.0 / 3.0);
+    }
     let mut base = style()
-        .radius_all(th.pill())
+        .radius_all(th.corner(crate::design::look::Part::Chip))
         .padding(pebbles_foundation::EdgeInsets::symmetric(m.padding_x, 0.0))
-        .height(m.height)
-        .align(pebbles_foundation::Alignment::CENTER_LEFT);
+        .height(m.height);
     let isz = (m.icon - 2.0).max(8.0);
     if let Some(bg) = bg {
         base = base.background(bg);
@@ -161,7 +174,7 @@ fn render_chip(p: &Chip) -> AnyWidget {
 
     let mut row_items: Vec<AnyWidget> = Vec::new();
     // A leading check for a selected FilterChip.
-    if p.selected && p.show_check && !p.disabled {
+    if p.selected && (p.show_check || m3) && !p.disabled {
         row_items.push(icon(IconKind::Check).size(isz).color(fg).into_widget());
         row_items.push(gap_w(6.0).into_widget());
     }
@@ -183,18 +196,23 @@ fn render_chip(p: &Chip) -> AnyWidget {
             .padding(0.0)
             .label(format!("Remove {}", p.label))
             .on_pressed(on_deleted);
-        let close_styled = styled(close, style().padding(th.pad_all(2.0)).radius_all(th.pill()));
+        let close_styled = styled(
+            close,
+            style().padding(th.pad_all(2.0)).radius_all(th.corner(crate::design::look::Part::Chip)),
+        );
         body = row(vec![body, gap_w(6.0).into_widget(), close_styled.into_widget()])
             .main_axis_size(pebbles_foundation::MainAxisSize::Min)
             .into_widget();
     }
+    // As wide as its content, wherever it stands (a plain alignment would fill the row).
+    let body = crate::widgets::Align::new(pebbles_foundation::Alignment::CENTER_LEFT, body).width_factor(1.0);
     let mut pill = styled(body, base.merge(p.style.clone().unwrap_or_default())).into_widget();
     // Focus ring: a foreground decoration, so focus never moves the label (PB2).
     if focused {
         pill = crate::widgets::Container::new()
             .foreground_decoration(
                 pebbles_render::BoxDecoration::new()
-                    .radius(pebbles_render::BorderRadius::all(th.pill()))
+                    .radius(pebbles_render::BorderRadius::all(th.corner(crate::design::look::Part::Chip)))
                     .border(pebbles_render::Border::new(c.ring, 2.0)),
             )
             .child(pill)

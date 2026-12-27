@@ -17,18 +17,41 @@ All notable changes to Pebbles are documented here. The format follows
   slice, scale; `ImageFit` has `FitWidth`, `FitHeight` and `ScaleDown`. `.image(picture)` works as before.
 - Gradients take `stops`, `tile_mode` (clamp, repeated, mirror, decal), `rotation`, `center` and, for a
   radial one, `focal`. The variants of `Gradient` have new fields; its constructors are unchanged.
-- `BorderSide` has `stroke_align` (inside, centre, outside) and `style` (none, solid);
+- `BorderSide` has `stroke_align` (inside, centre, outside) and `style`;
   `BorderRadius` has `circular`, `only`, `vertical` and `horizontal`.
 - `ButtonStyle` with Flutter's settings for `button`, `icon_button` and `fab` through `.style(..)`:
   text style, background, foreground, overlay, shadow colour, elevation, padding, least / fixed /
   greatest size, icon colour and size, side, shape, cursor, alignment and duration. Each takes a
   plain value or one per state: `WidgetStateProperty::all(v).when(WidgetState::Hovered, w)`.
+- `InputDecoration` with Flutter's settings for `text_field`, `text_area`, `select`, `combobox`,
+  `multi_select`, `date_field` and `time_field` through `.decoration(..)`: a line (`InputBorder`
+  none, underline, outline) for enabled, focused, error, focused error and disabled, fill per state,
+  hover and focus colour, content padding, constraints, icons with their colours, prefix and suffix
+  text, and the texts and styles of label, hint, helper, error and counter. The label stays above.
+- `TextField::text_style`, `cursor_color`, `cursor_width`, `cursor_radius`.
 - `BorderSide::lerp`.
 - `BoxDecoration::elevation` and `BoxShadow::elevation`: Material's shadows, 0 to 24.
 
+### Added: what Flutter doesn't have
+- `BorderStyle` has `Dashed`, `Dotted` and `Double`, for a whole border, single sides, buttons and
+  inputs, spread along each side as browsers do. `cargo run -p pebbles --example border_styles`.
+
+### Changed: Material looks like Material 3
+- With `DesignLanguage::Material` every ready-made widget takes Material 3's shape, as Flutter draws
+  it: stadium buttons with a veil on hover and press, a rounder FAB, fields and menus with corner 4,
+  cards 12 with elevation 1 and no line, dialogs, sheets and calendars 28, round days, outlined chips
+  and segments that get a check when chosen, the wide switch with the growing thumb, heavier checkbox
+  and radio lines, a filled slider thumb, a 4 px progress bar, a label-wide tab line, a pill behind the
+  chosen place in a navigation, dark tooltips and snack bars. Structure, sizes and the API stay the
+  same, and a theme with a radius of its own keeps it. Compact and Tailwind look as before.
+- The segments of a `segmented` / `toggle_group` have one line between them, not three.
+- `cargo run -p pebbles --example looks` shows the widgets in the three looks.
+
 ### Fixed
+- A thick border had its square corners rounded off.
 - `paragraph_style` dropped overline, decoration style, colour and thickness, word spacing, font
   features and variations, and the strut.
+- A checkbox was round under Material, like a radio button. A chip filled the row it stood in.
 - A gradient with two colours right at its start or end lost the outer one (it is what is drawn past
   the end).
 

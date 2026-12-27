@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use pebbles_foundation::{Color, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use pebbles_render::Border;
+use pebbles_render::BorderRadius;
 
 use crate::overlay::window_size;
 use crate::theme::theme;
@@ -292,10 +292,17 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     let horizontal = matches!(e.side, Side::Left | Side::Right);
     let (ww, wh) = window_size();
     // Base surface presentation as a Style; the user's `.style(..)` merges on top.
-    let base = crate::style::style()
-        .background(e.background.unwrap_or(c.background))
-        .border(Border::new(c.border, theme().border_width))
-        .radius_all(0.0);
+    let th = theme();
+    let mut sides = th.surface(crate::design::look::Part::Sheet, e.background.unwrap_or(c.background));
+    // Only the corners that stand in the window are round.
+    let r = sides.radius.max();
+    sides.radius = match e.side {
+        Side::Left => BorderRadius::horizontal(0.0, r),
+        Side::Right => BorderRadius::horizontal(r, 0.0),
+        Side::Top => BorderRadius::vertical(0.0, r),
+        Side::Bottom => BorderRadius::vertical(r, 0.0),
+    };
+    let base = crate::style::style().surface(sides);
     let deco = base.merge(e.style.clone().unwrap_or_default()).decoration().unwrap_or_default();
     let pad = e.padding.unwrap_or(theme().pad_all(22.0));
     let mut surface = Container::new().decoration(deco).padding(pad).child(body);

@@ -4,7 +4,7 @@
 
 use pebbles_core::{IntoWidget, KeyInput};
 use pebbles_foundation::{Alignment, EdgeInsets, Offset, Rect, palette};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, RenderDecoratedBox};
+use pebbles_render::{Border, BorderRadius, BorderSide, BorderStyle, BoxDecoration, RenderDecoratedBox};
 use pebbles_testing::{Harness, scene_op_bounds};
 use pebbles_widgets::{ButtonVariant, align, button, container, text_field};
 
@@ -101,4 +101,41 @@ fn a_caret_click_lands_on_the_clicked_character() {
     h.draw();
     let value = h.semantics_tree().into_iter().find_map(|n| n.props.value);
     assert_eq!(value.as_deref(), Some("mXm"), "the click landed after the first character");
+}
+
+/// A dashed or dotted border stays inside the box and takes the room a solid one takes.
+#[test]
+fn a_dashed_border_stays_inside_and_moves_nothing() {
+    for style in [BorderStyle::Dashed, BorderStyle::Dotted] {
+        for (w, radius) in [(1.0, 0.0), (4.0, 0.0), (2.0, 8.0), (6.0, 12.0)] {
+            let mut h = Harness::new().window(300.0, 200.0);
+            h.mount_widget(align(
+                Alignment::TOP_LEFT,
+                container()
+                    .width(120.0)
+                    .height(48.0)
+                    .decoration(
+                        BoxDecoration::new()
+                            .radius(BorderRadius::all(radius))
+                            .border(Border::all(BorderSide::new(palette::RED, w).style(style))),
+                    )
+                    .child(container().decoration(BoxDecoration::new().color(palette::BLUE))),
+            ));
+            let scene = h.draw();
+            assert_eq!(child_rect(&h), Rect::new(w, w, 120.0 - w, 48.0 - w), "{style:?} {w}");
+            let strokes: Vec<_> =
+                scene_op_bounds(&scene).into_iter().filter(|o| o.kind == "stroke").collect();
+            // Straight sides are drawn one by one, a round border in one go.
+            assert_eq!(strokes.len(), if radius == 0.0 { 4 } else { 1 }, "{style:?} {w} r {radius}");
+            // A side ends in a butt cap at the box's edge, half a width before these bounds.
+            let o = if radius == 0.0 { w / 2.0 } else { 0.0 } + 0.02;
+            for s in strokes {
+                let r = s.rect;
+                assert!(
+                    r.x0 >= -o && r.y0 >= -o && r.x1 <= 120.0 + o && r.y1 <= 48.0 + o,
+                    "{style:?} {w} r {radius}: {r:?}"
+                );
+            }
+        }
+    }
 }

@@ -228,6 +228,8 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     }
 
     // ----- geometry -----
+    let m3 = theme().m3();
+    let (thumb, bar) = if m3 { (20.0, 4.0) } else { (THUMB, TRACK) };
     let values = vals.get();
     let active_i = active.get();
     let is_hovered = hovered.get();
@@ -241,16 +243,16 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
 
     // Track + filled range.
     let track = if horiz {
-        Positioned::new(rounded(len, TRACK, c.secondary)).left(0.0).top(cross_off(TRACK))
+        Positioned::new(rounded(len, bar, c.secondary)).left(0.0).top(cross_off(bar))
     } else {
-        Positioned::new(rounded(TRACK, len, c.secondary)).left(cross_off(TRACK)).top(0.0)
+        Positioned::new(rounded(bar, len, c.secondary)).left(cross_off(bar)).top(0.0)
     };
     let fill_len = ((hi_f - lo_f) * len).max(0.0);
     let fill = if horiz {
-        Positioned::new(rounded(fill_len, TRACK, c.primary)).left(lo_f * len).top(cross_off(TRACK))
+        Positioned::new(rounded(fill_len, bar, c.primary)).left(lo_f * len).top(cross_off(bar))
     } else {
         // vertical fill grows from the bottom (top = max)
-        Positioned::new(rounded(TRACK, fill_len, c.primary)).left(cross_off(TRACK)).top(len * (1.0 - hi_f))
+        Positioned::new(rounded(bar, fill_len, c.primary)).left(cross_off(bar)).top(len * (1.0 - hi_f))
     };
 
     // Thumbs.
@@ -264,13 +266,26 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
         } else {
             None
         };
-        let t = mk_thumb(c.background, c.primary, ring);
+        let t = if m3 {
+            let halo = if focused && i == active_i {
+                0.1
+            } else if is_hovered {
+                0.08
+            } else {
+                0.0
+            };
+            let disc = BoxDecoration::new().color(c.primary).radius(BorderRadius::all(999.0));
+            let disc = disc.shadow(BoxShadow::new(c.primary.with_alpha(halo), Offset::ZERO, 0.0, 10.0));
+            Container::new().width(thumb).height(thumb).decoration(disc)
+        } else {
+            mk_thumb(c.background, c.primary, ring)
+        };
         let pos = if horiz {
-            Positioned::new(t).left((f * len - THUMB / 2.0).clamp(0.0, len - THUMB)).top(cross_off(THUMB))
+            Positioned::new(t).left((f * len - thumb / 2.0).clamp(0.0, len - thumb)).top(cross_off(thumb))
         } else {
             Positioned::new(t)
-                .left(cross_off(THUMB))
-                .top((len * (1.0 - f) - THUMB / 2.0).clamp(0.0, len - THUMB))
+                .left(cross_off(thumb))
+                .top((len * (1.0 - f) - thumb / 2.0).clamp(0.0, len - thumb))
         };
         kids.push(pos.into_widget());
     }

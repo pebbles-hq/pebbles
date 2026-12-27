@@ -116,10 +116,17 @@ impl IntoWidget for Tooltip {
 /// The floating chip: popover surface, hairline border, 12px text.
 fn chip(p: &Props) -> AnyWidget {
     let c = theme().colors;
+    // Material turns a plain tip's colours around.
+    let turned = theme().m3() && p.rich.is_none();
+    let fg = if turned { c.background } else { c.popover_foreground };
     let body: AnyWidget = match &p.rich {
         Some(w) => w.clone(),
-        None => text(p.label.clone()).size(12.0).color(c.popover_foreground).into_widget(),
+        None => text(p.label.clone()).size(12.0).color(fg).into_widget(),
     };
+    if turned {
+        let base = crate::style::style().background(c.foreground).radius_all(4.0).padding_xy(8.0, 6.0);
+        return crate::style::styled(body, base.merge(p.style.clone().unwrap_or_default()));
+    }
     let base = crate::style::style()
         .background(c.popover)
         .border(Border::new(c.border, 1.0))

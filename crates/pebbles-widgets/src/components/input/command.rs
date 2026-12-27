@@ -308,14 +308,10 @@ fn render_command(p: &Props) -> AnyWidget {
         // Inline command draws its own bordered surface.
         Container::new()
             .width(width)
-            .decoration(
-                crate::style::style()
-                    .background(c.popover)
-                    .border(pebbles_render::Border::new(c.border, theme().border_width))
-                    .radius_all(theme().radius)
-                    .decoration()
-                    .unwrap_or_default(),
-            )
+            .decoration(BoxDecoration {
+                shadows: Vec::new(),
+                ..theme().surface(crate::design::look::Part::Menu, c.popover)
+            })
             .child(content)
             .into_widget()
     }

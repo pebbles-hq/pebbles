@@ -1,14 +1,14 @@
 //! [`RenderDecoratedBox`] — paints a [`BoxDecoration`] (shadows, background,
 //! border, rounded corners) behind and around its child.
 
-use kurbo::{Affine, BezPath, Cap, Circle, Point, Stroke};
+use kurbo::{Affine, BezPath, Cap, Circle, Point, Shape, Stroke};
 use pebbles_foundation::{Alignment, Axis, Color, Offset, Rect, Size};
 use peniko::{Extend, Fill};
 
 use crate::constraints::BoxConstraints;
 use crate::decoration::{
-    BlendMode, BorderSide, BoxDecoration, BoxShape, DecorationImage, Gradient, GradientPaint, ImageRepeat,
-    TileMode,
+    BlendMode, BorderSide, BorderStyle, BoxDecoration, BoxShape, DecorationImage, Gradient, GradientPaint,
+    ImageRepeat, TileMode,
 };
 use crate::object::RenderObject;
 use crate::tree::{IntrinsicCx, LayoutCx, PaintCx};
@@ -218,6 +218,8 @@ fn stroke_outline<'b>(
     brush: impl Into<peniko::BrushRef<'b>>,
     o: Outline,
 ) {
+    // A square corner stays square, as in CSS and Flutter (kurbo's strokes round it off).
+    let stroke = &stroke.clone().with_join(kurbo::Join::Miter);
     match o {
         Outline::RRect(r) => cx.scene.stroke(stroke, Affine::IDENTITY, brush, None, &r),
         Outline::Circle(c) => cx.scene.stroke(stroke, Affine::IDENTITY, brush, None, &c),
@@ -333,17 +335,29 @@ fn paint_image(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoratio
 /// Stroke a decoration's border (uniform strokes the outline; per-side strokes insets).
 fn border_surface(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoration) {
     if let Some(border) = d.border {
-        if border.is_uniform() {
-            let side = border.top;
-            if side.drawn() > 0.0 {
-                // By default inside the box (CSS border-box, Flutter's `strokeAlignInside`): the outline
-                // moves in by w/2 and each corner radius shrinks by w/2; an outside line moves out.
-                stroke_outline(
-                    cx,
-                    &Stroke::new(side.width),
-                    side.color,
-                    deflate(path, side.inset() - side.width / 2.0),
-                );
+        let side = border.top;
+        // Dashes run on around round corners. Straight sides are dashed one by one: a corner holds a dash of both.
+        let square = matches!(path, Outline::RRect(r) if r.radii().as_single_radius() == Some(0.0));
+        let broken = matches!(side.style, BorderStyle::Dashed | BorderStyle::Dotted);
+        if border.is_uniform() && !(square && broken) {
+            // By default inside the box (CSS border-box, Flutter's `strokeAlignInside`): the outline
+            // moves in by w/2 and each corner radius shrinks by w/2; an outside line moves out.
+            let outer = side.inset() - side.width;
+            if side.drawn() <= 0.0 {
+            } else if let Some(line) = side.double_line() {
+                for at in [outer + line / 2.0, outer + side.width - line / 2.0] {
+                    stroke_outline(cx, &Stroke::new(line), side.color, deflate(path, at));
+                }
+            } else if broken {
+                let line: BezPath = match deflate(path, outer + side.width / 2.0) {
+                    Outline::RRect(r) => from_the_top(r),
+                    Outline::Circle(c) => c.to_path(0.1),
+                };
+                let stroke = dashes(&side, line.perimeter(0.1), true);
+                cx.scene.stroke(&stroke, Affine::IDENTITY, side.color, None, &line);
+            } else {
+                let at = outer + side.width / 2.0;
+                stroke_outline(cx, &Stroke::new(side.width), side.color, deflate(path, at));
             }
         } else {
             // The middle of each line, from the box's edge inwards; the lines reach over what lies outside.
@@ -351,14 +365,18 @@ fn border_surface(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecora
             let (top, right, bottom, left) =
                 (border.top.outset(), border.right.outset(), border.bottom.outset(), border.left.outset());
             let (x0, x1, y0, y1) = (rect.x0 - left, rect.x1 + right, rect.y0 - top, rect.y1 + bottom);
+            // The inner line of a double side stops at the inner lines beside it.
+            let trim = |side: BorderSide| side.double_line().map_or(0.0, |line| side.width - line);
+            let (tt, tr, tb, tl) =
+                (trim(border.top), trim(border.right), trim(border.bottom), trim(border.left));
             let y = rect.y0 + mid(border.top);
-            paint_side(cx, border.top, (x0, y), (x1, y));
+            paint_side(cx, border.top, (x0, y), (x1, y), 1.0, (tl, tr));
             let y = rect.y1 - mid(border.bottom);
-            paint_side(cx, border.bottom, (x0, y), (x1, y));
+            paint_side(cx, border.bottom, (x0, y), (x1, y), -1.0, (tl, tr));
             let x = rect.x0 + mid(border.left);
-            paint_side(cx, border.left, (x, y0), (x, y1));
+            paint_side(cx, border.left, (x, y0), (x, y1), 1.0, (tt, tb));
             let x = rect.x1 - mid(border.right);
-            paint_side(cx, border.right, (x, y0), (x, y1));
+            paint_side(cx, border.right, (x, y0), (x, y1), -1.0, (tt, tb));
         }
     }
 }
@@ -444,22 +462,94 @@ fn painted(
     (base.with_extend(extend).with_stops(&stops[..]), turn)
 }
 
-/// Stroke a single border edge as a straight line from `p0` to `p1`. Butt caps: the edge ends
-/// exactly at the box (kurbo's `Stroke::new` defaults to round caps, which bled `width / 2`
-/// past each corner and anti-aliased about a pixel outside a 1 px border).
-fn paint_side(cx: &mut PaintCx<'_>, side: BorderSide, p0: (f64, f64), p1: (f64, f64)) {
+/// `r` as a line that starts at the left end of the top side and runs clockwise, where browsers put the first dash.
+fn from_the_top(r: kurbo::RoundedRect) -> BezPath {
+    let (b, c) = (r.rect(), r.radii());
+    let arc = |x: f64, y: f64, r: f64, from: f64| {
+        kurbo::Arc::new((x, y), (r, r), from.to_radians(), std::f64::consts::FRAC_PI_2, 0.0)
+    };
+    let mut line = BezPath::new();
+    line.move_to((b.x0 + c.top_left, b.y0));
+    let corners = [
+        ((b.x1 - c.top_right, b.y0), arc(b.x1 - c.top_right, b.y0 + c.top_right, c.top_right, 270.0)),
+        (
+            (b.x1, b.y1 - c.bottom_right),
+            arc(b.x1 - c.bottom_right, b.y1 - c.bottom_right, c.bottom_right, 0.0),
+        ),
+        ((b.x0 + c.bottom_left, b.y1), arc(b.x0 + c.bottom_left, b.y1 - c.bottom_left, c.bottom_left, 90.0)),
+        ((b.x0, b.y0 + c.top_left), arc(b.x0 + c.top_left, b.y0 + c.top_left, c.top_left, 180.0)),
+    ];
+    for (to, corner) in corners {
+        line.line_to(to);
+        if corner.radii.x > 0.0 {
+            line.extend(corner.append_iter(0.1));
+        }
+    }
+    line.close_path();
+    line
+}
+
+/// The stroke of `side` along a line `length` long: whole, or in the dashes or dots of its style.
+fn dashes(side: &BorderSide, length: f64, closed: bool) -> Stroke {
+    let whole = Stroke::new(side.width).with_caps(Cap::Butt);
+    match side.style.pattern(side.width, length, closed) {
+        None => whole,
+        Some((dash, gap, false)) => whole.with_dashes(0.0, [dash, gap]),
+        // A dot is a dash without length whose round ends make the circle.
+        Some((dash, gap, true)) => {
+            Stroke::new(side.width).with_caps(Cap::Round).with_dashes(0.0, [DOT, dash + gap - DOT])
+        }
+    }
+}
+
+/// The length of the dash inside a round dot (a dash of no length at all draws nothing).
+const DOT: f64 = 0.01;
+
+/// Stroke a single border edge as a straight line from `p0` to `p1` (left to right, top to bottom). Butt caps:
+/// the edge ends exactly at the box (kurbo's `Stroke::new` defaults to round caps, which bled `width / 2`
+/// past each corner and anti-aliased about a pixel outside a 1 px border). `inwards` is 1 where the box's
+/// inside is below or right of the edge, else -1; `trim`: how much shorter a double side's inner line is.
+fn paint_side(
+    cx: &mut PaintCx<'_>,
+    side: BorderSide,
+    p0: (f64, f64),
+    p1: (f64, f64),
+    inwards: f64,
+    trim: (f64, f64),
+) {
     if side.drawn() <= 0.0 {
         return;
     }
-    let mut line = BezPath::new();
-    line.move_to(p0);
-    line.line_to(p1);
-    cx.scene.stroke(&Stroke::new(side.width).with_caps(Cap::Butt), Affine::IDENTITY, side.color, None, &line);
+    let across = p0.1 == p1.1;
+    let mut draw = |stroke: &Stroke, off: f64, from: f64, to: f64| {
+        let (a, b) = if across {
+            ((p0.0 + from, p0.1 + off), (p1.0 - to, p1.1 + off))
+        } else {
+            ((p0.0 + off, p0.1 + from), (p1.0 + off, p1.1 - to))
+        };
+        let mut line = BezPath::new();
+        line.move_to(a);
+        line.line_to(b);
+        cx.scene.stroke(stroke, Affine::IDENTITY, side.color, None, &line);
+    };
+    if let Some(line) = side.double_line() {
+        let stroke = Stroke::new(line).with_caps(Cap::Butt);
+        let off = (side.width - line) / 2.0 * inwards;
+        draw(&stroke, -off, 0.0, 0.0);
+        draw(&stroke, off, trim.0, trim.1);
+        return;
+    }
+    let stroke = dashes(&side, if across { p1.0 - p0.0 } else { p1.1 - p0.1 }, false);
+    // The first and the last round dot lie inside the box.
+    let (from, to) = match stroke.start_cap {
+        Cap::Round => (side.width / 2.0, side.width / 2.0 - DOT),
+        _ => (0.0, 0.0),
+    };
+    draw(&stroke, 0.0, from, to);
 }
 
 #[cfg(test)]
 mod tests {
-    use kurbo::Shape as _;
 
     fn deco(shape: BoxShape) -> BoxDecoration {
         BoxDecoration { shape, radius: BorderRadius::all(6.0), ..BoxDecoration::new() }
@@ -659,7 +749,7 @@ mod tests {
 
     // ---- PF2 / PF3 / PF6 / PF7: what Flutter's BoxDecoration takes ----
 
-    use crate::decoration::{BorderStyle, BoxShadow, ImageFit};
+    use crate::decoration::{BoxShadow, ImageFit};
 
     /// A white `w` × `h` picture.
     fn pic(w: u32, h: u32) -> DecorationImage {
@@ -806,6 +896,21 @@ mod tests {
         let b = Border::all(BorderSide::new(Color::BLACK, 4.0).style(BorderStyle::None));
         assert!(ops_of(BoxDecoration::new().border(b)).is_empty());
         assert_eq!(b.dimensions(), (0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_double_border_is_two_lines_a_third_thick() {
+        let b = |w| Border::all(BorderSide::new(Color::BLACK, w).style(BorderStyle::Double));
+        assert_eq!(ops_of(BoxDecoration::new().border(b(2.0))).len(), 1, "too thin for two");
+        assert_eq!(ops_of(BoxDecoration::new().border(b(6.0))).len(), 2);
+        // Measured in Chrome 143: 3 px is 1 1 1, 4 px 1 2 1, 5 px 2 1 2, 7 px 2 3 2, 8 px 3 2 3.
+        for (w, line) in [(3.0, 1.0), (4.0, 1.0), (5.0, 2.0), (6.0, 2.0), (7.0, 2.0), (8.0, 3.0)] {
+            assert_eq!(b(w).top.double_line(), Some(line), "{w}");
+        }
+        assert_eq!(b(6.0).dimensions(), (6.0, 6.0, 6.0, 6.0), "it takes a solid one's room");
+        let mut one = b(6.0);
+        one.left = BorderSide::NONE;
+        assert_eq!(ops_of(BoxDecoration::new().border(one)).len(), 6, "two lines on each of three sides");
     }
 
     #[test]

@@ -42,6 +42,8 @@ impl ControlSize {
     fn box_dim(self) -> f64 {
         match self {
             Self::Xs => 14.0,
+            // Material's are larger, for a finger.
+            Self::Md if theme().m3() => 18.0,
             Self::Sm | Self::Md => 16.0,
             Self::Lg => 18.0,
             Self::Custom(m) => (m.height * 0.57).round().max(8.0),
@@ -161,6 +163,18 @@ pub struct Checkbox {
     on_tap: Option<Callback>,
 }
 
+/// The line of an empty checkbox or radio button: Material's is heavier and darker.
+fn rest_line() -> (Color, f64) {
+    let c = theme().colors;
+    if theme().m3() { (c.muted_foreground, 2.0) } else { (c.border, 1.5) }
+}
+
+/// A checkbox's corners: the theme's, but never so round that it reads as a radio button.
+fn checkbox_radius() -> f64 {
+    let own = theme().radius_sm();
+    if theme().m3() { 2.0 } else { own.min(5.0) }
+}
+
 /// Create a [`Checkbox`].
 pub fn checkbox(value: bool) -> Checkbox {
     Checkbox { value, ..Default::default() }
@@ -249,11 +263,12 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     let bg = mix(c.background, accent, t as f32);
     // Fill/border track the accent as it checks; hover darkens the border only while
     // unchecked (checked already reads as filled).
-    let mut border = mix(c.border, accent, t as f32);
+    let (line, line_w) = rest_line();
+    let mut border = mix(line, accent, t as f32);
     border = mix(border, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
 
-    let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius_sm()));
-    deco = deco.border(Border::new(border, 1.5));
+    let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(checkbox_radius()));
+    deco = deco.border(Border::new(border, line_w));
     let mut box_ = Container::new()
         .decoration(deco)
         .width(dim)
@@ -264,7 +279,7 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
         // A foreground ring never moves the content (PB2).
         box_ = box_.foreground_decoration(
             BoxDecoration::new()
-                .radius(BorderRadius::all(theme().radius_sm()))
+                .radius(BorderRadius::all(checkbox_radius()))
                 .border(Border::new(c.ring, 2.0)),
         );
     }
@@ -348,6 +363,9 @@ fn render_switch(p: &Switch) -> AnyWidget {
     let accent = p.color.unwrap_or(c.primary);
     let t = animated(if p.value { 1.0 } else { 0.0 }, 0.18);
     let focused = !p.disabled && node.is_focus_visible();
+    if theme().m3() {
+        return material_switch(p, hovered, node, focused, accent, t);
+    }
     let (tw, th, thumb, inset) = p.size.switch();
 
     let track_color = mix(c.input, accent, t as f32);
@@ -368,6 +386,45 @@ fn render_switch(p: &Switch) -> AnyWidget {
         .height(th)
         .child(stack(children![Positioned::new(thumb_w).left(left).top(inset)]));
 
+    let body = labeled(track.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
+    let out = wire(body, p.disabled, &p.on_changed, hovered, node, p.autofocus);
+    crate::widgets::semantics(crate::widgets::SemanticsRole::Switch, p.label.clone().unwrap_or_default(), out)
+        .checked(p.value)
+        .disabled(p.disabled)
+        .into_widget()
+}
+
+/// Material 3's switch: a wide track with a line around it, and a thumb that grows when it is on.
+fn material_switch(
+    p: &Switch,
+    hovered: Signal<bool>,
+    node: FocusNode,
+    focused: bool,
+    accent: Color,
+    t: f64,
+) -> AnyWidget {
+    let c = theme().colors;
+    // 52 x 32 at the standard size, the others in proportion.
+    let k = p.size.switch().1 / 20.0;
+    let (tw, th) = (52.0 * k, 32.0 * k);
+    let thumb = (16.0 + 8.0 * t) * k;
+    let center_x = (16.0 + 20.0 * t) * k;
+    let knob = Container::new()
+        .decoration(
+            BoxDecoration::new()
+                .color(mix(c.muted_foreground, c.primary_foreground, t as f32))
+                .radius(BorderRadius::all(999.0)),
+        )
+        .width(thumb)
+        .height(thumb);
+    let round = || BoxDecoration::new().radius(BorderRadius::all(999.0));
+    let line = if focused { c.ring } else { mix(c.muted_foreground, accent, t as f32) };
+    let track = Container::new()
+        .decoration(round().color(mix(c.muted, accent, t as f32)))
+        .foreground_decoration(round().border(Border::new(line, 2.0 * k.min(1.0))))
+        .width(tw)
+        .height(th)
+        .child(stack(children![Positioned::new(knob).left(center_x - thumb / 2.0).top((th - thumb) / 2.0)]));
     let body = labeled(track.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
     let out = wire(body, p.disabled, &p.on_changed, hovered, node, p.autofocus);
     crate::widgets::semantics(crate::widgets::SemanticsRole::Switch, p.label.clone().unwrap_or_default(), out)
@@ -446,7 +503,8 @@ fn render_radio(p: &Radio) -> AnyWidget {
     let focused = !p.disabled && node.is_focus_visible();
     let dim = p.size.box_dim();
 
-    let mut border = mix(c.border, accent, t as f32);
+    let (line, line_w) = rest_line();
+    let mut border = mix(line, accent, t as f32);
     border = mix(border, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
     let dot = Opacity::new(
         t as f32,
@@ -456,7 +514,7 @@ fn render_radio(p: &Radio) -> AnyWidget {
             .height(dim * 0.5),
     );
     let mut deco = BoxDecoration::new().color(c.background).radius(BorderRadius::all(999.0));
-    deco = deco.border(Border::new(border, 1.5));
+    deco = deco.border(Border::new(border, line_w));
     let mut ring = Container::new()
         .decoration(deco)
         .width(dim)
@@ -604,8 +662,9 @@ fn render_toggle(p: &ToggleProps) -> AnyWidget {
     let hover_bg = mix(c.background, c.accent, 0.6 * hv as f32);
     let bg = mix(hover_bg, active, t as f32);
 
-    let mut deco =
-        BoxDecoration::new().color(bg).radius(BorderRadius::all(p.radius.unwrap_or(theme().radius)));
+    let mut deco = BoxDecoration::new()
+        .color(bg)
+        .radius(BorderRadius::all(p.radius.unwrap_or(theme().corner(crate::design::look::Part::Control))));
     if focused {
         deco = deco.border(Border::new(c.ring, 2.0));
     } else if p.variant == ToggleVariant::Outline {

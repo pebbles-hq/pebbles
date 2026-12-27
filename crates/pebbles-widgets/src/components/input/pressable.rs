@@ -178,7 +178,7 @@ fn render_pressable(p: &Pressable) -> Element {
     let pressed = create_signal(false);
     let node = create_focus();
     let c = theme().colors;
-    let radius = p.radius.unwrap_or(theme().radius);
+    let radius = p.radius.unwrap_or(theme().corner(crate::design::look::Part::Card));
 
     let hv = if p.disabled { 0.0 } else { animated(if hovered.get() { 1.0 } else { 0.0 }, 0.12) };
     let pr = if p.disabled { 0.0 } else { animated(if pressed.get() { 1.0 } else { 0.0 }, 0.07) };

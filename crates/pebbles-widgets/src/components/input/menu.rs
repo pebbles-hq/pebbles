@@ -262,7 +262,7 @@ fn default_trigger(label: &str, width: f64, hovered: bool, user: Option<crate::s
     let deco = crate::style::style()
         .background(bg)
         .border(Border::new(c.input, theme().border_width))
-        .radius_all(theme().radius)
+        .radius_all(theme().corner(crate::design::look::Part::Control))
         .merge(user.unwrap_or_default())
         .decoration()
         .unwrap_or_default();
@@ -370,7 +370,7 @@ fn render_dropdown(p: &Props) -> AnyWidget {
             .foreground_decoration(
                 BoxDecoration::new()
                     .border(Border::new(theme().colors.ring, 2.0))
-                    .radius(BorderRadius::all(theme().radius)),
+                    .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Control))),
             )
             .child(trigger)
             .into_widget();
@@ -663,7 +663,11 @@ fn render_sub_row(p: &SubRowProps) -> AnyWidget {
 
     let body = Container::new()
         .width(p.width)
-        .decoration(BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius_sm())))
+        .decoration(
+            BoxDecoration::new()
+                .color(bg)
+                .radius(BorderRadius::all(theme().corner(crate::design::look::Part::MenuRow))),
+        )
         .padding(theme().pad(8.0, 7.0))
         .child(row(kids));
 
@@ -1145,7 +1149,11 @@ fn render_action_row(p: &ActionRowProps) -> AnyWidget {
 
     let body = Container::new()
         .width(p.width)
-        .decoration(BoxDecoration::new().color(bg).radius(BorderRadius::all(theme().radius_sm())))
+        .decoration(
+            BoxDecoration::new()
+                .color(bg)
+                .radius(BorderRadius::all(theme().corner(crate::design::look::Part::MenuRow))),
+        )
         .padding(theme().pad(8.0, 7.0))
         .child(row(rowkids));
 

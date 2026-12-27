@@ -13,8 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use pebbles_foundation::{Color, MainAxisAlignment, MainAxisSize, Offset};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow};
+use pebbles_foundation::{Color, MainAxisAlignment, MainAxisSize};
 
 use crate::theme::theme;
 use crate::widgets::{Container, GestureDetector, Positioned, center, gap_h, gap_w};
@@ -335,13 +334,7 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     let width = if ww > 40.0 { entry.width.min(ww - 40.0) } else { entry.width };
     let surface = Container::new()
         .width(width)
-        .decoration(
-            BoxDecoration::new()
-                .color(entry.background.unwrap_or(c.popover))
-                .border(Border::new(c.border, theme().border_width))
-                .radius(BorderRadius::all(theme().radius + 4.0))
-                .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 90), Offset::new(0.0, 18.0), 40.0, -8.0)),
-        )
+        .decoration(theme().surface(crate::design::look::Part::Dialog, entry.background.unwrap_or(c.popover)))
         .child(entry.content);
     // Consume taps on the surface so they don't fall through to the dismiss scrim
     // behind it (a tap OUTSIDE the surface still reaches the scrim and dismisses).

@@ -130,14 +130,7 @@ impl IntoWidget for Card {
         // Radius + border + lift all follow the design language (Default = flat &
         // square, Tailwind = subtle lift, Material = rounded & elevated).
         let th = theme();
-        let mut base = style()
-            .background(c.card)
-            .border(Border::new(c.border, th.border_width))
-            .radius_all(th.radius)
-            .padding(self.padding);
-        if let Some(sh) = th.elevation_shadow(th.elevation) {
-            base = base.shadow(sh);
-        }
+        let base = style().surface(th.surface(crate::design::look::Part::Card, c.card)).padding(self.padding);
         styled(body, base.merge(self.style.take().unwrap_or_default()))
     }
 }
@@ -266,7 +259,7 @@ impl IntoWidget for Alert {
         let base = style()
             .background(c.card)
             .border(Border::new(c.border, th.border_width))
-            .radius_all(th.radius)
+            .radius_all(th.corner(crate::design::look::Part::Card))
             .padding(th.pad_all(14.0));
         let mut texts: Vec<AnyWidget> = vec![
             text(std::mem::take(&mut self.title)).size(14.0).semibold().color(c.foreground).into_widget(),
@@ -665,7 +658,7 @@ impl IntoWidget for Skeleton {
 
 fn render_skeleton(s: &Skeleton) -> AnyWidget {
     let c = theme().colors;
-    let radius = BorderRadius::all(theme().radius_md());
+    let radius = BorderRadius::all(theme().corner(crate::design::look::Part::Small));
     let base = Container::new()
         .decoration(BoxDecoration::new().color(c.muted).radius(radius))
         .width(s.width)

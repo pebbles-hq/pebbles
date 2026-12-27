@@ -3,8 +3,8 @@
 //! math that flips a menu above its trigger when there isn't room below — plus the
 //! public [`Popover`] component (arbitrary content under any trigger).
 
-use pebbles_foundation::{Color, EdgeInsets, Offset};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, PointerEvent};
+use pebbles_foundation::EdgeInsets;
+use pebbles_render::PointerEvent;
 
 use crate::overlay::{show_overlay_guarded, window_size};
 use crate::theme::theme;
@@ -18,13 +18,7 @@ pub(crate) fn popover_surface(width: f64, pad: f64, child: AnyWidget) -> AnyWidg
     let c = theme().colors;
     Container::new()
         .width(width)
-        .decoration(
-            BoxDecoration::new()
-                .color(c.popover)
-                .border(Border::new(c.border, 1.0))
-                .radius(BorderRadius::all(theme().radius))
-                .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 45), Offset::new(0.0, 8.0), 22.0, -4.0)),
-        )
+        .decoration(theme().surface(crate::design::look::Part::Menu, c.popover))
         .padding(EdgeInsets::all(pad))
         .child(child)
         .into_widget()
@@ -86,11 +80,7 @@ pub fn popover(content: impl IntoWidget, trigger: impl IntoWidget) -> Popover {
 /// overrides onto it.
 fn popover_base() -> crate::style::Style {
     let c = theme().colors;
-    crate::style::style()
-        .background(c.popover)
-        .border(Border::new(c.border, 1.0))
-        .radius_all(theme().radius)
-        .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 45), Offset::new(0.0, 8.0), 22.0, -4.0))
+    crate::style::style().surface(theme().surface(crate::design::look::Part::Menu, c.popover))
 }
 
 impl Popover {

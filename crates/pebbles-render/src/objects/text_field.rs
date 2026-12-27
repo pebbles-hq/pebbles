@@ -43,6 +43,15 @@ pub struct TextFieldStyle {
     pub caret_color: Color,
     /// Fill behind the selected range.
     pub selection_color: Color,
+    /// A font family (a list, first found wins); `None` = the default.
+    pub font_family: Option<String>,
+    pub italic: bool,
+    /// Extra advance per letter, and per space (logical px).
+    pub letter_spacing: f32,
+    pub word_spacing: f32,
+    /// The caret's width and the radius of its corners.
+    pub caret_width: f64,
+    pub caret_radius: f64,
 }
 
 impl Default for TextFieldStyle {
@@ -55,6 +64,12 @@ impl Default for TextFieldStyle {
             placeholder_color: pebbles_foundation::palette::zinc::S400,
             caret_color: pebbles_foundation::palette::BLACK,
             selection_color: Color::from_rgba8(59, 130, 246, 70),
+            font_family: None,
+            italic: false,
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+            caret_width: 1.5,
+            caret_radius: 0.0,
         }
     }
 }
@@ -117,6 +132,23 @@ impl RenderTextField {
         }
     }
 
+    /// The caret line at `bb` (field space), 1 px inside the line box.
+    fn paint_caret(&self, cx: &mut PaintCx<'_>, offset: Offset, bb: Rect) {
+        let rect = Rect::new(
+            offset.x + bb.x0,
+            offset.y + bb.y0 + 1.0,
+            offset.x + bb.x0 + self.style.caret_width.max(0.0),
+            offset.y + bb.y1 - 1.0,
+        );
+        let color = self.style.caret_color;
+        if self.style.caret_radius > 0.0 {
+            let rounded = rect.to_rounded_rect(self.style.caret_radius);
+            cx.scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &rounded);
+        } else {
+            cx.scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, &rect);
+        }
+    }
+
     /// Hash of every style input that affects shaping (shared by both paths).
     fn style_hash(&self) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -124,6 +156,10 @@ impl RenderTextField {
         self.style.font_size.to_bits().hash(&mut h);
         self.style.weight.to_bits().hash(&mut h);
         self.style.line_height.to_bits().hash(&mut h);
+        self.style.font_family.hash(&mut h);
+        self.style.italic.hash(&mut h);
+        self.style.letter_spacing.to_bits().hash(&mut h);
+        self.style.word_spacing.to_bits().hash(&mut h);
         for c in self.style.color.components {
             c.to_bits().hash(&mut h);
         }
@@ -336,13 +372,7 @@ impl RenderObject for RenderTextField {
         if self.focused && self.caret_visible {
             let f = if has_text || composing { composed.caret } else { 0 };
             let bb = layout.caret_rect(f, Affinity::Downstream, 1.5);
-            let rect = Rect::new(
-                offset.x + bb.x0,
-                offset.y + bb.y0 + 1.0,
-                offset.x + bb.x0 + 1.5,
-                offset.y + bb.y1 - 1.0,
-            );
-            cx.scene.fill(Fill::NonZero, Affine::IDENTITY, self.style.caret_color, None, &rect);
+            self.paint_caret(cx, offset, bb);
         }
     }
 
@@ -628,13 +658,7 @@ impl RenderTextField {
         // composing) — same 1px inset as the single path.
         if self.focused && self.caret_visible {
             let bb = table.caret_rect(caret_byte, 1.5);
-            let rect = Rect::new(
-                offset.x + bb.x0,
-                offset.y + bb.y0 + 1.0,
-                offset.x + bb.x0 + 1.5,
-                offset.y + bb.y1 - 1.0,
-            );
-            cx.scene.fill(Fill::NonZero, Affine::IDENTITY, self.style.caret_color, None, &rect);
+            self.paint_caret(cx, offset, bb);
         }
     }
 }
