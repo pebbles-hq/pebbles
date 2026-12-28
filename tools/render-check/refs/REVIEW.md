@@ -330,7 +330,7 @@ Every `examples/gallery` page, headless (800×1000, bundled fonts, settled): Def
 | [ ] | `gallery/stepper_material` | 800×1000 | 27049 | <img src="wgpu/linux-lavapipe/gallery__stepper_material.png" width="240"> |
 | [ ] | `gallery/stepper_tailwind` | 800×1000 | 24680 | <img src="wgpu/linux-lavapipe/gallery__stepper_tailwind.png" width="240"> |
 | [ ] | `gallery/stream_builder` | 800×1000 | 17378 | <img src="wgpu/linux-lavapipe/gallery__stream_builder.png" width="240"> |
-| [ ] | `gallery/styling` | 800×1000 | 124818 | <img src="wgpu/linux-lavapipe/gallery__styling.png" width="240"> |
+| [ ] | `gallery/styling` | 800×1000 | 125108 | <img src="wgpu/linux-lavapipe/gallery__styling.png" width="240"> |
 | [ ] | `gallery/table_layout` | 800×1000 | 17764 | <img src="wgpu/linux-lavapipe/gallery__table_layout.png" width="240"> |
 | [ ] | `gallery/tabs` | 800×1000 | 45878 | <img src="wgpu/linux-lavapipe/gallery__tabs.png" width="240"> |
 | [ ] | `gallery/tabs_dark` | 800×1000 | 48381 | <img src="wgpu/linux-lavapipe/gallery__tabs_dark.png" width="240"> |
