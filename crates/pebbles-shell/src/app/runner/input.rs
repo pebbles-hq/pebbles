@@ -437,7 +437,7 @@ mod tests {
 
     use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
 
-    use super::{command_for, editor_chord_intent, shortcut_key_for};
+    use super::{command_for, editor_chord_intent, pressed_here, shortcut_key_for};
 
     const NO_PHYSICAL: PhysicalKey = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
 
