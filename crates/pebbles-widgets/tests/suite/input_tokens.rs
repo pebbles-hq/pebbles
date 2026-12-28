@@ -5,7 +5,9 @@ use pebbles_core::IntoWidget;
 use pebbles_foundation::{Alignment, Offset, palette};
 use pebbles_render::RenderDecoratedBox;
 use pebbles_testing::Harness;
-use pebbles_widgets::{ButtonVariant, Theme, align, button, select, set_theme, text_field};
+use pebbles_widgets::{
+    ButtonVariant, Theme, align, button, combobox, multi_select, select, set_theme, text_field,
+};
 
 fn decorated(h: &Harness) -> Vec<pebbles_render::BoxDecoration> {
     h.find_all::<RenderDecoratedBox>()
@@ -79,6 +81,27 @@ fn hovering_a_select_moves_its_border_toward_the_text_colour() {
     h.hover(Offset::new(60.0, 14.0));
     let hot = border(&mut h);
     assert_ne!(rest, hot, "hover changes the select's border");
+}
+
+/// The searchable pickers answer to the pointer as the select does, and are at rest again when it leaves.
+#[test]
+fn hovering_a_searchable_picker_moves_its_border_toward_the_text_colour() {
+    set_theme(Theme::dark());
+    for many in [false, true] {
+        let mut h = Harness::new().window(300.0, 200.0);
+        let picker =
+            if many { multi_select(["a", "b"]).into_widget() } else { combobox(["a", "b"]).into_widget() };
+        h.mount_widget(align(Alignment::TOP_LEFT, picker));
+        let border = |h: &mut Harness| {
+            h.draw();
+            decorated(h).into_iter().find_map(|d| d.border.map(|b| b.top.color)).expect("border")
+        };
+        let rest = border(&mut h);
+        h.hover(Offset::new(60.0, 14.0));
+        assert_ne!(rest, border(&mut h), "hover changes the border (many: {many})");
+        h.hover(Offset::new(60.0, 180.0));
+        assert_eq!(rest, border(&mut h), "at rest again (many: {many})");
+    }
 }
 
 #[test]
