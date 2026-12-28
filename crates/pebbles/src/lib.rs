@@ -196,6 +196,13 @@ pub mod prelude {
         system_ui_overlay_style,
     };
 
+    // a widget that follows another one (Flutter's CompositedTransformTarget / Follower)
+    pub use pebbles_render::LayerLink;
+    pub use pebbles_widgets::{
+        CompositedTransformFollower, CompositedTransformTarget, composited_transform_follower,
+        composited_transform_target,
+    };
+
     // layout (the long-tail Flutter layout widgets)
     pub use pebbles_widgets::{
         Baseline, CustomMultiChildLayout, CustomSingleChildLayout, Flow, FractionalTranslation,

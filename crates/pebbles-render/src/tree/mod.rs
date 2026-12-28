@@ -20,6 +20,7 @@ use smallvec::SmallVec;
 
 use crate::constraints::BoxConstraints;
 use crate::object::{HitBehavior, RenderObject, SemanticsFlag};
+use crate::objects::{RenderLinkFollower, RenderLinkTarget};
 use crate::text::TextEnv;
 
 new_key_type! {
@@ -155,6 +156,8 @@ pub struct RenderTree {
     /// since the last layout: marked dirty at the next `layout()`, so `scroll_to` applies
     /// even when nothing else changed (Flutter's `jumpTo` marks the viewport for layout).
     pub(crate) scroll_wake: std::rc::Rc<std::cell::RefCell<Vec<RenderId>>>,
+    /// The followers of a [`LayerLink`](crate::LayerLink) laid out so far, placed beside their targets at the end of `layout()`.
+    followers: Vec<RenderId>,
 }
 
 impl RenderTree {
@@ -596,6 +599,22 @@ impl RenderTree {
     /// `FittedBox` scale, a `Transform`…) — the same mapping [`hit_test`](Self::hit_test)
     /// inverts, so a rect published from here agrees with where the pointer lands.
     pub fn absolute_rect(&self, id: RenderId) -> Rect {
+        let frame = self.frame_of(id);
+        let size = self.nodes[id].size;
+        let corners = [(0.0, 0.0), (size.width, 0.0), (0.0, size.height), (size.width, size.height)]
+            .map(|(x, y)| frame * kurbo::Point::new(x, y));
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in corners {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        Rect::new(x0, y0, x1, y1)
+    }
+
+    /// A node's local space in the window's, every transform on the way applied.
+    fn frame_of(&self, id: RenderId) -> Affine {
         let mut chain = Vec::new();
         let mut cur = Some(id);
         while let Some(c) = cur {
@@ -611,17 +630,7 @@ impl RenderTree {
             }
             frame *= local;
         }
-        let size = self.nodes[id].size;
-        let corners = [(0.0, 0.0), (size.width, 0.0), (0.0, size.height), (size.width, size.height)]
-            .map(|(x, y)| frame * kurbo::Point::new(x, y));
-        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-        for p in corners {
-            x0 = x0.min(p.x);
-            y0 = y0.min(p.y);
-            x1 = x1.max(p.x);
-            y1 = y1.max(p.y);
-        }
-        Rect::new(x0, y0, x1, y1)
+        frame
     }
 
     /// Mark `id` (and, transitively, the path to the root) as needing layout.
@@ -727,6 +736,8 @@ impl RenderTree {
             self.mark_needs_layout(id);
         }
         if !self.nodes[root].needs_layout && self.last_constraints == Some(root_constraints) {
+            // A scroll moves targets without a layout.
+            self.place_followers();
             return;
         }
         self.nodes[root].layer_valid.set(false);
@@ -742,34 +753,117 @@ impl RenderTree {
         node.needs_layout = false;
         self.last_constraints = Some(root_constraints);
         self.recompute_paint_rects(root);
+        self.place_followers();
+    }
+
+    /// Put every follower beside the target of its link.
+    fn place_followers(&mut self) {
+        if self.followers.is_empty() {
+            return;
+        }
+        let mut followers = std::mem::take(&mut self.followers);
+        followers.retain(|id| self.nodes.contains_key(*id));
+        // A follower can hold the target of another one: again until none moves, which takes one round per follower at most.
+        for _ in 0..followers.len() {
+            let mut moved = false;
+            for &id in &followers {
+                moved |= self.place_follower(id);
+            }
+            if !moved {
+                break;
+            }
+        }
+        self.followers = followers;
+    }
+
+    /// Put the follower `id` beside its target; whether that moved it.
+    fn place_follower(&mut self, id: RenderId) -> bool {
+        let node = &self.nodes[id];
+        let Some(follower) = node.object.as_deref().and_then(|o| o.downcast_ref::<RenderLinkFollower>())
+        else {
+            return false;
+        };
+        // The target may be gone, may have another link by now, or lie inside the follower itself.
+        let target = follower.link.target().filter(|t| {
+            let same = |o: &dyn RenderObject| {
+                o.downcast_ref::<RenderLinkTarget>().is_some_and(|t| t.link == follower.link)
+            };
+            self.nodes.get(*t).and_then(|n| n.object.as_deref()).is_some_and(same) && !self.is_within(*t, id)
+        });
+        let placed = target.and_then(|t| {
+            let at = Affine::translate((node.offset.x, node.offset.y))
+                * node.layout_transform.unwrap_or(Affine::IDENTITY);
+            let parent = match node.parent {
+                Some(p) => (self.frame_of(p), self.nodes[p].size),
+                None => (Affine::IDENTITY, node.size),
+            };
+            follower.place((self.frame_of(t), self.nodes[t].size), parent, at, node.size)
+        });
+        let near =
+            |a: Affine, b: Affine| a.as_coeffs().iter().zip(b.as_coeffs()).all(|(x, y)| (x - y).abs() < 1e-6);
+        let same = match (follower.placed, placed) {
+            (Some(a), Some(b)) => near(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if same {
+            return false;
+        }
+        if let Some(f) = self.object_mut(id).downcast_mut::<RenderLinkFollower>() {
+            f.placed = placed;
+        }
+        self.mark_needs_paint(id);
+        // What the nodes around it may paint reaches to its new place.
+        let mut up = self.nodes[id].parent;
+        while let Some(p) = up {
+            self.nodes[p].paint_rect = self.reach_of(p);
+            up = self.nodes[p].parent;
+        }
+        true
+    }
+
+    /// Whether `id` is `ancestor` or lies in its subtree.
+    fn is_within(&self, id: RenderId, ancestor: RenderId) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if c == ancestor {
+                return true;
+            }
+            cur = self.nodes[c].parent;
+        }
+        false
     }
 
     /// Recompute every node's subtree paint rect (bottom-up) after a layout pass:
     /// own `paint_bounds` ∪ each child's paint rect at its offset (transform-aware),
     /// capped at clipping nodes. O(n), but only runs when layout actually ran.
     fn recompute_paint_rects(&mut self, id: RenderId) -> Rect {
-        let children = self.nodes[id].children.clone();
-        let (mut acc, clips) = {
-            let node = &self.nodes[id];
-            match node.object.as_deref() {
-                Some(o) => (o.paint_bounds(node.size), o.clips_children()),
-                None => (Rect::from_origin_size((0.0, 0.0), node.size), false),
-            }
+        for child in self.nodes[id].children.clone() {
+            self.recompute_paint_rects(child);
+        }
+        let reach = self.reach_of(id);
+        self.nodes[id].paint_rect = reach;
+        reach
+    }
+
+    /// What `id` and its subtree may paint, from the paint rects of its children.
+    fn reach_of(&self, id: RenderId) -> Rect {
+        let node = &self.nodes[id];
+        let (mut acc, clips) = match node.object.as_deref() {
+            Some(o) => (o.paint_bounds(node.size), o.clips_children()),
+            None => (Rect::from_origin_size((0.0, 0.0), node.size), false),
         };
-        for child in children {
-            let r = self.recompute_paint_rects(child);
-            if clips {
-                continue; // children paint inside this node's own bounds anyway
-            }
+        if clips {
+            return acc; // children paint inside this node's own bounds anyway
+        }
+        for &child in &node.children {
             let cnode = &self.nodes[child];
             let r = match node_transform(cnode) {
-                Some(t) => t.transform_rect_bbox(r),
-                None => r,
+                Some(t) => t.transform_rect_bbox(cnode.paint_rect),
+                None => cnode.paint_rect,
             };
             let off = cnode.offset;
             acc = acc.union(Rect::new(r.x0 + off.x, r.y0 + off.y, r.x1 + off.x, r.y1 + off.y));
         }
-        self.nodes[id].paint_rect = acc;
         acc
     }
 

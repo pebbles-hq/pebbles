@@ -14,6 +14,7 @@ mod fractional;
 mod icon;
 mod intrinsic;
 mod layout_extra;
+mod link;
 mod list;
 mod measure;
 mod overflow;
@@ -54,6 +55,7 @@ pub use layout_extra::{
     RenderBaseline, RenderCustomMultiChild, RenderCustomSingleChild, RenderFlow, RenderFractionalTranslation,
     RenderOffstage, RenderRotatedBox, RenderSizedOverflowBox, RenderTable, SizeFn, TableColumnWidth,
 };
+pub use link::{LayerLink, RenderLinkFollower, RenderLinkTarget};
 pub use list::RenderList;
 pub use measure::{RenderMeasureProbe, RenderPositionProbe};
 pub use overflow::{RenderLimitedBox, RenderOverflowBox};
