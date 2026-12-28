@@ -37,11 +37,17 @@ fn trigger_box(
     user: Option<crate::style::Style>,
     d: &InputDecoration,
     focused: bool,
+    hovered: Signal<bool>,
 ) -> AnyWidget {
     let c = theme().colors;
+    let over = hovered.get();
     let fg = if filled { c.foreground } else { c.muted_foreground };
-    let states = input_states(false, focused, d.error_text.is_some(), false);
-    let line = if d.error_text.is_some() { c.destructive } else { c.input };
+    let states = input_states(over, focused, d.error_text.is_some(), false);
+    let line = if d.error_text.is_some() {
+        c.destructive
+    } else {
+        crate::design::theme::hover_border(over, c.input, c.foreground)
+    };
     let side = BorderSide::new(line, theme().border_width);
     let deco = crate::style::style()
         .background(c.input_background)
@@ -67,7 +73,13 @@ fn trigger_box(
     let own = InputDecoration::icon_color(&d.suffix_icon_color, states, c.muted_foreground);
     kids.push(icon(trail).size(16.0).color(own).into_widget());
     let shell = d.boxed(deco, None, side, side.width, states);
-    d.around(row(kids).into_widget(), shell, theme().pad(12.0, 0.0), theme().control_height, Some(width))
+    let body =
+        d.around(row(kids).into_widget(), shell, theme().pad(12.0, 0.0), theme().control_height, Some(width));
+    // Its line answers to the pointer, as a field's and a select's do.
+    GestureDetector::new(body)
+        .cursor(crate::design::theme::action_cursor())
+        .on_hover_enter(move || hovered.set(true))
+        .on_hover_exit(move || hovered.set(false))
         .into_widget()
 }
 
@@ -305,11 +317,19 @@ fn render_combobox(p: &ComboProps) -> AnyWidget {
     let has_value = selected.get().is_some();
     let name = label.clone();
     let node = create_focus();
+    let hovered = create_signal(false);
     // The trigger's window rect, reported each paint so keyboard-open can anchor the
     // menu with no pointer event (see the position_probe below).
     let trigger_rect = create_signal_with(|| Rc::new(Cell::new(None::<(f64, f64, f64, f64)>))).peek();
-    let mut trigger =
-        trigger_box(label, has_value, width, p.style.clone(), &p.decoration, node.is_focus_visible());
+    let mut trigger = trigger_box(
+        label,
+        has_value,
+        width,
+        p.style.clone(),
+        &p.decoration,
+        node.is_focus_visible(),
+        hovered,
+    );
     // Focus ring when the trigger holds keyboard focus, unless its decoration has a line for it.
     if node.is_focus_visible() && p.decoration.focused_border.is_none() {
         trigger = Container::new()
@@ -514,6 +534,7 @@ fn render_multi(p: &MultiProps) -> AnyWidget {
     // Captured at render time so the on-tap anchor matches the (control-height) trigger.
     let trigger_h = theme().control_height;
     let selected: Signal<Vec<usize>> = create_signal(p.initial.clone());
+    let hovered = create_signal(false);
     let options = Rc::new(p.options.clone());
     let on_changed = p.on_changed.clone();
     let search_ph = p.search_placeholder.clone();
@@ -528,7 +549,7 @@ fn render_multi(p: &MultiProps) -> AnyWidget {
     } else {
         format!("{} selected", sel.len())
     };
-    let trigger = trigger_box(label, !sel.is_empty(), width, p.style.clone(), &p.decoration, false);
+    let trigger = trigger_box(label, !sel.is_empty(), width, p.style.clone(), &p.decoration, false, hovered);
 
     // Its height as laid out: a decoration may give it another than the theme's.
     let height = create_signal_with(|| Rc::new(Cell::new(trigger_h))).peek();
