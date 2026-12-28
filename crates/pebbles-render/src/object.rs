@@ -96,6 +96,12 @@ pub trait RenderObject: Any {
         None
     }
 
+    /// Set by an object that shows its subtree zoomed: how many device pixels a unit has in it. Borders in there are whole device
+    /// pixels wide and never thinner than one, as under a browser's zoom.
+    fn line_scale(&self) -> Option<f64> {
+        None
+    }
+
     /// A perspective paint/hit-test transform of the subtree (09 §10.7, L66), in local space
     /// (resolved around the transform origin). When set it replaces [`transform`](Self::transform):
     /// the tree paints the subtree through a projected layer and hit-tests through the inverse.

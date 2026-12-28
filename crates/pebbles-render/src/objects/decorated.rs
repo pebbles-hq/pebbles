@@ -351,6 +351,7 @@ fn line_of(o: Outline) -> BezPath {
 /// The decoration's `outline`, its distance away from the box.
 fn ring_around(cx: &mut PaintCx<'_>, path: Outline, d: &BoxDecoration) {
     let Some(side) = d.outline.filter(|o| o.drawn() > 0.0) else { return };
+    let side = cx.line_scale().map_or(side, |k| side.zoomed(k));
     let (from, w) = (d.outline_offset, side.width);
     // Far inside a small box there is no room for it.
     let hole = match deflate(path, -from) {
@@ -502,7 +503,15 @@ fn paint_image(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoratio
 
 /// Stroke a decoration's border (uniform strokes the outline; per-side strokes insets).
 fn border_surface(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoration) {
-    let Some(border) = d.border else { return };
+    let Some(mut border) = d.border else { return };
+    if let Some(k) = cx.line_scale() {
+        border = Border::only(
+            border.top.zoomed(k),
+            border.right.zoomed(k),
+            border.bottom.zoomed(k),
+            border.left.zoomed(k),
+        );
+    }
     let Some(gradient) = &d.border_gradient else {
         border_lines(cx, rect, path, border);
         return;
@@ -934,6 +943,14 @@ fn paint_side(
         return;
     }
     let across = p0.1 == p1.1;
+    if side.style == BorderStyle::Solid && cx.line_scale().is_some() {
+        // A filled box keeps to the pixels wherever the zoom puts it.
+        let h = side.width / 2.0;
+        let (x, y) = if across { (0.0, h) } else { (h, 0.0) };
+        let line = Rect::new(p0.0 - x, p0.1 - y, p1.0 + x, p1.1 + y);
+        cx.scene.fill(Fill::NonZero, Affine::IDENTITY, side.color, None, &line);
+        return;
+    }
     let mut draw = |stroke: &Stroke, off: f64, from: f64, to: f64| {
         let (a, b) = if across {
             ((p0.0 + from, p0.1 + off), (p1.0 - to, p1.1 + off))
@@ -1096,6 +1113,60 @@ mod tests {
         let mut scene = Scene::new();
         tree.paint(&mut text, &mut scene);
         scene.ops().to_vec()
+    }
+
+    /// The lines under a zoom: `(width of a stroke, or thickness of a filled line)` in device pixels.
+    fn zoomed_lines(border: Border, scale: f64) -> Vec<f64> {
+        let mut tree = RenderTree::new();
+        let mut zoom = crate::objects::RenderTransform::new(Affine::scale(scale), Alignment::TOP_LEFT);
+        zoom.line_scale = Some(scale);
+        let (root, child) = (
+            tree.insert(Box::new(zoom)),
+            tree.insert(Box::new(RenderDecoratedBox::new(BoxDecoration::new().border(border)))),
+        );
+        tree.set_children(root, vec![child]);
+        tree.root = Some(root);
+        let mut text = TextEnv::new();
+        tree.layout(&mut text, BoxConstraints::tight(Size::new(100.0, 50.0)));
+        let mut scene = Scene::new();
+        tree.paint(&mut text, &mut scene);
+        fn walk(ops: &[Op], out: &mut Vec<f64>) {
+            for op in ops {
+                match op {
+                    Op::Fragment { ops, .. } => walk(ops, out),
+                    Op::Stroke { style, .. } => out.push(style.width),
+                    Op::Fill { shape: Geometry::Rect(r), .. } => out.push(r.width().min(r.height())),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(scene.ops(), &mut out);
+        out.iter().map(|w| w * scale).collect()
+    }
+
+    #[test]
+    fn a_border_is_whole_pixels_wide_under_a_zoom_and_never_less_than_one() {
+        let line = |w: f64| BorderSide::new(Color::BLACK, w);
+        let near = |got: Vec<f64>, want: &[f64]| {
+            assert!(
+                got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9),
+                "{got:?} {want:?}"
+            );
+        };
+        for scale in [0.1, 0.33, 0.5, 0.67, 0.9, 1.0, 1.25, 1.9] {
+            near(zoomed_lines(Border::all(line(1.0)), scale), &[1.0]);
+            near(
+                zoomed_lines(Border::only(line(1.0), BorderSide::NONE, line(1.0), BorderSide::NONE), scale),
+                &[1.0, 1.0],
+            );
+        }
+        near(zoomed_lines(Border::all(line(3.0)), 0.5), &[1.0]);
+        near(zoomed_lines(Border::all(line(4.0)), 0.7), &[2.0]);
+        near(zoomed_lines(Border::all(line(1.0)), 2.0), &[2.0]);
+        near(zoomed_lines(Border::all(BorderSide::NONE), 0.5), &[]);
+        // Two lines and a gap need three pixels.
+        near(zoomed_lines(Border::all(line(3.0).style(BorderStyle::Double)), 0.5), &[1.0]);
     }
 
     fn decoration(shape: BoxShape) -> BoxDecoration {
