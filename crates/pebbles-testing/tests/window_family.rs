@@ -8,13 +8,13 @@ use pebbles_core::widget::AnyWidget;
 use pebbles_core::{
     IntoWidget, Port, Signal, channel, component, component_props, create_root_signal, ports,
 };
-use pebbles_foundation::{CrossAxisAlignment, MainAxisSize, Offset, Rect, Size};
+use pebbles_foundation::{CrossAxisAlignment, EdgeInsets, MainAxisSize, Offset, Rect, Size};
 use pebbles_testing::{Harness, TestWindows};
 use pebbles_widgets::window::{
     self as w, Blocks, MAIN_WINDOW, Placement, WindowBounds, WindowButtons, WindowKind, answer, blocked_by,
     owned_windows, place_window, this_window, window, window_bounds,
 };
-use pebbles_widgets::{MonitorInfo, button, column, sized_box, spacer, text};
+use pebbles_widgets::{MonitorInfo, button, column, container, row, sized_box, spacer, text, text_field};
 
 /// The main window at 100, 100, 800 x 600 large, on a screen of 1920 x 1080.
 fn desktop() -> TestWindows {
@@ -182,6 +182,39 @@ fn a_window_is_as_large_as_its_content_and_grows_with_it_up_to_its_size() {
         windows.pump();
         assert_eq!(windows.get(id).unwrap().size, (120, height), "{lines} lines");
     }
+    windows.quit();
+}
+
+/// A text field takes any width it is given, so it has to say how wide it is by itself, or a small form is as wide as the window may be.
+#[test]
+fn a_form_in_a_window_that_fits_its_content_is_as_wide_as_the_form() {
+    let mut windows = desktop();
+    struct Field(fn() -> AnyWidget);
+    fn form(field: &Field) -> impl IntoWidget + use<> {
+        container().padding(EdgeInsets::all(16.0)).child(
+            column(vec![
+                text("Delete Ada?").into_widget(),
+                (field.0)(),
+                row(vec![button("Keep it").into_widget(), button("Delete").into_widget()]).into_widget(),
+            ])
+            .cross_axis_alignment(CrossAxisAlignment::Stretch)
+            .main_axis_size(MainAxisSize::Min),
+        )
+    }
+    let mut width = |field: fn() -> AnyWidget| {
+        let id = window(component_props(form, Field(field))).size(1200, 800).fit_content().open();
+        windows.pump();
+        let size = windows.get(id).unwrap().size;
+        w::close_window(id);
+        windows.pump();
+        size.0
+    };
+    let empty = width(|| text_field().label("Why?").into_widget());
+    assert!((170..260).contains(&empty), "about twenty characters and the padding: {empty}");
+    let hint = width(|| {
+        text_field().placeholder("A placeholder that needs more room than twenty characters").into_widget()
+    });
+    assert!((300..500).contains(&hint) && hint > empty, "as wide as its placeholder: {hint}");
     windows.quit();
 }
 

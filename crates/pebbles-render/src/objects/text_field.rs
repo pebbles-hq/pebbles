@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use kurbo::{Affine, Rect};
-use pebbles_foundation::{Color, Offset, Size};
+use pebbles_foundation::{Axis, Color, Offset, Size};
 use peniko::Fill;
 
 use crate::constraints::BoxConstraints;
@@ -16,7 +16,7 @@ use crate::object::RenderObject;
 use crate::text::layout::LayoutParams;
 use crate::text::style::TextStyleSpec;
 use crate::text::{Affinity, TextLayout, TextRequest};
-use crate::tree::{LayoutCx, PaintCx};
+use crate::tree::{IntrinsicCx, LayoutCx, PaintCx};
 
 /// Line count above which a fresh table is built LAZILY (P5.2): heights start
 /// as estimates and a line shapes on first visibility/need. At or below it,
@@ -325,6 +325,40 @@ impl RenderObject for RenderTextField {
         }
         self.cached = Some(layout);
         constraints.constrain(Size::new(width, height))
+    }
+
+    /// Its max-content width (what a window that fits its content asks): the text or placeholder, and at least room for some twenty
+    /// characters, as a browser gives an input. Otherwise unanswered: a field takes the width it is given.
+    fn intrinsic(&self, cx: &mut IntrinsicCx<'_>, axis: Axis, _cross_extent: f64) -> Option<f64> {
+        if !cx.max_content {
+            return None;
+        }
+        if axis == Axis::Vertical {
+            return (!self.multiline)
+                .then_some(f64::from(self.style.font_size) * f64::from(self.style.line_height));
+        }
+        let composed = self.composed();
+        let spec = TextStyleSpec::for_field(&self.style);
+        let params = LayoutParams {
+            width: None,
+            wrap: false,
+            align: None,
+            max_lines: None,
+            ellipsis: false,
+            strut: None,
+            min_width: None,
+        };
+        // A long document doesn't ask for its longest line.
+        let long = self.multiline && !self.text.is_empty();
+        let own = if long {
+            0.0
+        } else {
+            let req = TextRequest { text: &composed.text, style: &spec, spans: &[], params };
+            let key = cx.text.text_key(&req);
+            f64::from(cx.text.layout_text(&req, key).width()) + self.style.caret_width
+        };
+        let room = if self.hug { 0.0 } else { 10.0 * f64::from(self.style.font_size) };
+        Some(own.max(room))
     }
 
     fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
