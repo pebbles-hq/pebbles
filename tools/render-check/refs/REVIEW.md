@@ -338,7 +338,7 @@ Every `examples/gallery` page, headless (800×1000, bundled fonts, settled): Def
 | [ ] | `gallery/tabs_rtl` | 800×1000 | 45407 | <img src="wgpu/linux-lavapipe/gallery__tabs_rtl.png" width="240"> |
 | [ ] | `gallery/tabs_tailwind` | 800×1000 | 48030 | <img src="wgpu/linux-lavapipe/gallery__tabs_tailwind.png" width="240"> |
 | [ ] | `gallery/text_fields` | 800×1000 | 50838 | <img src="wgpu/linux-lavapipe/gallery__text_fields.png" width="240"> |
-| [ ] | `gallery/text_fields_dark` | 800×1000 | 53362 | <img src="wgpu/linux-lavapipe/gallery__text_fields_dark.png" width="240"> |
+| [ ] | `gallery/text_fields_dark` | 800×1000 | 50269 | <img src="wgpu/linux-lavapipe/gallery__text_fields_dark.png" width="240"> |
 | [ ] | `gallery/text_fields_material` | 800×1000 | 55692 | <img src="wgpu/linux-lavapipe/gallery__text_fields_material.png" width="240"> |
 | [ ] | `gallery/text_fields_rtl` | 800×1000 | 47463 | <img src="wgpu/linux-lavapipe/gallery__text_fields_rtl.png" width="240"> |
 | [ ] | `gallery/text_fields_tailwind` | 800×1000 | 50900 | <img src="wgpu/linux-lavapipe/gallery__text_fields_tailwind.png" width="240"> |

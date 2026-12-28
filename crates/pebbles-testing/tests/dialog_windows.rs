@@ -63,9 +63,12 @@ fn enter_gives_the_answer_that_is_meant_and_escape_none() {
     assert!(w.windows.is_empty() && blocked_by(MAIN_WINDOW).is_none());
     save(&log);
     press(&mut w, &["Escape"]);
-    // Cancel, Don't save, Save: from Save on to the first, and the second.
+    // On to "Don't save", which stands where the system has it: Cancel, Don't save, Save here, and right after Save on Windows and (round
+    // the end) on macOS.
     save(&log);
-    press(&mut w, &["Tab", "Tab", "Enter"]);
+    let to_it: &[&str] =
+        if cfg!(any(windows, target_os = "macos")) { &["Tab", "Enter"] } else { &["Tab", "Tab", "Enter"] };
+    press(&mut w, to_it);
     // The close button of the window.
     save(&log);
     w.pump();
