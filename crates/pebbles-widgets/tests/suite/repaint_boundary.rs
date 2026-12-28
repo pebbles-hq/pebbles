@@ -5,12 +5,15 @@
 //! The staleness oracle: after every frame the scene must equal (op for op, fragments
 //! compared by content) the scene painted with every layer invalidated and re-recorded.
 
-use pebbles_core::{AnyWidget, IntoWidget, Signal, Ui, animation, component, create_signal};
+use pebbles_core::{
+    AnyWidget, IntoWidget, Signal, Ui, animation, component, create_root_signal, create_signal,
+};
 use pebbles_foundation::{Color, Offset, Size, palette};
 use pebbles_render::paint::display_list::Op;
-use pebbles_render::{RenderBoundary, RenderId, Scene, TextEnv};
+use pebbles_render::{Border, BoxDecoration, RenderBoundary, RenderId, Scene, TextEnv};
 use pebbles_widgets::{
-    OverlayHost, SizedBox, View, colored_box, column, pressable, repaint_boundary, text, text_field,
+    OverlayHost, SizedBox, Transform, View, colored_box, column, container, pressable, repaint_boundary,
+    text, text_field,
 };
 
 const WIN: Size = Size::new(400.0, 300.0);
@@ -212,4 +215,28 @@ fn focus_and_caret_blink_invalidate_the_field_only() {
     assert_eq!(boundary_layers(&ui), card_layer, "the card kept its fragment through the blur");
     assert_ne!(format!("{:?}", shown.ops()), format!("{:?}", blurred.ops()), "blur changed the paint");
     let _f3 = assert_not_stale(&mut ui, &mut env, &blurred, "blur");
+}
+
+thread_local! { static ZOOM: Signal<f64> = create_root_signal(1.0); }
+
+fn zoomed_card() -> AnyWidget {
+    let line = Border::new(Color::from_rgb8(200, 200, 200), 1.0);
+    let card = container().width(100.0).height(40.0).decoration(BoxDecoration::new().border(line));
+    Transform::zoom(ZOOM.with(|z| z.get()), repaint_boundary(repaint_boundary(card))).into_widget()
+}
+
+/// The lines under a zoom are drawn for that zoom: layers kept from another one hold lines of another width.
+#[test]
+fn a_zoom_draws_the_lines_of_kept_layers_again() {
+    let z = ZOOM.with(|z| *z);
+    let mut ui = Ui::new();
+    let mut env = TextEnv::new();
+    ui.mount_root(View::new(palette::WHITE, component(zoomed_card)).into_widget());
+    let mut last = frame(&mut ui, &mut env);
+    for zoom in [0.5, 0.25, 1.0] {
+        z.set(zoom);
+        let scene = frame(&mut ui, &mut env);
+        assert_ne!(format!("{:?}", last.ops()), format!("{:?}", scene.ops()));
+        last = assert_not_stale(&mut ui, &mut env, &scene, "zoom");
+    }
 }

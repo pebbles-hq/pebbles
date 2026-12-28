@@ -59,6 +59,10 @@ All notable changes to Pebbles are documented here. The format follows
 - A line round letters: `stroke` on `TextStyle`, `text`, `span` and `text_rich` with a `TextStroke` (width, colour, and
   `behind` for under the letters), as CSS `-webkit-text-stroke` and `paint-order`. The text's size does not change.
 
+### Added: `Transform::zoom`
+- Shows a widget zoomed as a browser's page zoom or a design tool does: borders and outlines are whole device pixels wide and never thinner
+  than one, in their full colour. `Transform::scale` stays as it is, like a CSS transform: a thin line fades with it.
+
 ### Added: windows that belong together
 - A secondary window can belong to another one: `window(content).owner(id)`. It stays over its owner, is minimised and closed with it, and has no
   taskbar entry of its own (`in_taskbar` to change that). `kind(WindowKind::Dialog)` and `kind(WindowKind::Tool)` say what it is.

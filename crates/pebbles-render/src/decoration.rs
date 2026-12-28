@@ -302,6 +302,17 @@ impl BorderSide {
     pub fn drawn(&self) -> f64 {
         if self.style == BorderStyle::None { 0.0 } else { self.width.max(0.0) }
     }
+    /// This side where a unit has `scale` device pixels: whole pixels wide, and one at least, as browsers draw it under a zoom.
+    pub(crate) fn zoomed(self, scale: f64) -> Self {
+        if self.drawn() <= 0.0 || !(scale.is_finite() && scale > 0.0) {
+            return self;
+        }
+        // 1.9999 is 2.
+        let pixels = (self.width * scale + 1e-6).floor().max(1.0);
+        let style =
+            if self.style == BorderStyle::Double && pixels < 3.0 { BorderStyle::Solid } else { self.style };
+        BorderSide { width: pixels / scale, style, ..self }
+    }
     /// How thick each of the two lines of a [`BorderStyle::Double`] side is; `None`: the side is one line.
     pub fn double_line(&self) -> Option<f64> {
         (self.style == BorderStyle::Double && self.width >= 3.0).then(|| (self.width / 3.0).round())

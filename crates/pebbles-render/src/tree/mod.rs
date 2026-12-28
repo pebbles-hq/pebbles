@@ -70,7 +70,7 @@ pub struct RenderNode {
     /// Repaint boundaries (Flutter `isRepaintBoundary`): the subtree's retained paint at
     /// the LOCAL origin, plus the local visible window it was recorded under. Re-appended
     /// (same `Arc`) while [`layer_valid`](Self::layer_valid) holds.
-    pub(crate) layer: std::cell::RefCell<Option<(crate::paint::Scene, Rect)>>,
+    pub(crate) layer: std::cell::RefCell<Option<(crate::paint::Scene, Rect, Option<f64>)>>,
     /// Whether [`layer`](Self::layer) still equals what painting this subtree would record.
     /// Cleared on every node of a dirty path (paint marks, layout marks, a layout pass that
     /// ran this node, mutable object access); set when a boundary records its layer.
@@ -703,7 +703,7 @@ impl RenderTree {
     /// The retained layer's op list address, if `id` is a recorded repaint boundary
     /// (tests / diagnostics: the same address frame to frame means the same fragment).
     pub fn layer_ptr(&self, id: RenderId) -> Option<usize> {
-        self.nodes.get(id)?.layer.borrow().as_ref().map(|(s, _)| s.ops().as_ptr() as usize)
+        self.nodes.get(id)?.layer.borrow().as_ref().map(|(s, ..)| s.ops().as_ptr() as usize)
     }
 
     /// Re-position a scroll viewport's (single, clipped) content child without a
@@ -904,6 +904,7 @@ impl RenderTree {
             relayout: &relayout,
             volatile: &volatile,
             origin: Offset::ZERO,
+            line_scale: None,
         };
         cx.paint_child(root, Offset::ZERO);
         relayout.into_inner()

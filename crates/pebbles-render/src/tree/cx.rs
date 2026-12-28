@@ -283,8 +283,16 @@ pub struct PaintCx<'a> {
     /// Window-space position of the current recording's origin: a retained layer records
     /// at its LOCAL origin, so paint offsets inside it are relative to this.
     pub(super) origin: Offset,
+    /// See [`line_scale`](Self::line_scale).
+    pub(super) line_scale: Option<f64>,
 }
 impl PaintCx<'_> {
+    /// Under a zoom ([`RenderObject::line_scale`]): how many device pixels a unit has here. Lines are then whole device pixels wide and
+    /// never thinner than one.
+    pub fn line_scale(&self) -> Option<f64> {
+        self.line_scale
+    }
+
     /// The size of the object currently painting (computed during layout).
     pub fn size(&self) -> Size {
         self.tree.nodes[self.current].size
@@ -359,6 +367,7 @@ impl PaintCx<'_> {
         if object.paint_is_volatile() {
             self.volatile.set(true);
         }
+        let line_scale = object.line_scale().or(self.line_scale);
         let local = node.paint_rect;
         if let Some(h) = object.projection(node.size) {
             // 09 §10.7 (L66): the subtree paints in local space into a projected layer.
@@ -377,6 +386,7 @@ impl PaintCx<'_> {
                 relayout: self.relayout,
                 volatile: self.volatile,
                 origin: self.origin,
+                line_scale,
             };
             object.paint(&mut sub, Offset::ZERO);
             self.scene.push_projected_layer(placed, local, None::<&Rect>);
@@ -396,7 +406,7 @@ impl PaintCx<'_> {
                 }
                 crate::stats::bump_painted();
                 if boundary {
-                    self.paint_layer(child, object, at);
+                    self.paint_layer(child, object, at, line_scale);
                     return;
                 }
                 let mut sub = PaintCx {
@@ -408,6 +418,7 @@ impl PaintCx<'_> {
                     relayout: self.relayout,
                     volatile: self.volatile,
                     origin: self.origin,
+                    line_scale,
                 };
                 object.paint(&mut sub, at);
             }
@@ -436,6 +447,7 @@ impl PaintCx<'_> {
                     relayout: self.relayout,
                     volatile: self.volatile,
                     origin: self.origin,
+                    line_scale,
                 };
                 object.paint(&mut sub, Offset::ZERO);
                 self.scene.append(&sub_scene, Some(placement));
@@ -453,7 +465,7 @@ impl PaintCx<'_> {
                 }
                 crate::stats::bump_painted();
                 if boundary {
-                    self.paint_layer(child, object, absolute_offset);
+                    self.paint_layer(child, object, absolute_offset, line_scale);
                     return;
                 }
                 let mut sub = PaintCx {
@@ -465,6 +477,7 @@ impl PaintCx<'_> {
                     relayout: self.relayout,
                     volatile: self.volatile,
                     origin: self.origin,
+                    line_scale,
                 };
                 object.paint(&mut sub, absolute_offset);
             }
@@ -493,7 +506,13 @@ impl PaintCx<'_> {
     /// it as ONE `Op::Fragment` translated to `at`. A clean boundary re-appends the SAME
     /// op list (`Arc`) frame after frame, which is what lets the renderer's damage tracking
     /// skip it.
-    fn paint_layer(&mut self, child: RenderId, object: &dyn RenderObject, at: Offset) {
+    fn paint_layer(
+        &mut self,
+        child: RenderId,
+        object: &dyn RenderObject,
+        at: Offset,
+        line_scale: Option<f64>,
+    ) {
         let node = &self.tree.nodes[child];
         let v = self.visible;
         let local_visible = Rect::new(v.x0 - at.x, v.y0 - at.y, v.x1 - at.x, v.y1 - at.y);
@@ -503,10 +522,11 @@ impl PaintCx<'_> {
         // The recorded layer stands for any window that culls the same: the identical
         // window, or - when nothing was culled - any window that still covers the subtree.
         let reusable = node.layer_valid.get()
-            && slot
-                .as_ref()
-                .is_some_and(|(_, w)| *w == local_visible || (covers(*w) && covers(local_visible)));
-        let (layer, window) = slot.get_or_insert_with(|| (crate::paint::scene(), local_visible));
+            && slot.as_ref().is_some_and(|(_, w, lines)| {
+                *lines == line_scale && (*w == local_visible || (covers(*w) && covers(local_visible)))
+            });
+        let (layer, window, lines) =
+            slot.get_or_insert_with(|| (crate::paint::scene(), local_visible, line_scale));
         if reusable {
             crate::stats::bump_fragment_reuse();
         } else {
@@ -521,9 +541,11 @@ impl PaintCx<'_> {
                 relayout: self.relayout,
                 volatile: &volatile,
                 origin: self.origin + at,
+                line_scale,
             };
             object.paint(&mut sub, Offset::ZERO);
             *window = local_visible;
+            *lines = line_scale;
             // A volatile subtree re-records every frame, and so does every boundary
             // around it (they hold its fragment by `Arc`).
             node.layer_valid.set(!volatile.get());

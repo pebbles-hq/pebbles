@@ -13,12 +13,20 @@ pub struct Transform {
     alignment: Alignment,
     /// A column-major `Matrix4` (perspective allowed), when built with [`Transform::matrix4`].
     matrix4: Option<[f64; 16]>,
+    /// See [`Transform::zoom`].
+    line_scale: Option<f64>,
     child: Option<AnyWidget>,
 }
 
 /// Transform `child` by an arbitrary affine matrix (origin defaults to the center).
 pub fn transform(matrix: Affine, child: impl IntoWidget) -> Transform {
-    Transform { matrix, alignment: Alignment::CENTER, matrix4: None, child: Some(child.into_widget()) }
+    Transform {
+        matrix,
+        alignment: Alignment::CENTER,
+        matrix4: None,
+        line_scale: None,
+        child: Some(child.into_widget()),
+    }
 }
 
 impl Transform {
@@ -29,6 +37,7 @@ impl Transform {
             matrix: Affine::IDENTITY,
             alignment: Alignment::CENTER,
             matrix4: Some(m),
+            line_scale: None,
             child: Some(child.into_widget()),
         }
     }
@@ -39,6 +48,12 @@ impl Transform {
     /// Uniformly scale by `factor`.
     pub fn scale(factor: f64, child: impl IntoWidget) -> Self {
         transform(Affine::scale(factor), child)
+    }
+    /// Show `child` zoomed by `factor`, as a browser's page zoom or a design tool does: like [`scale`](Self::scale), but borders are whole
+    /// device pixels wide and never thinner than one. Scaled down they would fade away. Layout stays as it is.
+    pub fn zoom(factor: f64, child: impl IntoWidget) -> Self {
+        let line_scale = Some(factor * crate::widgets::device_pixel_ratio());
+        Transform { line_scale, ..Self::scale(factor, child) }
     }
     /// Scale by `sx`/`sy` independently.
     pub fn scale_xy(sx: f64, sy: f64, child: impl IntoWidget) -> Self {
@@ -55,21 +70,25 @@ impl Transform {
     }
 }
 
+impl Transform {
+    fn object(&self) -> RenderTransform {
+        let t = match self.matrix4 {
+            Some(m) => RenderTransform::matrix4(m, self.alignment),
+            None => RenderTransform::new(self.matrix, self.alignment),
+        };
+        RenderTransform { line_scale: self.line_scale, ..t }
+    }
+}
+
 pebbles_core::render_widget!(Transform);
 
 impl RenderWidget for Transform {
     fn create_render_object(&self) -> Box<dyn RenderObject> {
-        Box::new(match self.matrix4 {
-            Some(m) => RenderTransform::matrix4(m, self.alignment),
-            None => RenderTransform::new(self.matrix, self.alignment),
-        })
+        Box::new(self.object())
     }
     fn update_render_object(&self, object: &mut dyn RenderObject) {
         if let Some(t) = object.downcast_mut::<RenderTransform>() {
-            *t = match self.matrix4 {
-                Some(m) => RenderTransform::matrix4(m, self.alignment),
-                None => RenderTransform::new(self.matrix, self.alignment),
-            };
+            *t = self.object();
         }
     }
     fn take_children(&mut self) -> Vec<AnyWidget> {
