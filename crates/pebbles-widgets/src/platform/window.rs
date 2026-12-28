@@ -16,8 +16,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use pebbles_foundation::Color;
+use pebbles_foundation::{Color, Rect, Size};
 
+use super::window_family as family;
+pub use super::window_family::{
+    Blocks, Placement, WindowButtons, WindowKind, answer, blocked_by, owned_windows, place_window,
+    remembered_windows, set_remembered_windows, set_window_ui, take_content_size, this_window, window_owner,
+};
 use crate::theme::theme;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 
@@ -56,9 +61,52 @@ pub struct WindowSpec {
     /// background each frame, so a theme switch in any window repaints this one too.
     pub background: Option<Color>,
     pub on_close: Option<Rc<dyn Fn()>>,
+    /// The window it belongs to: it stays over it and closes with it.
+    pub owner: Option<WindowId>,
+    pub blocks: Blocks,
+    pub kind: WindowKind,
+    pub placement: Placement,
+    pub on_top: bool,
+    pub buttons: WindowButtons,
+    /// Whether it has an entry of its own in the taskbar.
+    pub in_taskbar: bool,
+    /// Whether [`width`](Self::width) and [`height`](Self::height) are the greatest size, and its content says which it takes.
+    pub fit_content: bool,
 }
 
 impl WindowSpec {
+    /// The top left corner to open at, in logical pixels of the desktop; `None`: the system's choice. `size`: how large the window is.
+    pub fn place(&self, size: (u32, u32)) -> Option<(i32, i32)> {
+        let screens: Vec<Rect> = monitors_signal()
+            .peek()
+            .iter()
+            .map(|m| {
+                let s = if m.scale > 0.0 { m.scale } else { 1.0 };
+                let (x, y) = (f64::from(m.position.0) / s, f64::from(m.position.1) / s);
+                Rect::new(x, y, x + f64::from(m.size.0) / s, y + f64::from(m.size.1) / s)
+            })
+            .collect();
+        let owner = self.owner.and_then(window_bounds).map(|b| {
+            let (x, y) = (f64::from(b.x), f64::from(b.y));
+            Rect::new(x, y, x + f64::from(b.width), y + f64::from(b.height))
+        });
+        place_window(self.placement, owner, &screens, Size::new(f64::from(size.0), f64::from(size.1)))
+    }
+
+    /// The tree the window mounts ([`window_root`]), sized by its content where it fits that.
+    pub fn mount_root(&self) -> AnyWidget {
+        if !self.fit_content {
+            return window_root(self.background, self.root.clone());
+        }
+        let (id, most) = (self.id, Size::new(f64::from(self.width), f64::from(self.height)));
+        let content = crate::widgets::content_probe(
+            most,
+            move |size| family::content_size(id, size),
+            self.root.clone(),
+        );
+        window_root(self.background, crate::SingleChildScrollView::vertical(content).into_widget())
+    }
+
     /// The clear colour this frame: the explicit background, else the current theme's.
     pub fn resolve_background(background: Option<Color>) -> Color {
         background.unwrap_or_else(|| theme().colors.background)
@@ -100,6 +148,10 @@ pub enum WindowCommand {
     /// action — so they drop into file managers, browsers, terminals and other editors.
     /// Wayland (`wl_data_device.start_drag`) and X11 (XDND); ignored elsewhere.
     StartFileDrag(WindowId, Vec<std::path::PathBuf>),
+    /// Keep the window over all others, or no longer.
+    SetOnTop(WindowId, bool),
+    /// Let the system draw attention to the window (a bouncing dock icon, a flashing taskbar entry).
+    RequestAttention(WindowId),
 }
 
 /// The edge or corner a client-side resize starts from (winit `ResizeDirection`).
@@ -255,14 +307,23 @@ pub struct Window {
     background: Option<Color>,
     on_close: Option<Rc<dyn Fn()>>,
     on_close_requested: Option<CloseHandler>,
+    owner: Option<WindowId>,
+    blocks: Blocks,
+    kind: WindowKind,
+    placement: Option<Placement>,
+    on_top: bool,
+    buttons: Option<WindowButtons>,
+    in_taskbar: Option<bool>,
+    fit_content: bool,
+    remember: Option<String>,
 }
 
 /// Create a [`Window`] hosting `content` (opens ~640×480 by default).
 ///
 /// # Platform support
-/// **Desktop only** (Linux/macOS/Windows). Web has a single canvas and mobile a
-/// single scene, so opening a secondary window is ignored there (a warning is
-/// logged) — the app keeps running. See `PLATFORMS.md`.
+/// A window of the system on the desktop (Linux, macOS, Windows), a window of the browser on the
+/// web. A browser opens one only as an answer to a click or key, and its user can forbid it: then
+/// the content is a panel in the page. Mobile has a single scene. See `PLATFORMS.md`.
 pub fn window(content: impl IntoWidget) -> Window {
     Window {
         root: content.into_widget(),
@@ -279,6 +340,15 @@ pub fn window(content: impl IntoWidget) -> Window {
         background: None,
         on_close: None,
         on_close_requested: None,
+        owner: None,
+        blocks: Blocks::Nothing,
+        kind: WindowKind::Normal,
+        placement: None,
+        on_top: false,
+        buttons: None,
+        in_taskbar: None,
+        fit_content: false,
+        remember: None,
     }
 }
 
@@ -348,9 +418,71 @@ impl Window {
         self.on_close_requested = Some(Rc::new(f));
         self
     }
+    /// The window it belongs to: it stays over it, closes with it and has no entry of its own in the taskbar. A window that
+    /// [`blocks`](Self::blocks) or is a dialog or tool belongs to the one it is opened from without this.
+    pub fn owner(mut self, id: WindowId) -> Self {
+        self.owner = Some(id);
+        self
+    }
+    /// What can't be used while it is open (default: everything can).
+    pub fn blocks(mut self, blocks: Blocks) -> Self {
+        self.blocks = blocks;
+        self
+    }
+    /// A normal window (the default), a dialog or a tool window: how the system frames, lists and stacks it.
+    pub fn kind(mut self, kind: WindowKind) -> Self {
+        self.kind = kind;
+        self
+    }
+    /// Where it opens (default: over its owner if it has one, else where the system puts it).
+    pub fn placement(mut self, placement: Placement) -> Self {
+        self.placement = Some(placement);
+        self
+    }
+    /// Over all other windows, of other apps too.
+    pub fn always_on_top(mut self, on_top: bool) -> Self {
+        self.on_top = on_top;
+        self
+    }
+    /// Which buttons the system's title bar has (default: all, only the close button on a dialog or tool window).
+    pub fn buttons(mut self, buttons: WindowButtons) -> Self {
+        self.buttons = Some(buttons);
+        self
+    }
+    /// Whether it has an entry of its own in the taskbar (default: when it belongs to no other window).
+    pub fn in_taskbar(mut self, shown: bool) -> Self {
+        self.in_taskbar = Some(shown);
+        self
+    }
+    /// As large as its content, at most [`size`](Self::size) (then it scrolls), and again when the content changes.
+    pub fn fit_content(mut self) -> Self {
+        self.fit_content = true;
+        self
+    }
+    /// Open where the user left it: its place and size are kept under `name` when it closes ([`remembered_windows`] to save them).
+    pub fn remember(mut self, name: impl Into<String>) -> Self {
+        self.remember = Some(name.into());
+        self
+    }
+    /// [`open`](Self::open), and call `f` when it closes: with what its content gave to [`answer`], or `None` when it was closed
+    /// without one or gave something else than a `T`.
+    pub fn open_for<T: 'static>(mut self, f: impl Fn(Option<T>) + 'static) -> WindowId {
+        let own = Rc::new(Cell::new(MAIN_WINDOW));
+        let (id, before) = (own.clone(), self.on_close.take());
+        self.on_close = Some(Rc::new(move || {
+            let answer = family::take_answer::<T>(id.get());
+            if let Some(before) = &before {
+                before();
+            }
+            f(answer);
+        }));
+        let id = self.open();
+        own.set(id);
+        id
+    }
     /// Queue the window to open; the shell spawns it on the next turn of the event
     /// loop. Returns an id for [`close_window`] and the runtime `set_*` helpers.
-    pub fn open(self) -> WindowId {
+    pub fn open(mut self) -> WindowId {
         let id = NEXT_ID.with(|n| {
             let v = n.get();
             n.set(v + 1);
@@ -359,6 +491,23 @@ impl Window {
         if let Some(f) = self.on_close_requested {
             set_close_handler(id, Some(f));
         }
+        let belongs = self.blocks != Blocks::Nothing || self.kind != WindowKind::Normal;
+        let owner = self
+            .owner
+            .or_else(|| belongs.then(this_window))
+            .filter(|o| *o == MAIN_WINDOW || is_window_open(*o));
+        let mut placement =
+            self.placement.unwrap_or(if owner.is_some() { Placement::OverOwner } else { Placement::System });
+        if let Some((x, y)) = self.position {
+            placement = Placement::At(x, y);
+        }
+        if let Some(b) = self.remember.as_deref().and_then(family::remembered) {
+            placement = Placement::At(b.x, b.y);
+            if self.resizable && !self.fit_content {
+                (self.width, self.height) = (b.width, b.height);
+            }
+        }
+        family::join(id, owner, self.blocks, self.remember.take());
         OPEN_QUEUE.with(|q| {
             q.borrow_mut().push(WindowSpec {
                 id,
@@ -375,6 +524,17 @@ impl Window {
                 icon: self.icon,
                 background: self.background,
                 on_close: self.on_close,
+                owner,
+                blocks: self.blocks,
+                kind: self.kind,
+                placement,
+                on_top: self.on_top,
+                buttons: self.buttons.unwrap_or(match self.kind {
+                    WindowKind::Normal => WindowButtons::ALL,
+                    WindowKind::Dialog | WindowKind::Tool => WindowButtons::CLOSE,
+                }),
+                in_taskbar: self.in_taskbar.unwrap_or(owner.is_none()),
+                fit_content: self.fit_content,
             })
         });
         OPEN_IDS.with(|o| o.borrow_mut().insert(id));
@@ -459,6 +619,7 @@ pub fn window_closed(id: WindowId) {
         return;
     }
     OPEN_IDS.with(|o| o.borrow_mut().remove(&id));
+    family::leave(id);
     BOUNDS.with(|b| b.borrow_mut().remove(&id));
     if let Some(sig) = STATES.with(|m| m.borrow_mut().remove(&id)) {
         pebbles_core::reactive::dispose_root_signal(sig);
@@ -519,6 +680,14 @@ pub fn toggle_window_maximized(id: WindowId) {
 /// window: the system then owns the pointer until the drop.
 pub fn start_file_drag(id: WindowId, paths: Vec<std::path::PathBuf>) {
     push_cmd(WindowCommand::StartFileDrag(id, paths));
+}
+/// Keep an open window over all others, or no longer.
+pub fn set_window_on_top(id: WindowId, on_top: bool) {
+    push_cmd(WindowCommand::SetOnTop(id, on_top));
+}
+/// Let the system draw attention to an open window without bringing it to the front.
+pub fn request_window_attention(id: WindowId) {
+    push_cmd(WindowCommand::RequestAttention(id));
 }
 /// Start a window-manager move with the held primary press (client-side title bar).
 pub fn drag_window(id: WindowId) {

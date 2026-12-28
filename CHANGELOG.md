@@ -59,6 +59,31 @@ All notable changes to Pebbles are documented here. The format follows
 - A line round letters: `stroke` on `TextStyle`, `text`, `span` and `text_rich` with a `TextStroke` (width, colour, and
   `behind` for under the letters), as CSS `-webkit-text-stroke` and `paint-order`. The text's size does not change.
 
+### Added: windows that belong together
+- A secondary window can belong to another one: `window(content).owner(id)`. It stays over its owner, is minimised and closed with it, and has no
+  taskbar entry of its own (`in_taskbar` to change that). `kind(WindowKind::Dialog)` and `kind(WindowKind::Tool)` say what it is.
+- `blocks(Blocks::Owner)` and `blocks(Blocks::App)`: nothing else can be used while it is open. The system does it where it can (Windows, and
+  the window manager on X11); Pebbles does it everywhere. An attempt to use or close the blocked window brings the blocking one to the front.
+- `open_for(|answer: Option<T>| ..)` with `answer(value)` in the window: ask something in a window of any look and get a typed answer.
+- `placement` (over the owner, middle of the screen, at a point, beside a rectangle), `fit_content` (as large as its content, and again when the
+  content changes), `always_on_top` and `set_window_on_top`, `buttons` (which ones the title bar has), `remember(name)` (opens where it was
+  left; `remembered_windows` to save that), `request_window_attention`.
+- `this_window()`, `window_owner`, `owned_windows`, `MAIN_WINDOW`.
+- `ports::<A, B>()`: two ends of a line between two windows, each with what it sends and what it hears.
+- `TestWindows` knows owners, blocking and sizes from the content, and has `click_into`.
+- **On the web too**: `window(..)` opens a window of the browser, drawn by the same program, so signals, `Channel` and the GPU device are shared as
+  on the desktop. When the browser opens none (no click or key, or its user forbids it), the content is a panel in the page with a title bar
+  to move and close it by. What a browser doesn't let a page do is in PLATFORMS.md. The limit of the web program's size goes up by 0.8% for it.
+- Example: `windows`. Checked by hand on X11, in Chrome (WebGPU and WebGL2) and in Safari's engine (WebKitGTK); not yet: Windows, macOS,
+  Wayland, Firefox.
+
+### Fixed: windows
+- `Channel::on` hears every message. Two sent within one frame were heard as one.
+- Each window keeps its own keyboard focus. `autofocus` works in a window opened from another one, keys no longer go to the widget
+  that had focus in the window before, and a window that is used again has its focus back.
+- A key that is still held when another window comes to the front does nothing there: Enter in a question pressed the button behind it too.
+- A widget does not stay hovered after the pointer has gone to another window.
+
 ### Changed: Material looks like Material 3
 - With `DesignLanguage::Material` every ready-made widget takes Material 3's shape, as Flutter draws
   it: stadium buttons with a veil on hover and press, a rounder FAB, fields and menus with corner 4,

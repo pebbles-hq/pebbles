@@ -10,6 +10,47 @@ use crate::constraints::BoxConstraints;
 use crate::object::RenderObject;
 use crate::tree::{LayoutCx, PaintCx};
 
+/// Reports how large its child would be if it could choose: as wide as its content, at most `most`, and as high as that makes it.
+/// Lays it out at the width it is given all the same. The basis of a window that is as large as its content.
+pub struct RenderContentProbe {
+    pub most: Size,
+    pub report: Rc<dyn Fn(Size)>,
+}
+
+impl RenderObject for RenderContentProbe {
+    fn layout(&mut self, cx: &mut LayoutCx<'_>, constraints: BoxConstraints) -> Size {
+        let Some(child) = cx.children().first().copied() else {
+            return constraints.constrain(Size::ZERO);
+        };
+        let own = cx.child_max_content(child, Axis::Horizontal, f64::INFINITY).filter(|w| w.is_finite());
+        let width = own.unwrap_or(self.most.width).min(self.most.width).ceil();
+        let at = |width: f64| BoxConstraints {
+            min_width: width,
+            max_width: width,
+            min_height: 0.0,
+            max_height: f64::INFINITY,
+        };
+        let mut size = cx.layout_child(child, at(width));
+        (self.report)(Size::new(width, size.height.min(self.most.height)));
+        let given = constraints.max_width;
+        if given.is_finite() && (given - width).abs() > 0.5 {
+            size = cx.layout_child(child, at(given));
+        }
+        cx.set_child_offset(child, Offset::ZERO);
+        size
+    }
+
+    fn paint(&self, cx: &mut PaintCx<'_>, offset: Offset) {
+        if let Some(child) = cx.children().first().copied() {
+            cx.paint_child(child, offset + cx.child_offset(child));
+        }
+    }
+
+    fn debug_name(&self) -> &'static str {
+        "RenderContentProbe"
+    }
+}
+
 /// Lays out its child with the incoming constraints and reports the resulting
 /// extent along `axis` to `report` (called after every layout — the receiver
 /// decides whether anything changed).

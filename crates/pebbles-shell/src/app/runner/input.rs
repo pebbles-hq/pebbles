@@ -24,6 +24,32 @@ pub(super) fn is_user_input(event: &WindowEvent) -> bool {
     )
 }
 
+/// Whether `event` says that the window it is for is the one in use, for the focus that goes with it.
+pub(super) fn uses_window(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::Focused(true)
+            | WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { state: ElementState::Pressed, .. }
+            | WindowEvent::Touch(_)
+    )
+}
+
+/// Whether a key press that arrives in `window` was made there. A key that is still down when a window comes to the front was not: Enter in
+/// a question must not press the button behind it too. winit reports it there as a press (`synthetic`), and then the system repeats it
+/// there. `held_in`: where the last press that was no repeat was made.
+pub(super) fn pressed_here<W: PartialEq>(
+    synthetic: bool,
+    repeat: bool,
+    held_in: Option<W>,
+    window: W,
+) -> bool {
+    !synthetic && (!repeat || held_in == Some(window))
+}
+
+/// A place no widget is at: where the pointer is for a window it has left.
+pub(super) const NOWHERE: Offset = Offset::new(-1.0e6, -1.0e6);
+
 /// Route an OS file drag (`HoveredFile` / `DroppedFile` / `HoveredFileCancelled`) at the
 /// last known pointer position to the [`pebbles_widgets::file_drop`] targets. `None`
 /// when `event` is not a file-drag event; otherwise whether a repaint is needed.
@@ -411,7 +437,7 @@ mod tests {
 
     use winit::keyboard::{KeyCode, NativeKeyCode, PhysicalKey};
 
-    use super::{command_for, editor_chord_intent, shortcut_key_for};
+    use super::{command_for, editor_chord_intent, pressed_here, shortcut_key_for};
 
     const NO_PHYSICAL: PhysicalKey = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
 
@@ -762,6 +788,14 @@ mod tests {
         assert!(file_drop::hovered_paths().is_empty());
         // Anything else is not a file-drag event.
         assert_eq!(file_drop_event(&WindowEvent::Focused(true), at), None);
+    }
+
+    #[test]
+    fn a_key_held_from_another_window_is_not_pressed_in_this_one() {
+        assert!(pressed_here(false, false, Some(1), 2), "a press");
+        assert!(pressed_here(false, true, Some(2), 2), "its repeats");
+        assert!(!pressed_here(true, false, Some(1), 2), "down since before the window got the keyboard");
+        assert!(!pressed_here(false, true, Some(1), 2), "and its repeats");
     }
 
     // ----- cursor_update: OS cursor icon under pointer capture ---------------

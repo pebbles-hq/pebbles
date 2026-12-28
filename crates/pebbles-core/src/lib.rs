@@ -57,7 +57,7 @@ pub use component::{Component, Element, component, component_memo, component_pro
 pub use context::{Callback, IntoCallback, action, action_event};
 pub use element::{ElementId, Ui};
 pub use focus::{FocusNode, ScopeTag, create_focus, create_focus_scope, editor_is_focused, registered_nodes};
-pub use ipc::{Channel, channel};
+pub use ipc::{Channel, Port, channel, ports};
 pub use key::Key;
 pub use keyboard::{KeyEvent, KeyEventKind, KeyEventResult, KeyInput, LogicalKey, Motion, PhysicalKey};
 pub use reactive::{

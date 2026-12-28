@@ -30,13 +30,11 @@ impl RenderContext {
     }
 
     /// The instance surfaces are created with (08 §17.5: on the UI thread, in both modes).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // native surface replacement only
     pub(crate) fn instance(&self) -> wgpu::Instance {
         self.inner.instance()
     }
 
     /// Finish a surface created from [`instance`](Self::instance) (08 §17.2).
-    #[cfg_attr(target_family = "wasm", allow(dead_code))] // native surface replacement only
     pub(crate) async fn adopt_surface(
         &mut self,
         surface: wgpu::Surface<'static>,

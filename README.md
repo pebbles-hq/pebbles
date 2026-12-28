@@ -307,7 +307,8 @@ Everything below is built and shown live in the [gallery](https://github.com/peb
   `Dialog` + `AlertDialog`, and real **secondary OS windows** (`window()`) that share the one
   reactive runtime — cross-window communication is a shared signal or a typed `Channel<T>`, no
   serialization (unlike Electron IPC). Window knobs: min/max size, position, resizable,
-  maximized, decorations, icon, and runtime `set_title`/maximize/minimize/move/focus.
+  maximized, decorations, icon, and runtime `set_title`/maximize/minimize/move/focus. A window can
+  belong to another, block it, take its size from its content and give a typed answer (`open_for`).
 - **Async** — `spawn(work, on_done)` and `create_resource(fetcher) -> Signal<Resource<T>>`
   (SolidJS-style `Loading → Ready`) run background work off-thread and deliver results on the
   UI thread.
