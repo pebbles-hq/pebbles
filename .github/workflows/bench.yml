@@ -124,7 +124,7 @@ jobs:
             PEBBLES_LOG=info "$PY" scripts/run-for.py 15 "$OUT/b10-$i.log" -- target/release/counter || true
             grep -hE 'first frame presented|renderer ready' "$OUT/b10-$i.log" | tee -a "$OUT/windows.txt"
           done
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: bench-${{ matrix.label }}
@@ -188,7 +188,7 @@ jobs:
             flutter=tools/bench-compare/flutter/build/linux/x64/release/bundle/m32_flutter \
             | tee target/bench-out/compare.md
           cat target/bench-out/compare.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: bench-compare-linux
