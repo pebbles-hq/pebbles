@@ -377,7 +377,7 @@ pub(super) fn route_key_press(
     {
         return Some("format");
     }
-    if escape && (pebbles_widgets::dialog::is_open() || pebbles_widgets::sheet::is_open()) {
+    if escape && pebbles_widgets::overlay::modal_takes_escape() {
         pebbles_widgets::overlay::dismiss_topmost_modal();
         return Some("modal");
     }

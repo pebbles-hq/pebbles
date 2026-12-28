@@ -130,6 +130,7 @@ fn wire(
         _ => Rc::new(|| {}),
     };
     node.register(activation, None, autofocus);
+    node.set_enter_goes_on();
     let mut g = GestureDetector::new(body)
         .cursor(crate::design::theme::action_cursor())
         .on_hover_enter(move || hovered.set(true))

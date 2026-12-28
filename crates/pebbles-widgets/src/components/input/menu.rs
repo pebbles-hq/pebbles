@@ -1114,7 +1114,7 @@ fn render_action_row(p: &ActionRowProps) -> AnyWidget {
     let active = !p.disabled;
     let t = if active && (hovered.get() || p.highlighted) { 1.0 } else { 0.0 };
 
-    let base_fg = if p.destructive { c.destructive } else { c.popover_foreground };
+    let base_fg = if p.destructive { c.destructive_text() } else { c.popover_foreground };
     let (bg, fg) = if p.destructive {
         (mix(c.popover, c.destructive, 0.12 * t), base_fg)
     } else {

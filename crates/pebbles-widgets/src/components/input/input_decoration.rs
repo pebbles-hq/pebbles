@@ -319,7 +319,7 @@ impl InputDecoration {
         col.push(input);
         let below = match (&self.error_text, &self.helper_text) {
             (Some(e), _) => {
-                let t = text(e.clone()).size(12.5).color(c.destructive);
+                let t = text(e.clone()).size(12.5).color(c.destructive_text());
                 Some(t.text_style(self.error_style.as_ref().unwrap_or(&plain)))
             }
             (None, Some(h)) => {

@@ -518,7 +518,7 @@ impl Harness {
             && self.ui.dispatch_key(KeyInput::Format)
         {
             "format"
-        } else if escape && (pebbles_widgets::dialog::is_open() || pebbles_widgets::sheet::is_open()) {
+        } else if escape && pebbles_widgets::overlay::modal_takes_escape() {
             pebbles_widgets::overlay::dismiss_topmost_modal();
             "modal"
         } else if event.intent().is_some_and(|ki| self.ui.dispatch_key(ki)) {

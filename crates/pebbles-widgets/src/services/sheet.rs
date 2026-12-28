@@ -38,6 +38,8 @@ struct SheetEntry {
     background: Option<Color>,
     style: Option<crate::style::Style>,
     dismissible: bool,
+    may_dismiss: Option<Rc<dyn Fn() -> bool>>,
+    fit: bool,
     on_close: Option<Rc<dyn Fn()>>,
     /// True once closing started: the panel slides out and the entry is removed after
     /// [`MOTION_SECS`] (deferred removal). `is_open()` reports `false` immediately.
@@ -132,6 +134,7 @@ pub fn dismiss_top() {
     if let Some(e) = sheet_signal().peek()
         && e.dismissible
         && !e.leaving
+        && e.may_dismiss.as_ref().is_none_or(|f| f())
     {
         close_sheet(e.id);
     }
@@ -149,6 +152,8 @@ pub struct Sheet {
     background: Option<Color>,
     style: Option<crate::style::Style>,
     dismissible: bool,
+    may_dismiss: Option<Rc<dyn Fn() -> bool>>,
+    fit: bool,
     on_close: Option<Rc<dyn Fn()>>,
 }
 
@@ -165,6 +170,8 @@ pub fn sheet(content: impl IntoWidget) -> Sheet {
         background: None,
         style: None,
         dismissible: true,
+        may_dismiss: None,
+        fit: false,
         on_close: None,
     }
 }
@@ -220,6 +227,16 @@ impl Sheet {
         self.dismissible = dismissible;
         self
     }
+    /// As high (or wide, from a side) as its content, instead of a size.
+    pub fn fit_content(mut self) -> Self {
+        self.fit = true;
+        self
+    }
+    /// Asked when Escape or a click beside it is about to close it: `false` keeps it open.
+    pub fn on_dismiss_requested(mut self, f: impl Fn() -> bool + 'static) -> Self {
+        self.may_dismiss = Some(Rc::new(f));
+        self
+    }
     pub fn on_close(mut self, f: impl Fn() + 'static) -> Self {
         self.on_close = Some(Rc::new(f));
         self
@@ -243,6 +260,8 @@ impl Sheet {
             background: self.background,
             style: self.style,
             dismissible: self.dismissible,
+            may_dismiss: self.may_dismiss,
+            fit: self.fit,
             on_close: self.on_close,
             leaving: false,
             seq: crate::overlay::next_modal_seq(),
@@ -310,6 +329,7 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     // `size` and the cross axis fills the window (when its size is known yet).
     if let Some(w) = e.width {
         surface = surface.width(w);
+    } else if horizontal && e.fit {
     } else if horizontal {
         surface = surface.width(e.size);
     } else if ww > 0.0 {
@@ -317,6 +337,7 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     }
     if let Some(h) = e.height {
         surface = surface.height(h);
+    } else if !horizontal && e.fit {
     } else if !horizontal {
         surface = surface.height(e.size);
     } else if wh > 0.0 {
@@ -324,7 +345,13 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     }
 
     // C3: slide the panel fully in from its edge — off by (1-t)·(main-axis extent).
-    let main_extent = if horizontal { e.width.unwrap_or(e.size) } else { e.height.unwrap_or(e.size) };
+    let main_extent = if e.fit {
+        if horizontal { ww } else { wh }
+    } else if horizontal {
+        e.width.unwrap_or(e.size)
+    } else {
+        e.height.unwrap_or(e.size)
+    };
     let off = (1.0 - t) * main_extent;
     let (dx, dy) = match e.side {
         Side::Left => (-off, 0.0),

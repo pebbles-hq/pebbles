@@ -66,7 +66,7 @@ impl IntoWidget for Field {
         col.push(self.control.take().unwrap_or_else(|| gap_h(0.0).into_widget()));
         if let Some(err) = self.error.take() {
             col.push(gap_h(6.0).into_widget());
-            col.push(text(err).size(12.5).color(c.destructive).into_widget());
+            col.push(text(err).size(12.5).color(c.destructive_text()).into_widget());
         } else if let Some(help) = self.description.take() {
             col.push(gap_h(6.0).into_widget());
             col.push(text(help).size(12.5).color(c.muted_foreground).into_widget());

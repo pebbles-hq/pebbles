@@ -63,6 +63,20 @@ All notable changes to Pebbles are documented here. The format follows
 - Shows a widget zoomed as a browser's page zoom or a design tool does: borders and outlines are whole device pixels wide and never thinner
   than one, in their full colour. `Transform::scale` stays as it is, like a CSS transform: a thin line fades with it.
 
+### Added: ready-made dialogs
+- `dialog_window(heading)`: a question answered with any type, in a window of its own: text, icon, any `content`, buttons with a role, and
+  `open(|answer: Option<T>| ..)`. Enter gives the default answer (from a field and with a checkbox in focus too), Escape cancels, the buttons
+  stand in the order of the system, and without a default button Enter never throws something away. `changed(..)` asks before changes are lost.
+- On top of it: `message_window`, `confirm_window` (with `dont_ask_again` and `remembered_answers` to save), `prompt_window` (with
+  `validate`), `choice_window` and `progress_window`.
+- The same code is a window on the desktop, a dialog in the page of a browser and a sheet on a phone; `ShowIn` decides otherwise.
+- `Dialog` and `Sheet`: `on_dismiss_requested`; `Dialog::close_on_outside_click`; `Sheet::fit_content`.
+- Example: `dialogs`.
+
+### Changed: the main window follows the theme
+- `App` without a `background` takes the theme's and follows it. It was always white, in a dark theme too.
+- Red words (an error under a field, a destructive menu entry) are readable in a dark theme: `Colors::destructive_text`.
+
 ### Added: windows that belong together
 - A secondary window can belong to another one: `window(content).owner(id)`. It stays over its owner, is minimised and closed with it, and has no
   taskbar entry of its own (`in_taskbar` to change that). `kind(WindowKind::Dialog)` and `kind(WindowKind::Tool)` say what it is.
