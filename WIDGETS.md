@@ -182,6 +182,7 @@ remote-URL images) and their per-platform status live in
 | Service | Status | Notes |
 |---------|--------|-------|
 | `dialog` / `alert_dialog` | ✅ | per-window modal; alert preset non-dismissible by default |
+| `dialog_window`, `message_window`, `confirm_window`, `prompt_window`, `choice_window`, `progress_window` | ✅ | a window of its own on the desktop, in the page of a browser, a sheet on a phone (`ShowIn`); typed answer. Example: `dialogs` |
 | `sheet` (Drawer) | ✅ | `Side::{Left,Right,Top,Bottom}` + slide/scrim motion + deferred-removal exit tween |
 | `refresh_indicator` | ✅ | pull-to-refresh over drag-scroll + rubber-band (A5 ✅); `RefreshDone.finish()` contract |
 | `toast` | ✅ | variants/duration/action/dismiss, max-3 stack; hover-pause + motion (C1 ✅) |

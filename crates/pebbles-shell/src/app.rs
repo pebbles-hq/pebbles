@@ -3,7 +3,7 @@
 //! drives it lives in the private [`runner`] child module.
 
 use pebbles_core::IntoWidget;
-use pebbles_foundation::{Color, TextDirection, palette};
+use pebbles_foundation::{Color, TextDirection};
 use pebbles_widgets::MenuBar;
 use winit::event_loop::EventLoop;
 
@@ -74,7 +74,7 @@ fn detect_reduced_motion_uncached() -> bool {
 /// ```
 pub struct App {
     title: String,
-    background: Color,
+    background: Option<Color>,
     size: (u32, u32),
     min_size: Option<(u32, u32)>,
     max_size: Option<(u32, u32)>,
@@ -111,7 +111,7 @@ impl App {
     pub fn new(root: impl IntoWidget) -> Self {
         App {
             title: "Pebbles".to_owned(),
-            background: palette::WHITE,
+            background: None,
             size: (800, 600),
             min_size: None,
             max_size: None,
@@ -144,9 +144,9 @@ impl App {
         self
     }
 
-    /// The window background color (also the root `View`'s fill).
+    /// The window background color (default: the theme's, which it follows).
     pub fn background(mut self, color: Color) -> Self {
-        self.background = color;
+        self.background = Some(color);
         self
     }
 

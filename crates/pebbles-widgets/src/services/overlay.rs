@@ -299,8 +299,13 @@ pub fn dismiss_topmost_modal() {
         }
         (Some(_), None) => crate::dialog::dismiss_top(),
         (None, Some(_)) => crate::sheet::dismiss_top(),
-        (None, None) => {}
+        (None, None) => crate::dialog_window::escape(),
     }
+}
+
+/// Whether Escape belongs to a modal of the current window: a dialog or sheet over its content, or the window is a dialog itself.
+pub fn modal_takes_escape() -> bool {
+    crate::dialog::is_open() || crate::sheet::is_open() || crate::dialog_window::takes_escape()
 }
 
 /// Forget a closed window's overlay state: clear + drop its overlay/passive signals

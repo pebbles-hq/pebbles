@@ -32,7 +32,10 @@ struct DialogEntry {
     width: f64,
     background: Option<Color>,
     dismissible: bool,
+    may_dismiss: Option<Rc<dyn Fn() -> bool>>,
     on_close: Option<Rc<dyn Fn()>>,
+    /// A click beside it closes it.
+    outside: bool,
     /// Accessible name announced for the dialog surface (C7 semantics).
     title: String,
     /// Anchor the panel this far below the window top instead of centring it.
@@ -95,6 +98,7 @@ pub fn close_dialog(id: DialogId) {
 pub fn dismiss_top() {
     if let Some(e) = modal_signal().peek()
         && e.dismissible
+        && e.may_dismiss.as_ref().is_none_or(|f| f())
     {
         close_dialog(e.id);
     }
@@ -108,6 +112,8 @@ pub struct Dialog {
     width: f64,
     background: Option<Color>,
     dismissible: bool,
+    may_dismiss: Option<Rc<dyn Fn() -> bool>>,
+    outside: bool,
     on_close: Option<Rc<dyn Fn()>>,
 }
 
@@ -120,6 +126,8 @@ pub fn dialog(content: impl IntoWidget) -> Dialog {
         width: 480.0,
         background: None,
         dismissible: true,
+        may_dismiss: None,
+        outside: true,
         on_close: None,
     }
 }
@@ -153,6 +161,16 @@ impl Dialog {
         self.dismissible = dismissible;
         self
     }
+    /// Whether a click beside it closes it, when it is dismissible (default `true`).
+    pub fn close_on_outside_click(mut self, on: bool) -> Self {
+        self.outside = on;
+        self
+    }
+    /// Asked when Escape or a click beside it is about to close it: `false` keeps it open.
+    pub fn on_dismiss_requested(mut self, f: impl Fn() -> bool + 'static) -> Self {
+        self.may_dismiss = Some(Rc::new(f));
+        self
+    }
     /// Called when the dialog closes (button, Escape, or outside click).
     pub fn on_close(mut self, f: impl Fn() + 'static) -> Self {
         self.on_close = Some(Rc::new(f));
@@ -171,6 +189,8 @@ impl Dialog {
             width: self.width,
             background: self.background,
             dismissible: self.dismissible,
+            may_dismiss: self.may_dismiss,
+            outside: self.outside,
             on_close: self.on_close,
             title: self.title,
             top: self.top,
@@ -321,7 +341,11 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
     // Dimming scrim; an outside click dismisses (if dismissible).
     let scrim = Positioned::fill(
         GestureDetector::new(Container::new().color(Color::new([0.0, 0.0, 0.0, 0.45])))
-            .on_tap(dismiss_top)
+            .on_tap(move || {
+                if entry.outside {
+                    dismiss_top();
+                }
+            })
             // Swallow the press too, so it never reaches the page behind the modal.
             .on_pointer_down(|| {})
             .on_button_down(|| {}),

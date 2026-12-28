@@ -41,9 +41,15 @@ mod services;
 pub use components::display::image_view;
 pub use design::{fonts, modifiers, style, text_direction, theme, widget_state};
 pub use platform::{native_menu, window, window_chrome};
-pub use services::{dialog, global_menu, overlay, sheet, toast};
+pub use services::{dialog, dialog_window, global_menu, overlay, sheet, toast};
 
 pub use dialog::{AlertDialog, Dialog, DialogId, alert_dialog, close_dialog, dialog};
+pub use dialog_window::{
+    ButtonRole, ChoiceWindow, ConfirmWindow, DialogIcon, DialogWindow, Done, MessageWindow, ProgressHandle,
+    ProgressWindow, PromptWindow, ShowIn, choice_window, confirm_window, dialog_window,
+    forget_remembered_answer, message_window, progress_window, prompt_window, remembered_answers,
+    set_remembered_answers,
+};
 pub use fonts::{builtins, families, has, is_builtin};
 pub use global_menu::{
     block_context_menu, global_menu_on, is_global_menu_enabled, on_context_menu, reset_global_menu,

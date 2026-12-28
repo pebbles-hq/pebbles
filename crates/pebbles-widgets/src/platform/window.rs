@@ -547,7 +547,11 @@ impl Window {
 /// layer, inside a [`View`](crate::View) whose background follows the theme (re-read on
 /// every theme change) unless the window set an explicit one.
 pub fn window_root(background: Option<Color>, content: AnyWidget) -> AnyWidget {
-    let hosted = crate::OverlayHost::wrap(content).into_widget();
+    fill_window(background, crate::OverlayHost::wrap(content).into_widget())
+}
+
+/// Shell: `hosted` over the background of its window.
+pub fn fill_window(background: Option<Color>, hosted: AnyWidget) -> AnyWidget {
     // The root must be a render widget (`View`); the theme-following fill is a component
     // under it, so a theme change repaints the window's background.
     let fill = pebbles_core::component::component_props(render_window_fill, (background, hosted));

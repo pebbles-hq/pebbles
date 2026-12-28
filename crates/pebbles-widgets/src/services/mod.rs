@@ -8,6 +8,7 @@
 //! is re-exported at the crate root (`pebbles_widgets::overlay`, …).
 
 pub mod dialog;
+pub mod dialog_window;
 pub mod global_menu;
 pub mod overlay;
 pub mod sheet;

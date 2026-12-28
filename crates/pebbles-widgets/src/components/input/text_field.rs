@@ -999,6 +999,9 @@ fn render_field(p: &Props) -> AnyWidget {
                 if let Some(cb) = &on_submit {
                     cb(&ed.value.peek());
                 }
+                if on_editing.is_none() && on_submit.is_none() {
+                    crate::dialog_window::enter();
+                }
             }
             true
         }));

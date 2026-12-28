@@ -17,7 +17,7 @@ use gpu::{HostInit, RenderContext, RenderSurface, Scene, new_context};
 use kurbo::Affine;
 use pebbles_core::{IntoWidget, KeyInput, Ui};
 use pebbles_foundation::{Color, Offset, TextDirection};
-use pebbles_widgets::{MenuBar, View};
+use pebbles_widgets::MenuBar;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -230,7 +230,7 @@ pub(super) struct Runner {
     title: String,
     /// Resolved desktop app id (see [`App::app_id`]); applied to every window.
     app_id: Option<String>,
-    background: Color,
+    background: Option<Color>,
     size: (u32, u32),
     min_size: Option<(u32, u32)>,
     max_size: Option<(u32, u32)>,
@@ -643,7 +643,7 @@ impl Runner {
                 pebbles_widgets::overlay::set_window_size(l.width, l.height);
                 pebbles_widgets::set_device_pixel_ratio(scale);
             }
-            self.ui.mount_root(View::new(self.background, root).into_widget());
+            self.ui.mount_root(pebbles_widgets::window::fill_window(self.background, root));
             self.mounted = true;
         }
 

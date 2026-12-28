@@ -551,7 +551,7 @@ impl Runner {
             &mut active.resize_sync,
             &mut self.resize_sync_timeouts,
             &mut self.frame,
-            self.background,
+            pebbles_widgets::window::WindowSpec::resolve_background(self.background),
             self.perf_overlay,
         );
         if stats && let Some(line) = self.render_state().and_then(|s| stats_line(s, key)) {

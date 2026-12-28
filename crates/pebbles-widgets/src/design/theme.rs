@@ -49,6 +49,22 @@ impl Colors {
     pub fn placeholder(&self) -> Color {
         self.muted_foreground
     }
+
+    /// Red for words: [`destructive`](Self::destructive) is made to be filled with, and in a dark theme it is too dark to be read as text.
+    pub fn destructive_text(&self) -> Color {
+        let light = |c: Color| {
+            let [r, g, b, _] = c.components;
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let (red, ground) = (self.destructive, light(self.background));
+        if ground > 0.4 || light(red) > 0.4 {
+            return red;
+        }
+        // The same hue, as bright as it gets, and on towards white.
+        let [r, g, b, a] = red.components;
+        let most = r.max(g).max(b).max(0.01);
+        mix(Color::new([r / most, g / most, b / most, a]), Color::WHITE.with_alpha(a), 0.35)
+    }
 }
 
 /// The **base design language** — the single switch that reshapes the whole

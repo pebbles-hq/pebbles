@@ -153,6 +153,14 @@ pub mod prelude {
         sheet,
     };
 
+    // ready-made dialogs: a window on the desktop, in the page or a sheet elsewhere
+    pub use pebbles_widgets::{
+        ButtonRole, ChoiceWindow, ConfirmWindow, DialogIcon, DialogWindow, Done, MessageWindow,
+        ProgressHandle, ProgressWindow, PromptWindow, ShowIn, choice_window, confirm_window, dialog_window,
+        forget_remembered_answer, message_window, progress_window, prompt_window, remembered_answers,
+        set_remembered_answers,
+    };
+
     // secondary OS windows (share the runtime; talk via signals / Channel) + monitors
     pub use pebbles_widgets::{
         Blocks, MAIN_WINDOW, MonitorInfo, Placement, Window, WindowButtons, WindowId, WindowKind, answer,

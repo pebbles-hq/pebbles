@@ -55,6 +55,8 @@ struct FocusManager {
     /// Editors that consume Tab for indent/outdent (code editors) rather than letting Tab
     /// traverse focus (single-line text fields). Read by the shell via [`focused_wants_tab`].
     wants_tab: HashSet<FocusKey>,
+    /// Nodes that Enter activates only when nothing else wants it ([`FocusNode::set_enter_goes_on`]).
+    enter_goes_on: HashSet<FocusKey>,
     /// Nodes whose one-shot `autofocus` has already been consumed. Autofocus must fire
     /// exactly once (on the node's first mount) — NOT every render in which nothing is
     /// focused, which would let an autofocus field yank focus back after the user blurs
@@ -111,6 +113,7 @@ fn with_mgr<R>(f: impl FnOnce(&mut FocusManager) -> R) -> R {
                 keys: HashMap::new(),
                 raw: HashMap::new(),
                 wants_tab: HashSet::new(),
+                enter_goes_on: HashSet::new(),
                 autofocused: HashSet::new(),
                 scope_of: HashMap::new(),
                 restore: HashMap::new(),
@@ -387,6 +390,15 @@ impl FocusNode {
         });
     }
 
+    /// This node is no button (a checkbox, a radio button, a switch): in a form or a dialog Enter presses the default button while it has
+    /// the focus, as in a browser. Space still activates it, and Enter too where there is no default button.
+    pub fn set_enter_goes_on(&self) {
+        let key = self.key();
+        with_mgr(|m| {
+            m.enter_goes_on.insert(key);
+        });
+    }
+
     /// Register a NON-editor key handler: while focused, keys route to `handler` (after
     /// editors), which returns whether it consumed the key. For focusable widgets that
     /// want arrow-key navigation (charts, custom lists) without being text editors.
@@ -483,6 +495,7 @@ pub fn unregister(id: ElementId) {
         m.keys.remove(&key);
         m.raw.remove(&key);
         m.wants_tab.remove(&key);
+        m.enter_goes_on.remove(&key);
         m.scope_of.remove(&key);
         // Let a genuine remount of this id autofocus again.
         m.autofocused.remove(&key);
@@ -506,6 +519,12 @@ pub fn focused_is_editor() -> bool {
 pub fn focused_wants_tab() -> bool {
     let focused = focus_signal().peek();
     with_mgr(|m| focused.is_some_and(|k| m.wants_tab.contains(&k)))
+}
+
+/// Whether Enter is free for a default button: nothing has the focus, or something that leaves it ([`FocusNode::set_enter_goes_on`]).
+pub fn enter_is_free() -> bool {
+    let focused = focus_signal().peek();
+    with_mgr(|m| focused.is_none_or(|k| m.enter_goes_on.contains(&k)))
 }
 
 /// Whether a text editor currently holds focus (so clipboard intents have a
