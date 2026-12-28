@@ -208,6 +208,18 @@ fn kept_inside_it_turns_to_the_other_side_and_is_pushed_from_the_edges() {
 }
 
 #[test]
+fn a_box_that_only_wraps_the_follower_is_not_the_room_it_stays_in() {
+    let link = LayerLink::new();
+    let menu = below(&link, sized(80.0, 40.0)).keep_inside(8.0);
+    let target =
+        Positioned::new(composited_transform_target(&link, sized(60.0, 20.0))).left(330.0).top(270.0);
+    let wrapped = pebbles_widgets::keyed("menu", pebbles_widgets::container().child(menu));
+    let layer = Positioned::fill(stack(vec![wrapped.into_widget()]));
+    let (ui, _) = mounted(stack(vec![target.into_widget(), layer.into_widget()]).into_widget());
+    assert_eq!(follower_at(&ui).origin(), (312.0, 226.0).into());
+}
+
+#[test]
 fn a_follower_at_rest_repaints_nothing() {
     let link = LayerLink::new();
     let (mut ui, mut text) = mounted(page(&link, (50.0, 30.0), 1.5, below(&link, sized(80.0, 40.0))));

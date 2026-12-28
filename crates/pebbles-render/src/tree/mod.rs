@@ -791,13 +791,28 @@ impl RenderTree {
             self.nodes.get(*t).and_then(|n| n.object.as_deref()).is_some_and(same) && !self.is_within(*t, id)
         });
         let placed = target.and_then(|t| {
-            let at = Affine::translate((node.offset.x, node.offset.y))
+            let mut at = Affine::translate((node.offset.x, node.offset.y))
                 * node.layout_transform.unwrap_or(Affine::IDENTITY);
-            let parent = match node.parent {
+            // What it stays inside of: the first box around it that is larger than it. A box that only wraps it (a key, a
+            // semantics node) is no room.
+            let hugs = |p: RenderId| {
+                let (a, b) = (self.nodes[p].size, node.size);
+                (a.width - b.width).abs() < 0.01 && (a.height - b.height).abs() < 0.01
+            };
+            let mut room = node.parent;
+            while let Some(p) = room.filter(|p| hugs(*p)) {
+                let Some(up) = self.nodes[p].parent else { break };
+                let own = &self.nodes[p];
+                at = Affine::translate((own.offset.x, own.offset.y))
+                    * node_transform(own).unwrap_or(Affine::IDENTITY)
+                    * at;
+                room = Some(up);
+            }
+            let room = match room {
                 Some(p) => (self.frame_of(p), self.nodes[p].size),
                 None => (Affine::IDENTITY, node.size),
             };
-            follower.place((self.frame_of(t), self.nodes[t].size), parent, at, node.size)
+            follower.place((self.frame_of(t), self.nodes[t].size), room, at, node.size)
         });
         let near =
             |a: Affine, b: Affine| a.as_coeffs().iter().zip(b.as_coeffs()).all(|(x, y)| (x - y).abs() < 1e-6);

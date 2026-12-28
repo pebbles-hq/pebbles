@@ -75,7 +75,7 @@ pub struct RenderLinkFollower {
     pub offset: Offset,
     /// Without a target: shown where the layout put it, or not at all.
     pub show_when_unlinked: bool,
-    /// Kept this far from the edges of the parent, and on the other side of the target when it doesn't fit on this one.
+    /// Kept this far from the edges of the nearest box around it that is larger than it, and on the other side of the target when it doesn't fit on this one.
     pub keep_inside: Option<f64>,
     /// Where it is beside its target, from where the layout put it. `None`: there is no target.
     pub(crate) placed: Option<Affine>,
@@ -97,8 +97,8 @@ impl RenderLinkFollower {
         self.placed.is_none() && !self.show_when_unlinked
     }
 
-    /// The follower's transform, from the frames of the target and of the place the layout gave the follower (its parent's frame and
-    /// `at`, its place in the parent).
+    /// The follower's transform, from the frames of the target and of the place the layout gave the follower (the frame of the
+    /// room around it and `at`, its place in there).
     pub(crate) fn place(
         &self,
         (target, target_size): (Affine, Size),

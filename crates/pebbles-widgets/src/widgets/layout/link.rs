@@ -88,8 +88,8 @@ impl CompositedTransformFollower {
         self.show_when_unlinked = show;
         self
     }
-    /// Stay `margin` away from the parent's edges, and go to the target's other side when there is no room on this one, as a browser
-    /// places a menu (not in Flutter).
+    /// Stay `margin` away from the edges of the nearest box around it that is larger than it (the layer it is in), and go to the target's
+    /// other side when there is no room on this one, as a browser places a menu (not in Flutter).
     pub fn keep_inside(mut self, margin: f64) -> Self {
         self.keep_inside = Some(margin);
         self
