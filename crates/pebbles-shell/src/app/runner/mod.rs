@@ -105,7 +105,7 @@ fn install_clipboard() {
         move |text| {
             *last.borrow_mut() = text.to_string();
             // Best-effort push to the OS clipboard (async Promise, fire-and-forget).
-            if let Some(win) = web_sys::window() {
+            if let Some(win) = crate::web_window::in_use() {
                 let _ = win.navigator().clipboard().write_text(text);
             }
         },
@@ -133,6 +133,9 @@ pub(crate) enum PebblesUserEvent {
     /// (web) The browser URL changed (Back/Forward/popstate) — the router already
     /// updated its location; wake to re-render at the new route.
     RouteChanged,
+    /// (web) Something about a window of its own (`web_window.rs`).
+    #[cfg(target_family = "wasm")]
+    WebWindow(WindowId, crate::web_window::WebWindowEvent),
     /// (web) An async GPU recovery could not rebuild the context or surface (08 §6.6).
     GpuRecoveryFailed { window: Arc<Window>, error: String },
     /// (native) The render thread finished a packet (08 §17.3 step 5).
@@ -1081,7 +1084,11 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
 
     /// Deliver an off-stack event. Today the only one is web GPU bring-up finishing
     /// (see [`PebblesUserEvent`]); desktop never sends one.
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PebblesUserEvent) {
+    fn user_event(
+        &mut self,
+        #[cfg_attr(not(target_family = "wasm"), allow(unused_variables))] event_loop: &ActiveEventLoop,
+        event: PebblesUserEvent,
+    ) {
         let _block = BlockWatch::new("user event");
         match event {
             PebblesUserEvent::SurfaceReady { context, surface, window } => {
@@ -1210,6 +1217,8 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 self.ui.make_current();
                 self.request_redraw();
             }
+            #[cfg(target_family = "wasm")]
+            PebblesUserEvent::WebWindow(id, event) => self.web_window_event(event_loop, id, event),
         }
     }
 
@@ -1249,6 +1258,9 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
         // Route window-scoped globals (overlay/dialog signals) to the main window while
         // we handle its input (event handlers don't otherwise set the current window).
         self.ui.make_current();
+        if input::uses_window(&event) {
+            pebbles_core::focus::window_used(self.ui.window_id());
+        }
         // Feed the event to the accessibility adapter before the app handles it.
         if let Some(win) = self.active.as_ref().map(|a| a.window.clone())
             && let Some(a11y) = self.a11y.as_mut()
@@ -1639,6 +1651,8 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                     }
                 })
                 .collect();
+            #[cfg(target_family = "wasm")]
+            let list = crate::web_window::screen().map_or(list, |s| vec![s]);
             pebbles_widgets::set_monitors(list);
         }
         // Open/close any secondary windows requested since the last turn.

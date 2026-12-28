@@ -411,6 +411,7 @@ impl Harness {
     /// when no widget handles the multi-tap.
     fn click_n(&mut self, at: Offset, n: u32) {
         self.ui.make_current();
+        pebbles_core::focus::window_used(self.ui.window_id());
         // A press on a scrollbar belongs to the bar (it captures the pointer), as in the shell.
         if self.ui.begin_scrollbar_drag(at) {
             self.ui.end_scrollbar_drag();
@@ -475,6 +476,7 @@ impl Harness {
     /// Send a keyboard intent to the focused editor, then run a frame.
     pub fn key(&mut self, input: pebbles_core::KeyInput) {
         self.ui.make_current();
+        pebbles_core::focus::window_used(self.ui.window_id());
         self.ui.dispatch_key(input);
         self.frame();
     }
@@ -503,6 +505,7 @@ impl Harness {
         use pebbles_core::keyboard::{LogicalKey, NamedKey};
         use pebbles_core::{KeyEventResult, KeyInput, ShortcutKey};
         self.ui.make_current();
+        pebbles_core::focus::window_used(self.ui.window_id());
         let escape = event.logical == LogicalKey::Named(NamedKey::Escape);
         let stage = if escape && pebbles_widgets::overlay::is_open() {
             pebbles_widgets::overlay::hide_overlay();

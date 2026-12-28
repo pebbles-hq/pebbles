@@ -15,6 +15,10 @@ thread_local! {
 impl Runner {
     /// Create/close secondary windows requested by app code this turn.
     pub(super) fn pump_windows(&mut self, event_loop: &ActiveEventLoop) {
+        // (web) The first ones wait until there is a GPU to draw them with.
+        if cfg!(target_family = "wasm") && self.sink.is_none() {
+            return;
+        }
         for spec in pebbles_widgets::window::take_open_requests() {
             self.open_window(event_loop, spec);
         }
@@ -48,6 +52,8 @@ impl Runner {
             match cmd {
                 SetTitle(id, t) => {
                     if let Some(w) = target(id) {
+                        #[cfg(target_family = "wasm")]
+                        crate::web_window::set_title(w, &t);
                         w.set_title(&t);
                     }
                 }
@@ -73,17 +79,25 @@ impl Runner {
                 }
                 SetPosition(id, x, y) => {
                     if let Some(w) = target(id) {
+                        #[cfg(target_family = "wasm")]
+                        if crate::web_window::set_position(w, x, y) {
+                            continue;
+                        }
                         w.set_outer_position(winit::dpi::LogicalPosition::new(x, y));
                     }
                 }
                 SetSize(id, width, height) => {
                     if let Some(w) = target(id) {
+                        #[cfg(target_family = "wasm")]
+                        if crate::web_window::set_size(w, (width, height)) {
+                            continue;
+                        }
                         let _ = w.request_inner_size(LogicalSize::new(width, height));
                     }
                 }
                 Focus(id) => {
                     if let Some(w) = target(id) {
-                        w.focus_window();
+                        bring_forward(w);
                     }
                 }
                 SetFullscreen(id, on) => {
@@ -183,33 +197,8 @@ impl Runner {
         }
     }
 
+    /// Bring a secondary window up. On the web it is a window of the browser, or a panel in the page (`web_window.rs`).
     pub(super) fn open_window(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        spec: pebbles_widgets::window::WindowSpec,
-    ) {
-        // Secondary OS windows are desktop-only: web has a single canvas and mobile
-        // a single activity/scene, and the surface bring-up here blocks (which the
-        // browser main thread forbids). Degrade to a logged no-op rather than hang —
-        // see PLATFORMS.md.
-        #[cfg(target_family = "wasm")]
-        {
-            let _ = (event_loop, spec);
-            pebbles_core::log::warn(
-                pebbles_core::log::Cat::General,
-                "window() (secondary windows) is desktop-only — ignored on web".to_string(),
-            );
-        }
-
-        #[cfg(not(target_family = "wasm"))]
-        {
-            self.open_window_native(event_loop, spec);
-        }
-    }
-
-    /// The real secondary-window bring-up (desktop only; see [`open_window`]).
-    #[cfg(not(target_family = "wasm"))]
-    fn open_window_native(
         &mut self,
         event_loop: &ActiveEventLoop,
         spec: pebbles_widgets::window::WindowSpec,
@@ -236,28 +225,25 @@ impl Runner {
                 size = (size.0.max(least.0), size.1.max(least.1));
             }
         }
-        let mut attrs = WindowAttributes::default()
-            .with_title(spec.title.clone())
-            .with_inner_size(LogicalSize::new(size.0, size.1))
-            .with_resizable(spec.resizable)
-            .with_maximized(spec.maximized)
-            .with_decorations(spec.decorations);
-        if let Some((w, h)) = spec.min_size {
-            attrs = attrs.with_min_inner_size(LogicalSize::new(w, h));
-        }
-        if let Some((w, h)) = spec.max_size {
-            attrs = attrs.with_max_inner_size(LogicalSize::new(w, h));
-        }
-        if let Some((x, y)) = spec.place(size) {
-            attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
-        }
-        if let Some(icon) = &spec.icon
-            && let Ok(i) = winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height)
-        {
-            attrs = attrs.with_window_icon(Some(i));
-        }
-        attrs = with_app_id(attrs, self.app_id.as_deref());
-        attrs = crate::window_owner::attributes(attrs, &spec, owner.as_deref());
+        #[cfg(target_family = "wasm")]
+        let host = {
+            // Where the page is on the screen, for a place beside or over it.
+            if let Some(b) = near.and_then(|w| crate::web_window::bounds(w)) {
+                pebbles_widgets::window::set_window_bounds(spec.owner.unwrap_or_default(), b);
+            }
+            let Some(host) = crate::web_window::open(&spec, size, spec.place(size)) else {
+                open_failed(&spec, &mut ui);
+                return;
+            };
+            host
+        };
+        #[cfg(target_family = "wasm")]
+        let attrs = {
+            use winit::platform::web::WindowAttributesExtWebSys as _;
+            WindowAttributes::default().with_title(spec.title.clone()).with_canvas(Some(host.canvas()))
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let attrs = self.window_attributes(&spec, size, owner.as_deref());
         // A secondary window failing must NOT take down the app (the main window is fine) —
         // log and skip opening it, unlike the fatal main-window path.
         let window = match event_loop.create_window(attrs) {
@@ -281,9 +267,14 @@ impl Runner {
                 return;
             }
         };
+        #[cfg(not(target_family = "wasm"))]
         crate::window_owner::adopt(&window, &spec, owner.as_deref());
+        #[cfg(target_family = "wasm")]
+        if let Some(proxy) = &self.proxy {
+            host.attach(&window, spec.id, proxy);
+        }
         window.set_ime_allowed(true); // enable IME composition on secondary windows too
-        let physical = window.inner_size();
+        let physical = metrics(&window).1;
         // 08 §17.5: the surface is created here (the UI thread) and adopted by the sink.
         let Some(sink) = self.sink.as_mut() else {
             open_failed(&spec, &mut ui);
@@ -305,7 +296,7 @@ impl Runner {
         }
         // This window's real metrics.
         ui.make_current();
-        let (scale, phys) = (window.scale_factor(), window.inner_size());
+        let (scale, phys) = metrics(&window);
         if let Some(l) = lifecycle::logical_size((phys.width, phys.height), scale) {
             pebbles_widgets::overlay::set_window_size(l.width, l.height);
             pebbles_widgets::set_device_pixel_ratio(scale);
@@ -341,6 +332,68 @@ impl Runner {
             },
         );
         self.sync_blocked();
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn window_attributes(
+        &self,
+        spec: &pebbles_widgets::window::WindowSpec,
+        size: (u32, u32),
+        owner: Option<&Window>,
+    ) -> WindowAttributes {
+        let mut attrs = WindowAttributes::default()
+            .with_title(spec.title.clone())
+            .with_inner_size(LogicalSize::new(size.0, size.1))
+            .with_resizable(spec.resizable)
+            .with_maximized(spec.maximized)
+            .with_decorations(spec.decorations);
+        if let Some((w, h)) = spec.min_size {
+            attrs = attrs.with_min_inner_size(LogicalSize::new(w, h));
+        }
+        if let Some((w, h)) = spec.max_size {
+            attrs = attrs.with_max_inner_size(LogicalSize::new(w, h));
+        }
+        if let Some((x, y)) = spec.place(size) {
+            attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
+        }
+        if let Some(icon) = &spec.icon
+            && let Ok(i) = winit::window::Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height)
+        {
+            attrs = attrs.with_window_icon(Some(i));
+        }
+        attrs = with_app_id(attrs, self.app_id.as_deref());
+        crate::window_owner::attributes(attrs, spec, owner)
+    }
+
+    /// (web) What `web_window` reports about one of its windows.
+    #[cfg(target_family = "wasm")]
+    pub(super) fn web_window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        wid: WindowId,
+        event: crate::web_window::WebWindowEvent,
+    ) {
+        use crate::web_window::WebWindowEvent as E;
+        if let Some(w) = self.windows.get(&wid) {
+            publish_bounds(w.id, &w.window);
+        }
+        match event {
+            E::Frame => self.secondary_event(wid, WindowEvent::RedrawRequested),
+            E::Resized => {
+                let size = self.windows.get(&wid).map(|w| metrics(&w.window).1);
+                if let Some(size) = size {
+                    self.secondary_event(wid, WindowEvent::Resized(size));
+                }
+            }
+            E::Shown(shown) => {
+                if let Some(w) = self.windows.get_mut(&wid) {
+                    w.ui.make_current();
+                    secondary_lifecycle(w, Lifecycle::Occluded(!shown));
+                }
+            }
+            E::Closed => self.close_secondary(wid),
+        }
+        self.pump_windows(event_loop);
     }
 
     /// The open window with this id, the main one included.
@@ -382,7 +435,7 @@ impl Runner {
         };
         let Some(by) = pebbles_widgets::window::blocked_by(id) else { return false };
         if pressed && let Some(w) = self.window_of(by) {
-            w.focus_window();
+            bring_forward(w);
             w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
         }
         true
@@ -400,10 +453,18 @@ impl Runner {
             self.close_secondary(window_id);
             return;
         }
+        // (web) winit looks at the main page for this; `web_window` knows it.
+        #[cfg(target_family = "wasm")]
+        if matches!(event, WindowEvent::Occluded(_)) && crate::web_window::is(window_id) {
+            return;
+        }
         let Some(mut w) = self.windows.remove(&window_id) else { return };
         // Route window-scoped globals (overlay/dialog signals) to THIS window while we
         // handle its input — event handlers don't otherwise set the current window.
         w.ui.make_current();
+        if input::uses_window(&event) {
+            pebbles_core::focus::window_used(w.ui.window_id());
+        }
         if input::is_user_input(&event) {
             w.pacer.note_input();
         }
@@ -569,7 +630,7 @@ impl Runner {
         self.sync_blocked();
         self.release_window(w.window);
         if blocked && let Some(owner) = owner.and_then(|o| self.window_of(o)) {
-            owner.focus_window();
+            bring_forward(owner);
         }
     }
 
@@ -586,6 +647,13 @@ impl Runner {
     fn release_window(&mut self, window: Arc<Window>) {
         redraw::forget(window.id());
         let released = self.sink.as_mut().is_none_or(|sink| sink.remove_window(window.id()));
+        #[cfg(target_family = "wasm")]
+        {
+            crate::web_window::close(window.id());
+            // The click that closed it may still be in one of its listeners.
+            let window = Arc::clone(&window);
+            wasm_bindgen_futures::spawn_local(async move { drop(window) });
+        }
         if !released {
             self.retired_windows.push(window);
         }
@@ -643,7 +711,6 @@ fn teardown(w: &mut WindowRuntime) {
 }
 
 /// A window that never came up still "closes", so app state waiting on it resets.
-#[cfg(not(target_family = "wasm"))]
 fn open_failed(spec: &pebbles_widgets::window::WindowSpec, ui: &mut Ui) {
     ui.make_current();
     if let Some(f) = &spec.on_close {
@@ -674,7 +741,28 @@ fn publish_bounds(id: u64, window: &Window) {
     );
 }
 #[cfg(target_family = "wasm")]
-fn publish_bounds(_id: u64, _window: &Window) {}
+fn publish_bounds(id: u64, window: &Window) {
+    if let Some(b) = crate::web_window::bounds(window) {
+        pebbles_widgets::window::set_window_bounds(id, b);
+    }
+}
+
+/// The pixel ratio of `window` and its size in pixels.
+pub(super) fn metrics(window: &Window) -> (f64, winit::dpi::PhysicalSize<u32>) {
+    #[cfg(target_family = "wasm")]
+    if let Some(known) = crate::web_window::metrics(window) {
+        return known;
+    }
+    (window.scale_factor(), window.inner_size())
+}
+
+/// To the front, with the keyboard.
+fn bring_forward(window: &Window) {
+    #[cfg(target_family = "wasm")]
+    crate::web_window::focus(window);
+    #[cfg(not(target_family = "wasm"))]
+    window.focus_window();
+}
 
 /// Publish a secondary window's maximised / full-screen / minimised / focused state
 /// (`window::window_state(id)`), as the main window does — app-drawn title bars read it.

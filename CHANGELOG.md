@@ -71,10 +71,16 @@ All notable changes to Pebbles are documented here. The format follows
 - `this_window()`, `window_owner`, `owned_windows`, `MAIN_WINDOW`.
 - `ports::<A, B>()`: two ends of a line between two windows, each with what it sends and what it hears.
 - `TestWindows` knows owners, blocking and sizes from the content, and has `click_into`.
-- Example: `windows`. Not checked by hand yet: Windows, macOS and Wayland.
+- **On the web too**: `window(..)` opens a window of the browser, drawn by the same program, so signals, `Channel` and the GPU device are shared as
+  on the desktop. When the browser opens none (no click or key, or its user forbids it), the content is a panel in the page with a title bar
+  to move and close it by. What a browser doesn't let a page do is in PLATFORMS.md. The limit of the web program's size goes up by 0.8% for it.
+- Example: `windows`. Checked by hand on X11, in Chrome (WebGPU and WebGL2) and in Safari's engine (WebKitGTK); not yet: Windows, macOS,
+  Wayland, Firefox.
 
 ### Fixed: windows
 - `Channel::on` hears every message. Two sent within one frame were heard as one.
+- Each window keeps its own keyboard focus. `autofocus` works in a window opened from another one, keys no longer go to the widget
+  that had focus in the window before, and a window that is used again has its focus back.
 - A widget does not stay hovered after the pointer has gone to another window.
 
 ### Changed: Material looks like Material 3

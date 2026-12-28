@@ -28,6 +28,10 @@ pub(super) const SERVE_STARVED: bool = cfg!(target_os = "windows");
 /// Request a frame for `window` (use instead of `Window::request_redraw`).
 pub(super) fn request(window: &Window) {
     PENDING.with(|p| p.borrow_mut().insert(window.id()));
+    #[cfg(target_family = "wasm")]
+    if crate::web_window::request_frame(window) {
+        return;
+    }
     window.request_redraw();
 }
 

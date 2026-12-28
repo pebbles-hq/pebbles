@@ -1,5 +1,5 @@
-//! Windows of their own, connected with the main one: an inspector beside it, a palette that stays over it, a question that blocks it and
-//! answers, a splash without the system's frame. Each has its own content and look; the count is one signal in all of them, and the
+//! Windows of their own, connected with the main one: an inspector that shares its state, a palette that stays over it, a question that blocks it and
+//! answers, a splash without the system's frame. Each has its own content and look; the count and the name are signals in all of them, and the
 //! palette talks with the main window through two `Port`s.
 //!
 //! `cargo run -p pebbles --example windows`
@@ -14,11 +14,16 @@ enum Choice {
 
 thread_local! {
     static COUNT: Signal<i32> = create_root_signal(0);
+    static NAME: Signal<String> = create_root_signal("Report".to_string());
     static LOG: Signal<Vec<String>> = create_root_signal(vec!["Nothing happened yet".to_string()]);
 }
 
 fn count() -> Signal<i32> {
     COUNT.with(|c| *c)
+}
+
+fn name() -> Signal<String> {
+    NAME.with(|n| *n)
 }
 
 fn say(line: impl Into<String>) {
@@ -45,6 +50,7 @@ fn inspector() -> AnyWidget {
     body(vec![
         text(format!("The count is {}", count().get())).size(16.0).into_widget(),
         button("Add one").on_pressed(|| count().update(|c| *c += 1)).into_widget(),
+        text_field().bind(name()).width(200.0).into_widget(),
     ])
 }
 
@@ -104,7 +110,7 @@ fn splash() -> AnyWidget {
 fn open(what: &str) {
     match what {
         "Inspector" => {
-            window(component(inspector)).title("Inspector").size(260, 140).remember("inspector").open();
+            window(component(inspector)).title("Inspector").size(260, 190).remember("inspector").open();
         }
         "Palette" => {
             let (mine, theirs) = ports::<i32, String>();
@@ -147,7 +153,9 @@ fn open(what: &str) {
 
 fn main_window() -> AnyWidget {
     let lines = LOG.with(|l| l.get());
-    let mut children = vec![text(format!("The count is {}", count().get())).size(16.0).into_widget()];
+    let mut children = vec![
+        text(format!("The count is {}, the name {}", count().get(), name().get())).size(16.0).into_widget(),
+    ];
     children.extend(
         ["Inspector", "Palette", "Ask", "Splash"]
             .map(|w| button(w).on_pressed(move || open(w)).into_widget()),

@@ -205,17 +205,16 @@ impl FrameSink {
     }
 
     /// The instance the UI thread creates surfaces with (08 §17.5).
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn instance(&self) -> wgpu::Instance {
         match self {
             Self::Inline(state) => state.ctx.instance(),
+            #[cfg(not(target_family = "wasm"))]
             Self::Threaded(thread) => thread.instance(),
         }
     }
 
     /// 08 §17.5: adopt a surface the UI thread created (a new window, or a replacement after
     /// `SurfaceLost`). Inline adopts now; threaded hands it to the render thread.
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn add_window(
         &mut self,
         key: WindowKey,
@@ -224,11 +223,12 @@ impl FrameSink {
     ) -> Result<(), String> {
         match self {
             Self::Inline(state) => {
-                let surface = pollster::block_on(state.ctx.adopt_surface(surface, size))
+                let surface = at_once(state.ctx.adopt_surface(surface, size))?
                     .map_err(|e| super::gpu::error_text(&e))?;
                 state.adopt(key, surface);
                 Ok(())
             }
+            #[cfg(not(target_family = "wasm"))]
             Self::Threaded(thread) => {
                 thread.add_window(key, surface, size);
                 Ok(())
@@ -247,6 +247,23 @@ impl FrameSink {
             #[cfg(not(target_family = "wasm"))]
             Self::Threaded(thread) => thread.remove_window(key),
         }
+    }
+}
+
+/// Run `f` to its end.
+#[cfg(not(target_family = "wasm"))]
+fn at_once<T>(f: impl Future<Output = T>) -> Result<T, String> {
+    Ok(pollster::block_on(f))
+}
+
+/// Run `f` to its end. A page cannot wait for one, and this needn't: with WebGPU another window uses the device that is there, with
+/// WebGL2 it gets one of its own, and wgpu has that ready in the first poll.
+#[cfg(target_family = "wasm")]
+fn at_once<T>(f: impl Future<Output = T>) -> Result<T, String> {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(f).poll(&mut context) {
+        std::task::Poll::Ready(v) => Ok(v),
+        std::task::Poll::Pending => Err("the browser has no device ready for it".into()),
     }
 }
 

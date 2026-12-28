@@ -24,6 +24,17 @@ pub(super) fn is_user_input(event: &WindowEvent) -> bool {
     )
 }
 
+/// Whether `event` says that the window it is for is the one in use, for the focus that goes with it.
+pub(super) fn uses_window(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::Focused(true)
+            | WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { state: ElementState::Pressed, .. }
+            | WindowEvent::Touch(_)
+    )
+}
+
 /// A place no widget is at: where the pointer is for a window it has left.
 pub(super) const NOWHERE: Offset = Offset::new(-1.0e6, -1.0e6);
 

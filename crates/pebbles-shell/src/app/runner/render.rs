@@ -715,8 +715,7 @@ impl Runner {
         let dt = w.last_frame_t.map_or(1.0 / 60.0, |t| (now - t).clamp(0.0, 0.05));
         w.last_frame_t = Some(now);
         let scrolling = w.ui.tick_scrolls(dt);
-        let scale = w.window.scale_factor();
-        let phys = w.window.inner_size();
+        let (scale, phys) = windows::metrics(&w.window);
         let Some(logical) = lifecycle::logical_size((phys.width, phys.height), scale) else {
             return;
         };
@@ -818,12 +817,12 @@ fn submit_frame(
         (None, None)
     };
     *frame_id += 1;
-    let size = window.inner_size();
+    let (scale_factor, size) = windows::metrics(window);
     let packet = FramePacket {
         frame_id: *frame_id,
         scene: std::mem::replace(frame, Scene::new()),
         size: (size.width, size.height),
-        scale_factor: window.scale_factor(),
+        scale_factor,
         base_color,
         sync: sync_tx,
         input: pacer.take_input(),

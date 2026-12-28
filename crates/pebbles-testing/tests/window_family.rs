@@ -9,7 +9,7 @@ use pebbles_core::{
     IntoWidget, Port, Signal, channel, component, component_props, create_root_signal, ports,
 };
 use pebbles_foundation::{CrossAxisAlignment, MainAxisSize, Offset, Rect, Size};
-use pebbles_testing::TestWindows;
+use pebbles_testing::{Harness, TestWindows};
 use pebbles_widgets::window::{
     self as w, Blocks, MAIN_WINDOW, Placement, WindowBounds, WindowButtons, WindowKind, answer, blocked_by,
     owned_windows, place_window, this_window, window, window_bounds,
@@ -268,4 +268,50 @@ fn a_window_stops_listening_when_it_closes_and_hears_once_however_often_it_rende
     windows.pump();
     mine.send(4);
     assert_eq!(seen.borrow().len(), 2, "gone with its window");
+}
+
+thread_local! { static ASKED: RefCell<Vec<Option<Choice>>> = const { RefCell::new(Vec::new()) }; }
+
+fn asks() -> AnyWidget {
+    let ask = || {
+        window(component(asked)).kind(WindowKind::Dialog).open_for(|c: Option<Choice>| {
+            ASKED.with(|a| a.borrow_mut().push(c));
+        });
+    };
+    column(vec![
+        button("Other").on_pressed(|| {}).into_widget(),
+        button("Ask").autofocus().on_pressed(ask).into_widget(),
+    ])
+    .into_widget()
+}
+
+fn asked() -> AnyWidget {
+    column(vec![
+        button("Discard").on_pressed(|| answer(Choice::Discard)).into_widget(),
+        button("Save").autofocus().on_pressed(|| answer(Choice::Save)).into_widget(),
+    ])
+    .into_widget()
+}
+
+#[test]
+fn each_window_keeps_its_own_focus() {
+    let mut windows = desktop();
+    let mut main = Harness::new().window(300.0, 200.0);
+    main.mount_widget(component(asks).into_widget());
+    main.draw();
+    for (round, keys) in [&["Enter"][..], &["Tab", "Enter"][..]].into_iter().enumerate() {
+        // From the keyboard each time: what had focus here before the question has it again.
+        main.press("Enter");
+        windows.pump();
+        assert_eq!(windows.windows.len(), 1, "round {round}: one question");
+        let id = windows.focused;
+        let question = &mut windows.get(id).unwrap().harness;
+        question.draw();
+        for k in keys {
+            question.press(k);
+        }
+        windows.pump();
+        assert!(windows.windows.is_empty(), "round {round}: Enter answers it and doesn't ask again");
+    }
+    assert_eq!(ASKED.with(|a| a.borrow().clone()), [Some(Choice::Save), Some(Choice::Discard)]);
 }

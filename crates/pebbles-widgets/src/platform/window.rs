@@ -321,9 +321,9 @@ pub struct Window {
 /// Create a [`Window`] hosting `content` (opens ~640×480 by default).
 ///
 /// # Platform support
-/// **Desktop only** (Linux/macOS/Windows). Web has a single canvas and mobile a
-/// single scene, so opening a secondary window is ignored there (a warning is
-/// logged) — the app keeps running. See `PLATFORMS.md`.
+/// A window of the system on the desktop (Linux, macOS, Windows), a window of the browser on the
+/// web. A browser opens one only as an answer to a click or key, and its user can forbid it: then
+/// the content is a panel in the page. Mobile has a single scene. See `PLATFORMS.md`.
 pub fn window(content: impl IntoWidget) -> Window {
     Window {
         root: content.into_widget(),

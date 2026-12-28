@@ -36,8 +36,8 @@ that touch the OS in a platform-specific way have restrictions:
 
 | Capability | API / feature | Linux | macOS | Windows | Web |
 |---|---|:--:|:--:|:--:|:--:|
-| Secondary / multiple windows | `window()`, `monitors()` | ✅ | ✅ | ✅ | ❌ |
-| Windows that belong to and block another | `owner`, `blocks`, `kind`, `open_for` | ✅ | ✅ | ✅ | ❌ |
+| Secondary / multiple windows | `window()`, `monitors()` | ✅ | ✅ | ✅ | ✅¹³ |
+| Windows that belong to and block another | `owner`, `blocks`, `kind`, `open_for` | ✅ | ✅ | ✅ | ✅¹³ |
 | Native OS menu bar | `App::menu` (`native-menus`) | 🔶¹ | ✅ | ✅ | ❌ |
 | System-wide global hotkeys | `register_global_hotkey` (`global-hotkeys`) | 🔶² | ✅ | ✅ | ❌ |
 | Native folder picker | `pick_folder` (`file-dialogs`) | ✅ | ✅ | ✅ | ❌³ |
@@ -115,6 +115,12 @@ that touch the OS in a platform-specific way have restrictions:
     currently hardcode `false` (native detection is a follow-up).
     The `PEBBLES_REDUCED_MOTION` env var forces it on any platform (tests, kiosks,
     headless captures).
+13. **Web windows** are windows of the browser (`window.open`), drawn by the same program: signals, `Channel` and the GPU device are
+    shared as on the desktop, and a window draws on while the page is covered. What a browser doesn't let a page do: open one without a
+    click or key (then, and when the user blocks pop-ups, the content is shown in the page, as a panel with a title bar to move and close
+    it by); leave the frame and the address line away; keep one over its owner or out of the taskbar; maximise, minimise or choose the
+    frame's buttons. Blocking is done by Pebbles alone. `on_close_requested` that says no makes the browser ask the user. The windows
+    close with the page, on a reload too. `App::web_ime` (CJK composition) works in the main page only.
 
 ## Out of scope for 0.1.0
 
@@ -149,7 +155,7 @@ are compile-time constants (zero cost, dead branch removed):
 use pebbles::prelude::*; // brings `platform` + `Platform` into scope
 
 if platform::is_desktop() {
-    open_settings_in_a_new_window();   // window() is desktop-only for now
+    register_the_global_hotkey();   // no web page can do that
 }
 
 // Platform-specific copy, the exact match form:
@@ -175,7 +181,7 @@ still won't crash — it degrades as described next.
 Pebbles **degrades gracefully — it does not crash.** Calling a capability on a
 platform that lacks it does the sensible thing and logs a one-line warning:
 
-- `window()` on web → ignored (single surface), warning logged.
+- `window()` on web when the browser opens no window → shown in the page, warning logged.
 - `pick_folder` on web → resolves as cancelled.
 - `register_global_hotkey` on Wayland → returns an error you can handle.
 - `router::back()` on desktop with no history → returns `false` (nothing to undo).

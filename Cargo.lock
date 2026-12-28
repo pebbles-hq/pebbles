@@ -2778,6 +2778,7 @@ dependencies = [
  "arboard",
  "console_error_panic_hook",
  "global-hotkey",
+ "js-sys",
  "kurbo",
  "libc",
  "muda",

@@ -7,7 +7,8 @@
 //! focus moves. A node's identity is `(window, element id)` — the window keeps two
 //! windows' nodes distinct even though their element ids collide. There is one
 //! primary focus across all windows (like the OS: one focused widget at a time),
-//! but Tab traversal stays within a window.
+//! but Tab traversal stays within a window, and a window gets back what had focus in
+//! it when it is used again ([`window_used`]).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -65,6 +66,10 @@ struct FocusManager {
     /// scope (from outside it). When the scope unmounts (a dialog closes) focus goes
     /// back there — Flutter's route pop / the web's dialog focus restoration.
     restore: HashMap<u64, Option<FocusKey>>,
+    /// The window the keyboard is in, as far as anyone told ([`window_used`]).
+    used: Option<u32>,
+    /// What has focus in the windows the keyboard is not in, for when it comes to them.
+    waiting: HashMap<u32, FocusKey>,
 }
 
 thread_local! {
@@ -109,6 +114,8 @@ fn with_mgr<R>(f: impl FnOnce(&mut FocusManager) -> R) -> R {
                 autofocused: HashSet::new(),
                 scope_of: HashMap::new(),
                 restore: HashMap::new(),
+                used: None,
+                waiting: HashMap::new(),
             });
         }
         f(cell.as_mut().expect("FocusManager initialized just above when cell was None"))
@@ -148,6 +155,12 @@ pub fn set_focus(next: Option<FocusKey>) {
         if to != 0 && from != to {
             m.restore.entry(to).or_insert(old);
         }
+        if let (Some(from), Some(to)) = (old, next)
+            && from.0 != to.0
+        {
+            m.waiting.insert(from.0, from);
+            m.waiting.remove(&to.0);
+        }
         (m.focus, old, old_cb, new_cb)
     });
     if old == next {
@@ -162,6 +175,33 @@ pub fn set_focus(next: Option<FocusKey>) {
     }
     if let Some(cb) = new_cb {
         cb(true);
+    }
+}
+
+/// Shell: the keyboard is in `window` now (the system activated it, or a key arrived there). What had focus in it gets it back, or a
+/// widget that asked for it with `autofocus` while another window was in use.
+pub fn window_used(window: u32) {
+    let next = with_mgr(|m| {
+        let focus = m.focus.peek();
+        if focus.map_or(m.used == Some(window), |f| f.0 == window) {
+            m.used = Some(window);
+            return None;
+        }
+        match (focus, m.used) {
+            (Some(f), _) => {
+                m.waiting.insert(f.0, f);
+            }
+            // Nothing had focus there: nothing gets it back.
+            (None, Some(before)) => {
+                m.waiting.remove(&before);
+            }
+            (None, None) => {}
+        }
+        m.used = Some(window);
+        Some(m.waiting.remove(&window))
+    });
+    if let Some(next) = next {
+        set_focus(next);
     }
 }
 
@@ -384,7 +424,8 @@ impl FocusNode {
     }
 
     /// Register this node's keyboard-activation + focus-change handlers (called each
-    /// render; idempotent). `autofocus` grabs focus if nothing is focused yet.
+    /// render; idempotent). `autofocus` grabs focus if nothing in its window is focused yet; while
+    /// another window is in use, it gets it once this one is.
     pub fn register(&self, activation: Rc<dyn Fn()>, on_change: Option<Rc<dyn Fn(bool)>>, autofocus: bool) {
         let key = self.key();
         let should_autofocus = with_mgr(|m| {
@@ -409,10 +450,20 @@ impl FocusNode {
             // opened dialog's scope therefore takes focus from the page behind it; in the
             // root scope it only grabs when nothing is focused. After this the node never
             // auto-grabs again, so an explicit blur sticks.
+            if !autofocus || !m.autofocused.insert(key) {
+                return false;
+            }
             let scope = current_scope();
-            let held_in_scope =
-                m.focus.peek().is_some_and(|f| scope == 0 || m.scope_of.get(&f) == Some(&scope));
-            if autofocus && m.autofocused.insert(key) { !held_in_scope } else { false }
+            let held = |f: FocusKey| scope == 0 || m.scope_of.get(&f) == Some(&scope);
+            match m.focus.peek() {
+                Some(f) if f.0 != key.0 => {
+                    if !m.waiting.get(&key.0).is_some_and(|f| held(*f)) {
+                        m.waiting.insert(key.0, key);
+                    }
+                    false
+                }
+                f => !f.is_some_and(held),
+            }
         });
         if should_autofocus {
             self.request_focus();
@@ -435,6 +486,7 @@ pub fn unregister(id: ElementId) {
         m.scope_of.remove(&key);
         // Let a genuine remount of this id autofocus again.
         m.autofocused.remove(&key);
+        m.waiting.retain(|_, k| *k != key);
         m.focus.peek() == Some(key)
     });
     if was_focused {
