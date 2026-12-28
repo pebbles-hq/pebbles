@@ -7,6 +7,7 @@ mod flex_children;
 #[allow(clippy::module_inception)] // the group's core layout widgets (AspectRatio, Wrap)
 mod layout;
 mod layout_extra;
+mod link;
 mod sizing;
 mod stack;
 
@@ -24,6 +25,10 @@ pub use layout_extra::{
     custom_multi_child_layout, custom_single_child_layout, flow, fractional_translation, indexed_stack,
     layout_builder, layout_table, list_body, offstage, rotated_box, sized_overflow_box, unconstrained_box,
     visibility,
+};
+pub use link::{
+    CompositedTransformFollower, CompositedTransformTarget, composited_transform_follower,
+    composited_transform_target,
 };
 pub use sizing::{
     FittedBox, FractionallySizedBox, IntrinsicHeight, IntrinsicWidth, LimitedBox, OverflowBox, fitted_box,

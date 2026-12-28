@@ -139,6 +139,10 @@ pub use widgets::{
     layout_builder, layout_table, list_body, offstage, rotated_box, sized_overflow_box, unconstrained_box,
     visibility,
 };
+pub use widgets::{
+    CompositedTransformFollower, CompositedTransformTarget, composited_transform_follower,
+    composited_transform_target,
+};
 // The immediate-mode drawing surface (H2) a `canvas(..)` painter receives.
 pub use pebbles_render::Canvas;
 

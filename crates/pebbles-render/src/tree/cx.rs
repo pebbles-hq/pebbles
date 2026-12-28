@@ -23,6 +23,18 @@ impl LayoutCx<'_> {
         (self.tree.scroll_wake.clone(), self.current)
     }
 
+    /// The node of the object being laid out.
+    pub(crate) fn id(&self) -> RenderId {
+        self.current
+    }
+
+    /// The object being laid out follows a target: the tree places it once everything is laid out.
+    pub(crate) fn follow(&mut self) {
+        if !self.tree.followers.contains(&self.current) {
+            self.tree.followers.push(self.current);
+        }
+    }
+
     /// The children of the object currently being laid out, in paint order.
     pub fn children(&self) -> SmallVec<[RenderId; 4]> {
         self.tree.nodes[self.current].children.clone()
