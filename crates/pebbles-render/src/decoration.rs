@@ -655,6 +655,48 @@ pub struct BoxDecoration {
     pub image_fit: ImageFit,
     /// How the background blends with what's painted behind it.
     pub blend: Option<BlendMode>,
+    /// More backgrounds over the fill and the picture, the last one on top (CSS has a list of them too; not in Flutter).
+    pub backgrounds: Vec<Background>,
+    /// A line around the box that takes no room and lies over everything of the box, as a focus ring does (CSS `outline`; not in
+    /// Flutter). Its corners follow the box's.
+    pub outline: Option<BorderSide>,
+    /// The room between the box's edge and its [`outline`](Self::outline); negative inside the box.
+    pub outline_offset: f64,
+}
+
+/// One of the [`backgrounds`](BoxDecoration::backgrounds) of a box.
+#[derive(Clone, Debug)]
+pub struct Background {
+    pub paint: BackgroundPaint,
+    /// How it blends with the backgrounds under it and with what is behind the box.
+    pub blend: Option<BlendMode>,
+}
+
+/// What a [`Background`] is.
+#[derive(Clone, Debug)]
+pub enum BackgroundPaint {
+    Color(Color),
+    Gradient(Gradient),
+    Image(DecorationImage),
+}
+
+impl Background {
+    pub fn new(paint: BackgroundPaint) -> Self {
+        Background { paint, blend: None }
+    }
+    pub fn color(color: Color) -> Self {
+        Self::new(BackgroundPaint::Color(color))
+    }
+    pub fn gradient(gradient: Gradient) -> Self {
+        Self::new(BackgroundPaint::Gradient(gradient))
+    }
+    pub fn image(image: impl Into<DecorationImage>) -> Self {
+        Self::new(BackgroundPaint::Image(image.into()))
+    }
+    pub fn blend(mut self, blend: BlendMode) -> Self {
+        self.blend = Some(blend);
+        self
+    }
 }
 
 impl BoxDecoration {
@@ -712,6 +754,21 @@ impl BoxDecoration {
     pub fn image_fit(mut self, fit: ImageFit) -> Self {
         self.image_fit = fit;
         self
+    }
+    /// One more background, over the ones there are.
+    pub fn background(mut self, background: Background) -> Self {
+        self.backgrounds.push(background);
+        self
+    }
+    /// A line around the box, `offset` away from its edge.
+    pub fn outline(mut self, line: BorderSide, offset: f64) -> Self {
+        self.outline = Some(line);
+        self.outline_offset = offset;
+        self
+    }
+    /// How far the outline reaches past the box.
+    pub fn outline_reach(&self) -> f64 {
+        self.outline.filter(|o| o.drawn() > 0.0).map_or(0.0, |o| (self.outline_offset + o.width).max(0.0))
     }
 }
 
