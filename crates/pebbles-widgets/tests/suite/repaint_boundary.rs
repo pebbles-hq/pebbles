@@ -6,8 +6,7 @@
 //! compared by content) the scene painted with every layer invalidated and re-recorded.
 
 use pebbles_core::{
-    AnyWidget, IntoWidget, Signal, Ui, animation, component, component_props, create_root_signal,
-    create_signal,
+    AnyWidget, IntoWidget, Signal, Ui, animation, component, create_root_signal, create_signal,
 };
 use pebbles_foundation::{Color, Offset, Size, palette};
 use pebbles_render::paint::display_list::Op;
@@ -218,19 +217,21 @@ fn focus_and_caret_blink_invalidate_the_field_only() {
     let _f3 = assert_not_stale(&mut ui, &mut env, &blurred, "blur");
 }
 
-fn zoomed_card(z: &Signal<f64>) -> AnyWidget {
+thread_local! { static ZOOM: Signal<f64> = create_root_signal(1.0); }
+
+fn zoomed_card() -> AnyWidget {
     let line = Border::new(Color::from_rgb8(200, 200, 200), 1.0);
     let card = container().width(100.0).height(40.0).decoration(BoxDecoration::new().border(line));
-    Transform::zoom(z.get(), repaint_boundary(repaint_boundary(card))).into_widget()
+    Transform::zoom(ZOOM.with(|z| z.get()), repaint_boundary(repaint_boundary(card))).into_widget()
 }
 
 /// The lines under a zoom are drawn for that zoom: layers kept from another one hold lines of another width.
 #[test]
 fn a_zoom_draws_the_lines_of_kept_layers_again() {
-    let z = create_root_signal(1.0);
+    let z = ZOOM.with(|z| *z);
     let mut ui = Ui::new();
     let mut env = TextEnv::new();
-    ui.mount_root(View::new(palette::WHITE, component_props(zoomed_card, z)).into_widget());
+    ui.mount_root(View::new(palette::WHITE, component(zoomed_card)).into_widget());
     let mut last = frame(&mut ui, &mut env);
     for zoom in [0.5, 0.25, 1.0] {
         z.set(zoom);
