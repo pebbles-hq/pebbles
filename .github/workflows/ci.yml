@@ -291,7 +291,7 @@ jobs:
         run: cargo run -p render-check --release -- --out target/render-check --tolerance relaxed --determinism
       - name: RENDER-CHECK vs committed references (cross-backend)
         run: cargo run -p render-check --release -- --out target/render-check --reference dir --tolerance relaxed
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: render-check-windows-warp
@@ -328,7 +328,7 @@ jobs:
         run: cargo run -p render-check --release -- --out target/render-check --tolerance relaxed --determinism
       - name: RENDER-CHECK vs committed references (cross-backend)
         run: cargo run -p render-check --release -- --out target/render-check --reference dir --tolerance relaxed
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: render-check-macos-metal
@@ -386,7 +386,7 @@ jobs:
           key: web-smoke
       - name: Web smoke
         run: bash scripts/web-smoke.sh
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: web-smoke-chrome-log
@@ -470,7 +470,7 @@ jobs:
       - name: Session logs
         if: failure()
         run: tail -n 50 /tmp/xvfb.log /tmp/openbox.log 2>/dev/null || true
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: desktop-smoke-x11
@@ -515,7 +515,7 @@ jobs:
       - name: RENDER-CHECK --write-refs (manual, 05 V12)
         if: github.event_name == 'workflow_dispatch' && inputs.write_refs
         run: cargo run -p render-check --release -- --out target/render-check-write --write-refs target/render-check-refs
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' && inputs.write_refs
         with:
           name: render-check-refs
@@ -525,7 +525,7 @@ jobs:
       - name: Report to the job summary
         if: always()
         run: cat target/render-check/linux-lavapipe/report.md >> "$GITHUB_STEP_SUMMARY" || true
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: render-check-linux-lavapipe
