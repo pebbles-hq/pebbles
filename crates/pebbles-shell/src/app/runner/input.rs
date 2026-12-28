@@ -24,6 +24,9 @@ pub(super) fn is_user_input(event: &WindowEvent) -> bool {
     )
 }
 
+/// A place no widget is at: where the pointer is for a window it has left.
+pub(super) const NOWHERE: Offset = Offset::new(-1.0e6, -1.0e6);
+
 /// Route an OS file drag (`HoveredFile` / `DroppedFile` / `HoveredFileCancelled`) at the
 /// last known pointer position to the [`pebbles_widgets::file_drop`] targets. `None`
 /// when `event` is not a file-drag event; otherwise whether a repaint is needed.

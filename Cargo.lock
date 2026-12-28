@@ -2794,6 +2794,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wayland-backend",
  "wayland-client",
+ "wayland-protocols",
  "web-sys",
  "web-time",
  "wgpu",

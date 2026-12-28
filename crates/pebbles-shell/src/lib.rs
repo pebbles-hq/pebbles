@@ -32,6 +32,8 @@ mod app;
 #[cfg(not(target_family = "wasm"))]
 pub mod capture;
 mod hotkeys;
+#[cfg(not(target_family = "wasm"))]
+mod window_owner;
 // UI-thread freeze watchdog: label log above 100 ms, opt-in stack capture (wave 3 A2).
 #[cfg(not(target_family = "wasm"))]
 pub mod watchdog;

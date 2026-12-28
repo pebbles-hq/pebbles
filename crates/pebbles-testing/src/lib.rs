@@ -832,6 +832,10 @@ pub struct TestWindow {
     pub min_size: Option<(u32, u32)>,
     pub position: Option<(i32, i32)>,
     pub decorations: bool,
+    /// The window it belongs to.
+    pub owner: Option<pebbles_widgets::window::WindowId>,
+    pub kind: pebbles_widgets::window::WindowKind,
+    pub in_taskbar: bool,
     /// The window's own `Ui`, mounted exactly as the shell mounts it.
     pub harness: Harness,
     on_close: Option<std::rc::Rc<dyn Fn()>>,
@@ -860,16 +864,30 @@ impl TestWindows {
         use pebbles_widgets::window as w;
         let mut changed = false;
         for spec in w::take_open_requests() {
-            let mut harness = Harness::for_window().window(f64::from(spec.width), f64::from(spec.height));
-            harness.mount_widget(w::window_root(spec.background, spec.root));
+            let most = (f64::from(spec.width), f64::from(spec.height));
+            let mut harness = Harness::for_window().window(most.0, most.1);
+            w::set_window_ui(spec.id, harness.ui.window_id());
+            harness.mount_widget(spec.mount_root());
+            let mut size = (spec.width, spec.height);
+            if spec.fit_content {
+                harness.draw();
+                size = w::take_content_size(spec.id).unwrap_or(size);
+                harness = harness.window(f64::from(size.0), f64::from(size.1));
+            }
+            let position = spec.place(size);
+            let (x, y) = position.unwrap_or((0, 0));
+            w::set_window_bounds(spec.id, w::WindowBounds { x, y, width: size.0, height: size.1 });
             self.focused = spec.id; // a new window takes focus
             self.windows.push(TestWindow {
                 id: spec.id,
                 title: spec.title,
-                size: (spec.width, spec.height),
+                size,
                 min_size: spec.min_size,
-                position: spec.position,
+                position,
                 decorations: spec.decorations,
+                owner: spec.owner,
+                kind: spec.kind,
+                in_taskbar: spec.in_taskbar,
                 harness,
                 on_close: spec.on_close,
             });
@@ -891,6 +909,14 @@ impl TestWindows {
                         win.title = t.clone();
                     }
                 }
+                w::WindowCommand::SetSize(id, width, height) => {
+                    if let Some(at) = self.windows.iter().position(|x| x.id == *id) {
+                        let mut win = self.windows.remove(at);
+                        win.size = (*width, *height);
+                        win.harness = win.harness.window(f64::from(*width), f64::from(*height));
+                        self.windows.insert(at, win);
+                    }
+                }
                 _ => {}
             }
             self.commands.push(cmd);
@@ -902,8 +928,27 @@ impl TestWindows {
         changed
     }
 
-    /// The user clicked the window's OS close control: its `on_close_requested` decides.
+    /// The user clicks into the window `id` (also the main one, whose own harness gets the click from the test): `false` when another
+    /// window blocks it, which comes to the front instead.
+    pub fn click_into(&mut self, id: pebbles_widgets::window::WindowId, at: Option<Offset>) -> bool {
+        if let Some(by) = pebbles_widgets::window::blocked_by(id) {
+            self.focused = by;
+            return false;
+        }
+        self.focused = id;
+        if let (Some(at), Some(win)) = (at, self.get(id)) {
+            win.harness.ui.make_current();
+            win.harness.click(at);
+        }
+        true
+    }
+
+    /// The user clicked the window's OS close control: its `on_close_requested` decides. A blocked window stays.
     pub fn request_close(&mut self, id: pebbles_widgets::window::WindowId) {
+        if let Some(by) = pebbles_widgets::window::blocked_by(id) {
+            self.focused = by;
+            return;
+        }
         if pebbles_widgets::window::close_requested(id) {
             self.close_now(id);
         }
@@ -919,6 +964,10 @@ impl TestWindows {
 
     fn close_now(&mut self, id: pebbles_widgets::window::WindowId) {
         use pebbles_widgets::window as w;
+        // What belongs to it goes first.
+        for owned in w::owned_windows(id) {
+            self.close_now(owned);
+        }
         if let Some(i) = self.windows.iter().position(|x| x.id == id) {
             let mut win = self.windows.remove(i);
             win.harness.ui.make_current();

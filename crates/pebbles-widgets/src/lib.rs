@@ -51,9 +51,10 @@ pub use global_menu::{
     show_here as show_global_menu_here,
 };
 pub use window::{
-    ExitResponse, MonitorInfo, Window, WindowId, close_window, confirm_exit, focus_window, minimize_window,
-    monitors, on_exit_requested, set_monitors, set_window_maximized, set_window_position,
-    set_window_resizable, set_window_title, window,
+    Blocks, ExitResponse, MAIN_WINDOW, MonitorInfo, Placement, Window, WindowButtons, WindowId, WindowKind,
+    answer, close_window, confirm_exit, focus_window, minimize_window, monitors, on_exit_requested,
+    set_monitors, set_window_maximized, set_window_position, set_window_resizable, set_window_title,
+    this_window, window,
 };
 // `window::set_window_size` (OS resize) is intentionally NOT re-exported at the crate
 // root to avoid colliding with `overlay::set_window_size` (popover sizing); reach it as

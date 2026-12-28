@@ -37,6 +37,7 @@ that touch the OS in a platform-specific way have restrictions:
 | Capability | API / feature | Linux | macOS | Windows | Web |
 |---|---|:--:|:--:|:--:|:--:|
 | Secondary / multiple windows | `window()`, `monitors()` | ✅ | ✅ | ✅ | ❌ |
+| Windows that belong to and block another | `owner`, `blocks`, `kind`, `open_for` | ✅ | ✅ | ✅ | ❌ |
 | Native OS menu bar | `App::menu` (`native-menus`) | 🔶¹ | ✅ | ✅ | ❌ |
 | System-wide global hotkeys | `register_global_hotkey` (`global-hotkeys`) | 🔶² | ✅ | ✅ | ❌ |
 | Native folder picker | `pick_folder` (`file-dialogs`) | ✅ | ✅ | ✅ | ❌³ |
@@ -148,7 +149,7 @@ are compile-time constants (zero cost, dead branch removed):
 use pebbles::prelude::*; // brings `platform` + `Platform` into scope
 
 if platform::is_desktop() {
-    open_settings_in_a_new_window();   // window() is desktop-only
+    open_settings_in_a_new_window();   // window() is desktop-only for now
 }
 
 // Platform-specific copy, the exact match form:

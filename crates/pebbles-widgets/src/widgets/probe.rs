@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use pebbles_foundation::{Axis, Offset, Size};
-use pebbles_render::{RenderMeasureProbe, RenderObject, RenderPositionProbe};
+use pebbles_render::{RenderContentProbe, RenderMeasureProbe, RenderObject, RenderPositionProbe};
 
 use pebbles_core::widget::{AnyWidget, RenderWidget};
 
@@ -114,5 +114,39 @@ impl PositionProbe {
                 cb(off, size);
             }
         })
+    }
+}
+
+/// A layout pass-through that reports the size its child would choose.
+#[derive(Clone)]
+pub(crate) struct ContentProbe {
+    most: Size,
+    report: Rc<dyn Fn(Size)>,
+    child: Option<AnyWidget>,
+}
+
+/// Report how large `child` would be if it could choose, at most `most`, at each layout.
+pub(crate) fn content_probe(
+    most: Size,
+    report: impl Fn(Size) + 'static,
+    child: impl pebbles_core::IntoWidget,
+) -> ContentProbe {
+    ContentProbe { most, report: Rc::new(report), child: Some(child.into_widget()) }
+}
+
+pebbles_core::render_widget!(ContentProbe);
+
+impl RenderWidget for ContentProbe {
+    fn create_render_object(&self) -> Box<dyn RenderObject> {
+        Box::new(RenderContentProbe { most: self.most, report: self.report.clone() })
+    }
+    fn update_render_object(&self, object: &mut dyn RenderObject) {
+        if let Some(p) = object.downcast_mut::<RenderContentProbe>() {
+            p.most = self.most;
+            p.report = self.report.clone();
+        }
+    }
+    fn take_children(&mut self) -> Vec<AnyWidget> {
+        self.child.take().into_iter().collect()
     }
 }

@@ -57,7 +57,7 @@ pub use layout_extra::{
 };
 pub use link::{LayerLink, RenderLinkFollower, RenderLinkTarget};
 pub use list::RenderList;
-pub use measure::{RenderMeasureProbe, RenderPositionProbe};
+pub use measure::{RenderContentProbe, RenderMeasureProbe, RenderPositionProbe};
 pub use overflow::{RenderLimitedBox, RenderOverflowBox};
 pub use paragraph::{
     FontFeature, FontVariation, ParagraphStyle, Placeholder, PlaceholderAlignment, RenderParagraph,

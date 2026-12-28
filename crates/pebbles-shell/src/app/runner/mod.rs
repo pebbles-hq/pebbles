@@ -1242,6 +1242,10 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
             self.pump_windows(event_loop);
             return;
         }
+        // A dialog window that blocks the main one is open.
+        if self.blocked_event(pebbles_widgets::window::MAIN_WINDOW, &event) {
+            return;
+        }
         // Route window-scoped globals (overlay/dialog signals) to the main window while
         // we handle its input (event handlers don't otherwise set the current window).
         self.ui.make_current();
@@ -1278,6 +1282,13 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
             WindowEvent::Resized(size) => {
                 self.main_lifecycle(lifecycle::Lifecycle::Resized(size.width, size.height));
                 self.publish_main_state();
+            }
+
+            // Nothing is under a pointer that is somewhere else (a held button keeps what it pressed).
+            WindowEvent::CursorLeft { .. } if self.buttons == 0 && !self.inspect_mode => {
+                if self.ui.dispatch_hover(input::NOWHERE) {
+                    self.request_redraw();
+                }
             }
 
             WindowEvent::CursorMoved { position, .. } => {

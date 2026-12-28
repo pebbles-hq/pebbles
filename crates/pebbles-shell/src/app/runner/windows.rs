@@ -91,6 +91,17 @@ impl Runner {
                         win.set_fullscreen(on.then(|| winit::window::Fullscreen::Borderless(None)));
                     }
                 }
+                SetOnTop(id, on) => {
+                    if let Some(w) = target(id) {
+                        let level = winit::window::WindowLevel::AlwaysOnTop;
+                        w.set_window_level(if on { level } else { winit::window::WindowLevel::Normal });
+                    }
+                }
+                RequestAttention(id) => {
+                    if let Some(w) = target(id) {
+                        w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+                    }
+                }
                 SetDecorations(id, on) => {
                     if let Some(w) = target(id) {
                         w.set_decorations(on);
@@ -203,9 +214,31 @@ impl Runner {
         event_loop: &ActiveEventLoop,
         spec: pebbles_widgets::window::WindowSpec,
     ) {
+        let owner = spec.owner.and_then(|o| self.window_of(o)).cloned();
+        // Its tree comes first: a window that fits its content asks it how large to be. A fresh Ui is a fresh window_id in the shared
+        // runtime; its root is wrapped in an OverlayHost, so it has its own popover/menu/dialog layer (those signals are per window).
+        let mut ui = Ui::new();
+        ui.make_current(); // so lazily-created per-window overlay signals key to this window
+        pebbles_widgets::window::set_window_ui(spec.id, ui.window_id());
+        // The first build sees the metrics of the screen it most likely opens on, and its size.
+        let near = owner.as_ref().or(self.active.as_ref().map(|a| &a.window));
+        pebbles_widgets::overlay::set_window_size(f64::from(spec.width), f64::from(spec.height));
+        if let Some(near) = near {
+            pebbles_widgets::set_device_pixel_ratio(near.scale_factor());
+        }
+        ui.mount_root(spec.mount_root());
+        let mut size = (spec.width, spec.height);
+        if spec.fit_content {
+            ui.rebuild_if_dirty();
+            ui.layout(&mut self.text, pebbles_foundation::Size::new(f64::from(size.0), f64::from(size.1)));
+            size = pebbles_widgets::window::take_content_size(spec.id).unwrap_or(size);
+            if let Some(least) = spec.min_size {
+                size = (size.0.max(least.0), size.1.max(least.1));
+            }
+        }
         let mut attrs = WindowAttributes::default()
             .with_title(spec.title.clone())
-            .with_inner_size(LogicalSize::new(spec.width, spec.height))
+            .with_inner_size(LogicalSize::new(size.0, size.1))
             .with_resizable(spec.resizable)
             .with_maximized(spec.maximized)
             .with_decorations(spec.decorations);
@@ -215,7 +248,7 @@ impl Runner {
         if let Some((w, h)) = spec.max_size {
             attrs = attrs.with_max_inner_size(LogicalSize::new(w, h));
         }
-        if let Some((x, y)) = spec.position {
+        if let Some((x, y)) = spec.place(size) {
             attrs = attrs.with_position(winit::dpi::LogicalPosition::new(x, y));
         }
         if let Some(icon) = &spec.icon
@@ -224,6 +257,7 @@ impl Runner {
             attrs = attrs.with_window_icon(Some(i));
         }
         attrs = with_app_id(attrs, self.app_id.as_deref());
+        attrs = crate::window_owner::attributes(attrs, &spec, owner.as_deref());
         // A secondary window failing must NOT take down the app (the main window is fine) —
         // log and skip opening it, unlike the fatal main-window path.
         let window = match event_loop.create_window(attrs) {
@@ -243,15 +277,16 @@ impl Runner {
                     pebbles_core::log::Cat::General,
                     format!("could not open a secondary window: {e}"),
                 );
-                open_failed(&spec);
+                open_failed(&spec, &mut ui);
                 return;
             }
         };
+        crate::window_owner::adopt(&window, &spec, owner.as_deref());
         window.set_ime_allowed(true); // enable IME composition on secondary windows too
         let physical = window.inner_size();
         // 08 §17.5: the surface is created here (the UI thread) and adopted by the sink.
         let Some(sink) = self.sink.as_mut() else {
-            open_failed(&spec);
+            open_failed(&spec, &mut ui);
             return;
         };
         let size = (physical.width.max(1), physical.height.max(1));
@@ -265,21 +300,16 @@ impl Runner {
                 pebbles_core::log::Cat::General,
                 format!("could not create a GPU surface for a secondary window: {e}"),
             );
-            open_failed(&spec);
+            open_failed(&spec, &mut ui);
             return;
         }
-        // A fresh Ui → a fresh window_id in the shared runtime. Wrap the root in an
-        // OverlayHost so this window has its own popover/menu/dialog layer (the overlay
-        // + dialog signals are namespaced per window id).
-        let mut ui = Ui::new();
-        ui.make_current(); // so lazily-created per-window overlay signals key to this window
-        // The first build sees this window's real metrics.
+        // This window's real metrics.
+        ui.make_current();
         let (scale, phys) = (window.scale_factor(), window.inner_size());
         if let Some(l) = lifecycle::logical_size((phys.width, phys.height), scale) {
             pebbles_widgets::overlay::set_window_size(l.width, l.height);
             pebbles_widgets::set_device_pixel_ratio(scale);
         }
-        ui.mount_root(pebbles_widgets::window::window_root(spec.background, spec.root));
         let wid = window.id();
         publish_bounds(spec.id, &window);
         publish_state(spec.id, &window);
@@ -310,10 +340,66 @@ impl Runner {
                 last_frame_t: None,
             },
         );
+        self.sync_blocked();
+    }
+
+    /// The open window with this id, the main one included.
+    pub(super) fn window_of(&self, id: u64) -> Option<&Arc<Window>> {
+        if id == pebbles_widgets::window::MAIN_WINDOW {
+            self.active.as_ref().map(|a| &a.window)
+        } else {
+            self.window_by_id.get(&id).and_then(|wid| self.windows.get(wid)).map(|w| &w.window)
+        }
+    }
+
+    /// Tell the system which windows can be used, after one that blocks others opened or closed.
+    fn sync_blocked(&self) {
+        // The page in a browser has no system window to switch off: `blocked_event` does it alone.
+        #[cfg(not(target_family = "wasm"))]
+        let main = self.active.as_ref().map(|a| (pebbles_widgets::window::MAIN_WINDOW, &a.window));
+        #[cfg(not(target_family = "wasm"))]
+        for (id, w) in main.into_iter().chain(self.windows.values().map(|w| (w.id, &w.window))) {
+            crate::window_owner::set_usable(w, pebbles_widgets::window::blocked_by(id).is_none());
+        }
+    }
+
+    /// Whether `event` is input for the window `id` while another window blocks it: then it goes no further, and a press or an attempt to
+    /// close it brings the blocking window to the front.
+    pub(super) fn blocked_event(&self, id: u64, event: &WindowEvent) -> bool {
+        let pressed = match event {
+            WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
+            WindowEvent::Touch(t) => t.phase == winit::event::TouchPhase::Started,
+            WindowEvent::CloseRequested => true,
+            WindowEvent::KeyboardInput { .. }
+            | WindowEvent::Ime(_)
+            | WindowEvent::CursorMoved { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::PanGesture { .. }
+            | WindowEvent::HoveredFile(_)
+            | WindowEvent::DroppedFile(_) => false,
+            _ => return false,
+        };
+        let Some(by) = pebbles_widgets::window::blocked_by(id) else { return false };
+        if pressed && let Some(w) = self.window_of(by) {
+            w.focus_window();
+            w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+        }
+        true
     }
 
     /// Handle a window event addressed to a secondary window.
     pub(super) fn secondary_event(&mut self, window_id: WindowId, event: WindowEvent) {
+        if self.windows.get(&window_id).is_some_and(|w| self.blocked_event(w.id, &event)) {
+            return;
+        }
+        if matches!(event, WindowEvent::CloseRequested)
+            && let Some(id) = self.windows.get(&window_id).map(|w| w.id)
+            && pebbles_widgets::window::close_requested(id)
+        {
+            self.close_secondary(window_id);
+            return;
+        }
         let Some(mut w) = self.windows.remove(&window_id) else { return };
         // Route window-scoped globals (overlay/dialog signals) to THIS window while we
         // handle its input — event handlers don't otherwise set the current window.
@@ -321,7 +407,6 @@ impl Runner {
         if input::is_user_input(&event) {
             w.pacer.note_input();
         }
-        let mut keep = true;
         if let Some(repaint) = file_drop_event(&event, w.cursor) {
             if repaint {
                 redraw::request(&w.window);
@@ -330,15 +415,8 @@ impl Runner {
             return;
         }
         match event {
-            WindowEvent::CloseRequested if !pebbles_widgets::window::close_requested(w.id) => {
-                // Vetoed / deferred by the window's `on_close_requested` handler.
-                redraw::request(&w.window);
-            }
-            WindowEvent::CloseRequested => {
-                teardown(&mut w);
-                self.window_by_id.remove(&w.id);
-                keep = false;
-            }
+            // Vetoed / deferred by the window's `on_close_requested` handler.
+            WindowEvent::CloseRequested => redraw::request(&w.window),
             // P12: the main window's size / scale / occlusion / focus rules, for this window.
             WindowEvent::Resized(size) => {
                 secondary_lifecycle(&mut w, Lifecycle::Resized(size.width, size.height));
@@ -358,6 +436,11 @@ impl Runner {
             WindowEvent::Focused(focused) => {
                 secondary_lifecycle(&mut w, Lifecycle::Focused(focused));
                 publish_state(w.id, &w.window);
+            }
+            WindowEvent::CursorLeft { .. } if w.buttons == 0 => {
+                if w.ui.dispatch_hover(input::NOWHERE) {
+                    redraw::request(&w.window);
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = w.window.scale_factor();
@@ -463,20 +546,30 @@ impl Runner {
             WindowEvent::RedrawRequested => self.render_window(&mut w),
             _ => {}
         }
-        if keep {
-            self.windows.insert(window_id, w);
-        } else {
-            self.release_window(w.window);
-        }
+        self.windows.insert(window_id, w);
     }
 
     /// Close secondary window `wid` now (programmatic close / app exit): its `on_close`
     /// runs, its tree leaves the shared runtime, its per-window state is dropped.
     fn close_secondary(&mut self, wid: WindowId) {
-        if let Some(mut w) = self.windows.remove(&wid) {
-            self.window_by_id.remove(&w.id);
-            teardown(&mut w);
-            self.release_window(w.window);
+        // What belongs to it goes first (Windows would destroy it without asking anyone).
+        let owned = self.windows.get(&wid).map(|w| pebbles_widgets::window::owned_windows(w.id));
+        for id in owned.unwrap_or_default() {
+            match self.window_by_id.get(&id).copied() {
+                Some(wid) => self.close_secondary(wid),
+                None => pebbles_widgets::window::window_closed(id),
+            }
+        }
+        let Some(mut w) = self.windows.remove(&wid) else { return };
+        self.window_by_id.remove(&w.id);
+        let owner = pebbles_widgets::window::window_owner(w.id);
+        let blocked = pebbles_widgets::window::blocked_by(owner.unwrap_or_default()) == Some(w.id);
+        teardown(&mut w);
+        // The owner can be used again before the window is gone, or the system would bring another app to the front.
+        self.sync_blocked();
+        self.release_window(w.window);
+        if blocked && let Some(owner) = owner.and_then(|o| self.window_of(o)) {
+            owner.focus_window();
         }
     }
 
@@ -551,10 +644,13 @@ fn teardown(w: &mut WindowRuntime) {
 
 /// A window that never came up still "closes", so app state waiting on it resets.
 #[cfg(not(target_family = "wasm"))]
-fn open_failed(spec: &pebbles_widgets::window::WindowSpec) {
+fn open_failed(spec: &pebbles_widgets::window::WindowSpec, ui: &mut Ui) {
+    ui.make_current();
     if let Some(f) = &spec.on_close {
         f();
     }
+    ui.dispose();
+    pebbles_widgets::window::drop_window_state(ui.window_id());
     pebbles_widgets::window::window_closed(spec.id);
 }
 
