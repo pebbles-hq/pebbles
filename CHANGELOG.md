@@ -81,6 +81,7 @@ All notable changes to Pebbles are documented here. The format follows
 - `Channel::on` hears every message. Two sent within one frame were heard as one.
 - Each window keeps its own keyboard focus. `autofocus` works in a window opened from another one, keys no longer go to the widget
   that had focus in the window before, and a window that is used again has its focus back.
+- A key that is still held when another window comes to the front does nothing there: Enter in a question pressed the button behind it too.
 - A widget does not stay hovered after the pointer has gone to another window.
 
 ### Changed: Material looks like Material 3

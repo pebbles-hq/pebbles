@@ -365,6 +365,8 @@ pub(super) struct Runner {
     /// Elapsed seconds at the previous frame, for the per-frame scroll-spring `dt`.
     last_frame_t: f64,
 
+    /// Where the key that is held was pressed.
+    key_window: Option<WindowId>,
     // secondary windows (keyed by winit WindowId; app-facing ids map through)
     windows: HashMap<WindowId, WindowRuntime>,
     window_by_id: HashMap<u64, WindowId>,
@@ -468,6 +470,7 @@ impl Runner {
             frame: Scene::new(),
             mounted: false,
             portal_brightness: None,
+            key_window: None,
             cursor: Offset::ZERO,
             last_click: None,
             last_tap_target: None,
@@ -1244,6 +1247,14 @@ impl ApplicationHandler<PebblesUserEvent> for Runner {
                 self.serving_starved = false;
                 return;
             }
+        }
+        if let WindowEvent::KeyboardInput { event: key, is_synthetic, .. } = &event
+            && key.state == ElementState::Pressed
+        {
+            if !input::pressed_here(*is_synthetic, key.repeat, self.key_window, window_id) {
+                return;
+            }
+            self.key_window = Some(window_id);
         }
         // Route events for a secondary window to its own handler.
         if self.windows.contains_key(&window_id) {
