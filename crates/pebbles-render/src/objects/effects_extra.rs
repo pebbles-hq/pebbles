@@ -258,7 +258,9 @@ fn luminance_gradient(g: &Gradient, rect: Rect) -> (peniko::Gradient, Option<Aff
         | Gradient::Sweep { colors, .. } => {
             colors.iter_mut().for_each(|c| *c = to_luminance_alpha(c));
         }
-        Gradient::CssLinear { stops, .. } => stops.iter_mut().for_each(|(_, c)| *c = to_luminance_alpha(c)),
+        Gradient::CssLinear { stops, .. }
+        | Gradient::CssRadial { stops, .. }
+        | Gradient::CssConic { stops, .. } => stops.iter_mut().for_each(|(_, c)| *c = to_luminance_alpha(c)),
     }
     gradient_brush(&masked, rect)
 }
