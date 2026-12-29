@@ -828,6 +828,20 @@ pub(crate) fn gradient_brush(g: &Gradient, rect: Rect) -> (peniko::Gradient, Opt
             );
             (line.with_stops(&stops[..]), None)
         }
+        Gradient::CssRadial { center, radii, stops } => {
+            // A circle as wide as the ellipse, pressed to its height around the centre.
+            let at = Point::new(rect.x0 + center.0 * rect.width(), rect.y0 + center.1 * rect.height());
+            let (rx, ry) = ((radii.0 * rect.width()).max(1e-3), (radii.1 * rect.height()).max(1e-3));
+            let to = at.to_vec2();
+            let press =
+                Affine::translate(to) * Affine::scale_non_uniform(1.0, ry / rx) * Affine::translate(-to);
+            (PGrad::new_radial(at, rx as f32).with_stops(&stops[..]), Some(press))
+        }
+        Gradient::CssConic { angle_deg, center, stops } => {
+            let at = Point::new(rect.x0 + center.0 * rect.width(), rect.y0 + center.1 * rect.height());
+            let turn = Affine::rotate_about((angle_deg - 90.0).to_radians(), at);
+            (PGrad::new_sweep(at, 0.0, std::f32::consts::TAU).with_stops(&stops[..]), Some(turn))
+        }
         Gradient::Radial { center, radius, colors, focal, paint } => {
             let (at, r) = (point_in(rect, *center), (side * radius) as f32);
             let base = match focal {
@@ -1033,6 +1047,23 @@ mod tests {
         // The rect's own origin is honoured.
         let (a, _) = line(&g, Rect::new(10.0, 20.0, 210.0, 120.0));
         assert!((a.x - 35.0).abs() < 1e-6 && (a.y - 145.0).abs() < 1e-6, "{a:?}");
+    }
+
+    #[test]
+    fn a_css_radial_gradient_is_an_ellipse_of_the_box_and_a_conic_one_starts_at_the_top() {
+        let two = || [(None, Color::BLACK), (None, Color::WHITE)];
+        let rect = Rect::new(10.0, 20.0, 210.0, 120.0);
+        let (g, press) = gradient_brush(&Gradient::css_radial((0.5, 0.25), (0.5, 0.75), two()), rect);
+        let peniko::GradientKind::Radial(r) = g.kind else { panic!("not radial") };
+        assert_eq!((r.end_center.x, r.end_center.y, r.end_radius), (110.0, 45.0, 100.0));
+        // The circle's lowest point lands three quarters of the box under the centre.
+        let low = press.unwrap() * Point::new(110.0, 145.0);
+        assert!((low.x - 110.0).abs() < 1e-6 && (low.y - 120.0).abs() < 1e-6, "{low:?}");
+        let (g, turn) = gradient_brush(&Gradient::css_conic(0.0, (0.5, 0.5), two()), rect);
+        assert!(matches!(g.kind, peniko::GradientKind::Sweep(_)));
+        // The first colour runs to the right by itself, and up once turned.
+        let up = turn.unwrap() * Point::new(120.0, 70.0);
+        assert!((up.x - 110.0).abs() < 1e-6 && (up.y - 60.0).abs() < 1e-6, "{up:?}");
     }
 
     #[test]

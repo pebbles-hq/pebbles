@@ -492,6 +492,12 @@ pub enum Gradient {
     /// corners": the 0 % and 100 % colours land exactly on the opposite corners). `angle_deg` is
     /// CSS's: 0 = to top, 90 = to right. Stops are `(offset 0..1, color)`, already filled in.
     CssLinear { angle_deg: f64, stops: Vec<(f32, Color)> },
+    /// CSS `radial-gradient(<rx>% <ry>% at <x>% <y>%, stops…)`: an ellipse. `center` and `radii` are fractions of the box's
+    /// width and height, so the gradient follows the shape of the box.
+    CssRadial { center: (f64, f64), radii: (f64, f64), stops: Vec<(f32, Color)> },
+    /// CSS `conic-gradient(from <angle> at <x>% <y>%, stops…)`: once around `center` (fractions of the box), clockwise from
+    /// `angle_deg` (0 = up).
+    CssConic { angle_deg: f64, center: (f64, f64), stops: Vec<(f32, Color)> },
 }
 
 impl Gradient {
@@ -502,40 +508,25 @@ impl Gradient {
     /// A CSS linear gradient. A stop without an offset is filled in as CSS does: the first is 0, the
     /// last is 1, others spread evenly between their neighbours; an offset never goes below the one before it.
     pub fn css_linear(angle_deg: f64, stops: impl IntoIterator<Item = (Option<f32>, Color)>) -> Self {
-        let raw: Vec<(Option<f32>, Color)> = stops.into_iter().collect();
-        let n = raw.len();
-        let mut off: Vec<Option<f32>> = raw.iter().map(|s| s.0).collect();
-        if let Some(f) = off.first_mut() {
-            f.get_or_insert(0.0);
-        }
-        if let Some(l) = off.last_mut() {
-            l.get_or_insert(1.0);
-        }
-        let mut max = f32::MIN;
-        for o in off.iter_mut().flatten() {
-            *o = o.max(max);
-            max = *o;
-        }
-        let mut i = 0;
-        while i < n {
-            if off[i].is_some() {
-                i += 1;
-                continue;
-            }
-            let (a, mut j) = (off[i - 1].unwrap_or(0.0), i);
-            while off[j].is_none() {
-                j += 1;
-            }
-            let b = off[j].unwrap_or(1.0);
-            for (k, slot) in off.iter_mut().enumerate().take(j).skip(i) {
-                *slot = Some(a + (b - a) * (k - i + 1) as f32 / (j - i + 1) as f32);
-            }
-            i = j;
-        }
-        Gradient::CssLinear {
-            angle_deg,
-            stops: raw.iter().zip(off).map(|(s, o)| (o.unwrap_or(0.0), s.1)).collect(),
-        }
+        Gradient::CssLinear { angle_deg, stops: css_stops(stops) }
+    }
+    /// A CSS radial gradient; `center` and `radii` are fractions of the box's width and height (0.5, 0.5: its middle, and
+    /// out to its sides). Stops as in [`css_linear`](Self::css_linear).
+    pub fn css_radial(
+        center: (f64, f64),
+        radii: (f64, f64),
+        stops: impl IntoIterator<Item = (Option<f32>, Color)>,
+    ) -> Self {
+        Gradient::CssRadial { center, radii, stops: css_stops(stops) }
+    }
+    /// A CSS conic gradient around `center` (fractions of the box), clockwise from `angle_deg` (0 = up). Stops as in
+    /// [`css_linear`](Self::css_linear).
+    pub fn css_conic(
+        angle_deg: f64,
+        center: (f64, f64),
+        stops: impl IntoIterator<Item = (Option<f32>, Color)>,
+    ) -> Self {
+        Gradient::CssConic { angle_deg, center, stops: css_stops(stops) }
     }
     /// A top-to-bottom linear gradient.
     pub fn vertical(colors: impl IntoIterator<Item = Color>) -> Self {
@@ -584,7 +575,7 @@ impl Gradient {
             Gradient::Linear { paint, .. }
             | Gradient::Radial { paint, .. }
             | Gradient::Sweep { paint, .. } => Some(paint),
-            Gradient::CssLinear { .. } => None,
+            Gradient::CssLinear { .. } | Gradient::CssRadial { .. } | Gradient::CssConic { .. } => None,
         }
     }
     /// Where each colour sits, 0 to 1, one per colour in rising order (left out: spread evenly). A
@@ -614,6 +605,9 @@ impl Gradient {
         if let Gradient::Radial { center, .. } | Gradient::Sweep { center, .. } = &mut self {
             *center = at;
         }
+        if let Gradient::CssRadial { center, .. } | Gradient::CssConic { center, .. } = &mut self {
+            *center = ((at.x + 1.0) / 2.0, (at.y + 1.0) / 2.0);
+        }
         self
     }
     /// Start a radial gradient's first colour at `at`, on a circle of `radius` (a fraction, like the gradient's).
@@ -623,6 +617,41 @@ impl Gradient {
         }
         self
     }
+}
+
+/// Stops as CSS places them: see [`Gradient::css_linear`].
+fn css_stops(stops: impl IntoIterator<Item = (Option<f32>, Color)>) -> Vec<(f32, Color)> {
+    let raw: Vec<(Option<f32>, Color)> = stops.into_iter().collect();
+    let n = raw.len();
+    let mut off: Vec<Option<f32>> = raw.iter().map(|s| s.0).collect();
+    if let Some(f) = off.first_mut() {
+        f.get_or_insert(0.0);
+    }
+    if let Some(l) = off.last_mut() {
+        l.get_or_insert(1.0);
+    }
+    let mut max = f32::MIN;
+    for o in off.iter_mut().flatten() {
+        *o = o.max(max);
+        max = *o;
+    }
+    let mut i = 0;
+    while i < n {
+        if off[i].is_some() {
+            i += 1;
+            continue;
+        }
+        let (a, mut j) = (off[i - 1].unwrap_or(0.0), i);
+        while off[j].is_none() {
+            j += 1;
+        }
+        let b = off[j].unwrap_or(1.0);
+        for (k, slot) in off.iter_mut().enumerate().take(j).skip(i) {
+            *slot = Some(a + (b - a) * (k - i + 1) as f32 / (j - i + 1) as f32);
+        }
+        i = j;
+    }
+    raw.iter().zip(off).map(|(s, o)| (o.unwrap_or(0.0), s.1)).collect()
 }
 
 /// What a gradient draws past its first and last colour (Flutter `TileMode`).
