@@ -19,13 +19,24 @@ pub struct Progress {
     width: f64,
     thickness: Option<f64>,
     color: Option<Color>,
+    background: Option<Color>,
+    radius: Option<BorderRadius>,
     indeterminate: bool,
 }
 
 /// Create a [`Progress`] bar of the given width. `value` is a fraction (`0.0..=1.0`)
 /// by default; call [`max`](Progress::max) to use another domain (e.g. `0..=100`).
 pub fn progress(value: f64, width: f64) -> Progress {
-    Progress { value, max: 1.0, width, thickness: None, color: None, indeterminate: false }
+    Progress {
+        value,
+        max: 1.0,
+        width,
+        thickness: None,
+        color: None,
+        background: None,
+        radius: None,
+        indeterminate: false,
+    }
 }
 
 impl Progress {
@@ -44,6 +55,16 @@ impl Progress {
         self.color = Some(color);
         self
     }
+    /// The track behind the indicator (Flutter `LinearProgressIndicator.backgroundColor`).
+    pub fn background_color(mut self, color: Color) -> Self {
+        self.background = Some(color);
+        self
+    }
+    /// The corners of the track and the indicator.
+    pub fn border_radius(mut self, radius: BorderRadius) -> Self {
+        self.radius = Some(radius);
+        self
+    }
     /// Animate an unknown-duration bar (a segment sweeps across the track).
     pub fn indeterminate(mut self) -> Self {
         self.indeterminate = true;
@@ -60,11 +81,12 @@ impl IntoWidget for Progress {
 fn render_progress(p: &Progress) -> AnyWidget {
     let c = theme().colors;
     let color = p.color.unwrap_or(c.primary);
-    let radius = BorderRadius::all(theme().pill());
+    let radius = p.radius.unwrap_or(BorderRadius::all(theme().pill()));
+    let behind = p.background.unwrap_or(c.muted);
     let thickness = p.thickness.unwrap_or(if theme().m3() { 4.0 } else { 8.0 });
     let track = || {
         Container::new()
-            .decoration(BoxDecoration::new().color(c.muted).radius(radius))
+            .decoration(BoxDecoration::new().color(behind).radius(radius))
             .width(p.width)
             .height(thickness)
     };

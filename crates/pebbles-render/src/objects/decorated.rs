@@ -103,6 +103,21 @@ impl RenderObject for RenderDecoratedBox {
 
         // 1. Shadows (behind everything). Guard each blurred rect against a
         // degenerate (≤0) size after spread — a negative spread can collapse it.
+        // CSS never draws a shadow inside its box: where the fill lets one see it, it is cut out there.
+        let hollow = d.shadows.iter().any(|s| !s.inset && s.sigma.is_some()) && !covers(d);
+        if hollow {
+            let reach = |s: &crate::decoration::BoxShadow| {
+                3.0 * s.blur_sigma() + s.spread.max(0.0) + s.offset.x.abs().max(s.offset.y.abs())
+            };
+            let far = d.shadows.iter().filter(|s| !s.inset).map(reach).fold(0.0, f64::max);
+            cx.scene.push_layer(
+                Fill::NonZero,
+                BlendMode::Normal,
+                1.0,
+                Affine::IDENTITY,
+                &rect.inflate(far + 1.0, far + 1.0),
+            );
+        }
         for shadow in d.shadows.iter().filter(|s| !s.inset) {
             let shadow_rect = Rect::from_origin_size((offset + shadow.offset).to_point(), size)
                 .inflate(shadow.spread, shadow.spread);
@@ -139,6 +154,17 @@ impl RenderObject for RenderDecoratedBox {
                 // Flutter: BoxShadow.blurRadius → σ via convertRadiusToSigma (Skia semantics).
                 shadow.blur_sigma(),
             );
+        }
+
+        if hollow {
+            push_layer_outline(
+                cx,
+                peniko::BlendMode::new(peniko::Mix::Normal, peniko::Compose::DestOut),
+                path,
+            );
+            fill_outline(cx, Color::BLACK, None, path);
+            cx.scene.pop_layer();
+            cx.scene.pop_layer();
         }
 
         // 2. Background fill + image.
@@ -385,6 +411,11 @@ fn ring_around(cx: &mut PaintCx<'_>, path: Outline, d: &BoxDecoration) {
     } else {
         ring(cx, 0.0, w);
     }
+}
+
+/// Whether nothing under the box shows through its fill.
+fn covers(d: &BoxDecoration) -> bool {
+    d.color.is_some_and(|c| c.components[3] >= 1.0) && d.blend.is_none()
 }
 
 /// The shadows that fall into the box: over its fill, under its border and its child (CSS `inset`). The last in the
@@ -1439,6 +1470,24 @@ mod tests {
     }
 
     #[test]
+    fn a_css_shadow_is_cut_out_of_a_box_one_can_see_through() {
+        let shadow = BoxShadow::css(Color::BLACK, Offset::new(0.0, 6.0), 12.0, 0.0);
+        let count = |d: BoxDecoration| ops_of(d).len();
+        let one = |s: BoxShadow| BoxDecoration::new().shadow(s);
+        assert_eq!(
+            count(one(shadow).color(Color::WHITE)),
+            2,
+            "a full fill hides it: only the shadow and the fill"
+        );
+        assert_eq!(count(one(shadow)), 6, "in a layer of its own, with the box taken out");
+        assert_eq!(
+            count(one(BoxShadow::new(Color::BLACK, Offset::ZERO, 12.0, 0.0))),
+            1,
+            "Flutter's stays as it is"
+        );
+    }
+
+    #[test]
     fn a_double_border_is_two_lines_a_third_thick() {
         let b = |w| Border::all(BorderSide::new(Color::BLACK, w).style(BorderStyle::Double));
         assert_eq!(ops_of(BoxDecoration::new().border(b(2.0))).len(), 1, "too thin for two");
@@ -1492,9 +1541,9 @@ mod tests {
     fn a_shaped_box_has_shaped_shadows_and_a_line_of_one_width() {
         let base = || BoxDecoration::new().radius(BorderRadius::all(10.0)).corner_shape(CornerShape::Cut);
         let shadow = |blur| BoxShadow::css(Color::BLACK, Offset::new(0.0, 4.0), blur, 2.0);
-        let ops = ops_of(base().shadow(shadow(8.0)).shadow(shadow(0.0)));
+        let ops = ops_of(base().color(Color::WHITE).shadow(shadow(8.0)).shadow(shadow(0.0)));
         assert!(
-            matches!(&ops[..], [Op::BlurredFill { sigma, .. }, Op::Fill { .. }] if *sigma == 4.0),
+            matches!(&ops[..], [Op::BlurredFill { sigma, .. }, Op::Fill { .. }, Op::Fill { .. }] if *sigma == 4.0),
             "{ops:?}"
         );
         // The ring between the box's edge and the same outline 3 px further in: 3 px of each side and of each cut.

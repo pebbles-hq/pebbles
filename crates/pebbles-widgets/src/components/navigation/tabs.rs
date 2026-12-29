@@ -6,8 +6,9 @@
 use std::rc::Rc;
 
 use pebbles_foundation::{CrossAxisAlignment, EdgeInsets, MainAxisSize, palette};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor};
+use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, TextStyle};
 
+use crate::design::widget_state::{Prop, WidgetState, WidgetStateProperty, WidgetStates, said};
 use crate::theme::{mix, theme};
 use crate::widgets::{
     Container, GestureDetector, Opacity, Padding, Positioned, column, gap_h, gap_w, row, stack, text,
@@ -42,6 +43,18 @@ struct TabDef {
     disabled: bool,
 }
 
+/// How the strip looks where it doesn't follow its theme (Flutter's `TabBar`).
+#[derive(Clone, Default)]
+struct TabsLook {
+    weight: Option<f64>,
+    indicator_padding: Option<EdgeInsets>,
+    indicator: Option<BoxDecoration>,
+    label: Option<TextStyle>,
+    unselected: Option<TextStyle>,
+    divider: Option<pebbles_render::BorderSide>,
+    overlay: Prop<pebbles_foundation::Color>,
+}
+
 /// A tabbed panel.
 #[derive(Clone, Default)]
 pub struct Tabs {
@@ -56,6 +69,7 @@ pub struct Tabs {
     content_padding: Option<EdgeInsets>,
     tab_padding: Option<EdgeInsets>,
     style: Option<crate::style::Style>,
+    look: TabsLook,
 }
 
 /// Create a [`Tabs`] with the given selected index.
@@ -128,6 +142,42 @@ impl Tabs {
         if let Some(t) = self.tabs.get_mut(index) {
             t.disabled = true;
         }
+        self
+    }
+    /// How thick the line under the selected tab is (Flutter `indicatorWeight`; default 2, Material 3).
+    pub fn indicator_weight(mut self, weight: f64) -> Self {
+        self.look.weight = Some(weight);
+        self
+    }
+    /// The room between the indicator and the edges of its tab.
+    pub fn indicator_padding(mut self, padding: EdgeInsets) -> Self {
+        self.look.indicator_padding = Some(padding);
+        self
+    }
+    /// Draws this behind the selected tab's label in place of the line, the pill or the card (Flutter `indicator`).
+    pub fn indicator(mut self, decoration: BoxDecoration) -> Self {
+        self.look.indicator = Some(decoration);
+        self
+    }
+    /// How the selected tab's label is written, its colour included; what it leaves out stays the theme's.
+    pub fn label_style(mut self, style: TextStyle) -> Self {
+        self.look.label = Some(style);
+        self
+    }
+    /// How the other labels are written.
+    pub fn unselected_label_style(mut self, style: TextStyle) -> Self {
+        self.look.unselected = Some(style);
+        self
+    }
+    /// The line under the whole strip; [`BorderSide::NONE`](pebbles_render::BorderSide::NONE) takes it away (Flutter
+    /// `dividerColor`, `dividerHeight`).
+    pub fn divider(mut self, side: pebbles_render::BorderSide) -> Self {
+        self.look.divider = Some(side);
+        self
+    }
+    /// Over a tab while hovered or pressed.
+    pub fn overlay_color(mut self, value: impl Into<WidgetStateProperty<pebbles_foundation::Color>>) -> Self {
+        self.look.overlay = Some(value.into());
         self
     }
     /// The strip style (default [`TabsVariant::Underline`]).
@@ -258,6 +308,7 @@ fn render_tabs(p: &Tabs) -> AnyWidget {
                     active_color,
                     solid_active_label: p.active_color.unwrap_or(th.colors.foreground),
                     tab_padding,
+                    look: p.look.clone(),
                 },
             )
             .into_widget(),
@@ -268,9 +319,9 @@ fn render_tabs(p: &Tabs) -> AnyWidget {
     // underline overlaps it); Pills is plain; Solid is a muted rounded trough.
     let (strip_deco, strip_pad): (BoxDecoration, Option<EdgeInsets>) = match p.variant {
         TabsVariant::Underline => {
-            let base = crate::style::style()
-                .background(th.colors.background)
-                .border_bottom(pebbles_render::BorderSide::new(th.colors.border, 1.0));
+            let base = crate::style::style().background(th.colors.background).border_bottom(
+                p.look.divider.unwrap_or(pebbles_render::BorderSide::new(th.colors.border, 1.0)),
+            );
             let m = base.merge(p.style.clone().unwrap_or_default());
             // The hairline is a border, so the strip already keeps 1 px above it for the indicator.
             (m.decoration().unwrap_or_default(), None)
@@ -337,6 +388,7 @@ struct TabButtonProps {
     /// so it takes `.active_color(..)` (else the foreground), never the strip's text color.
     solid_active_label: pebbles_foundation::Color,
     tab_padding: EdgeInsets,
+    look: TabsLook,
 }
 
 /// One strip button: underline or pill, hover feedback, pointer cursor, tap
@@ -354,6 +406,22 @@ fn render_tab_button(p: &TabButtonProps) -> AnyWidget {
         mix(p.inactive_color, p.color, 0.3 * hv as f32)
     };
 
+    let now = WidgetStates::NONE
+        .with(WidgetState::Selected, p.selected)
+        .with(WidgetState::Hovered, !p.disabled && hovered.get())
+        .with(WidgetState::Pressed, !p.disabled && pressed.get())
+        .with(WidgetState::Disabled, p.disabled);
+    let shade = said(&p.look.overlay, now);
+    let own = if p.selected { &p.look.label } else { &p.look.unselected };
+    let label = |ink| {
+        let t = text(p.label.clone()).size(p.size).weight(p.weight).color(ink);
+        match own {
+            Some(own) => t.text_style(own).into_widget(),
+            None => t.into_widget(),
+        }
+    };
+    let own_mark = p.look.indicator.clone().filter(|_| p.selected);
+
     let cell: AnyWidget = match p.variant {
         TabsVariant::Underline => {
             // The indicator is a 2 px accent bar at the tab's bottom edge spanning its
@@ -365,8 +433,8 @@ fn render_tab_button(p: &TabButtonProps) -> AnyWidget {
             } else {
                 c.foreground.with_alpha(if pressed.get() { 0.12 } else { 0.06 })
             };
-            let mut inner: Vec<AnyWidget> =
-                vec![text(p.label.clone()).size(p.size).weight(p.weight).color(label_color).into_widget()];
+            let tint = shade.unwrap_or(tint);
+            let mut inner: Vec<AnyWidget> = vec![label(label_color)];
             if let Some(n) = p.badge.filter(|n| *n > 0) {
                 inner.push(gap_w(5.0).into_widget());
                 inner.push(
@@ -392,42 +460,48 @@ fn render_tab_button(p: &TabButtonProps) -> AnyWidget {
                     ))
                     .into_widget(),
             ];
-            if p.selected {
+            if let Some(mark) = own_mark {
+                let room = p.look.indicator_padding.unwrap_or(EdgeInsets::ZERO);
+                let mark = Container::new().decoration(mark);
+                let mark =
+                    Positioned::new(mark).left(room.left).top(room.top).right(room.right).bottom(room.bottom);
+                layers.insert(0, mark.into_widget());
+            } else if p.selected {
+                let weight = p.look.weight;
                 let (bar, left, right) = if theme().m3() {
                     let round =
                         BoxDecoration::new().color(p.active_color).radius(BorderRadius::vertical(3.0, 0.0));
-                    let bar = Container::new().decoration(round).height(3.0).into_widget();
+                    let bar = Container::new().decoration(round).height(weight.unwrap_or(3.0)).into_widget();
                     (bar, p.tab_padding.left, p.tab_padding.right)
+                } else if let Some(weight) = weight {
+                    (Container::new().color(p.active_color).height(weight).into_widget(), 0.0, 0.0)
                 } else {
                     (tab_indicator(p.active_color).into_widget(), 0.0, 0.0)
                 };
-                layers.push(Positioned::new(bar).left(left).right(right).bottom(0.0).into_widget());
+                let (left, right, under) =
+                    p.look.indicator_padding.map_or((left, right, 0.0), |r| (r.left, r.right, r.bottom));
+                layers.push(Positioned::new(bar).left(left).right(right).bottom(under).into_widget());
             }
             stack(layers).into_widget()
         }
         TabsVariant::Pills => {
             let bg = if p.selected { mix(c.background, p.active_color, 0.14) } else { palette::TRANSPARENT };
+            let bg = shade.unwrap_or(bg);
+            let deco = own_mark.unwrap_or(BoxDecoration::new().color(bg).radius(BorderRadius::all(999.0)));
             Container::new()
-                .decoration(BoxDecoration::new().color(bg).radius(BorderRadius::all(999.0)))
-                .child(Padding::new(
-                    p.tab_padding,
-                    text(p.label.clone()).size(p.size).weight(p.weight).color(label_color),
-                ))
+                .decoration(deco)
+                .child(Padding::new(p.tab_padding, label(label_color)))
                 .into_widget()
         }
         TabsVariant::Solid => {
             let bg = if p.selected { c.background } else { palette::TRANSPARENT };
             let label_color = if p.selected { p.solid_active_label } else { label_color };
+            let bg = shade.unwrap_or(bg);
+            let corners = BorderRadius::all(theme().corner(crate::design::look::Part::Control));
+            let deco = own_mark.unwrap_or(BoxDecoration::new().color(bg).radius(corners));
             Container::new()
-                .decoration(
-                    BoxDecoration::new()
-                        .color(bg)
-                        .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Control))),
-                )
-                .child(Padding::new(
-                    p.tab_padding,
-                    text(p.label.clone()).size(p.size).weight(p.weight).color(label_color),
-                ))
+                .decoration(deco)
+                .child(Padding::new(p.tab_padding, label(label_color)))
                 .into_widget()
         }
     };

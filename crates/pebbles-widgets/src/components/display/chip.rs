@@ -5,10 +5,12 @@
 
 use std::rc::Rc;
 
-use pebbles_render::{IconData, IconKind};
+use pebbles_foundation::Color;
+use pebbles_render::{BorderSide, IconData, IconKind, TextStyle};
 
 use crate::components::icon;
-use crate::components::input::icon_button;
+use crate::components::input::{ButtonStyle, OutlinedBorder, icon_button};
+use crate::design::widget_state::{Prop, WidgetState, WidgetStateProperty, WidgetStates, said};
 use crate::style::{Style, style, styled};
 use crate::theme::{mix, theme};
 use crate::widgets::{gap_w, row, text};
@@ -31,6 +33,15 @@ pub struct Chip {
     on_pressed: Option<Callback>,
     style: Option<Style>,
     size: crate::theme::ControlSize,
+    background: Prop<Color>,
+    label_style: Prop<TextStyle>,
+    side: Prop<BorderSide>,
+    shape: Option<OutlinedBorder>,
+    padding: Option<pebbles_foundation::EdgeInsets>,
+    check: Option<Color>,
+    icon_color: Prop<Color>,
+    delete_color: Option<Color>,
+    elevation: Prop<f64>,
 }
 
 /// Create a [`Chip`] with a text label (Flutter's deletable/input chip).
@@ -57,6 +68,51 @@ pub fn action_chip(label: impl Into<String>) -> Chip {
 }
 
 impl Chip {
+    /// The fill, a value per state (Flutter `Chip.color`): `Selected` is chosen.
+    pub fn color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.background = Some(value.into());
+        self
+    }
+    /// How the label is written, a value per state; what it leaves out stays the theme's.
+    pub fn label_style(mut self, value: impl Into<WidgetStateProperty<TextStyle>>) -> Self {
+        self.label_style = Some(value.into());
+        self
+    }
+    /// The line around it, a value per state.
+    pub fn side(mut self, value: impl Into<WidgetStateProperty<BorderSide>>) -> Self {
+        self.side = Some(value.into());
+        self
+    }
+    /// The leading icon's colour, when it isn't the label's.
+    pub fn icon_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.icon_color = Some(value.into());
+        self
+    }
+    /// How far it is raised, 0 to 24, a value per state.
+    pub fn elevation(mut self, value: impl Into<WidgetStateProperty<f64>>) -> Self {
+        self.elevation = Some(value.into());
+        self
+    }
+    /// Its corners.
+    pub fn shape(mut self, shape: OutlinedBorder) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+    /// The room around its content; more above and below makes it taller.
+    pub fn padding(mut self, padding: pebbles_foundation::EdgeInsets) -> Self {
+        self.padding = Some(padding);
+        self
+    }
+    /// The colour of the check of a chosen one (Flutter `checkmarkColor`).
+    pub fn checkmark_color(mut self, color: Color) -> Self {
+        self.check = Some(color);
+        self
+    }
+    /// The colour of the ✕ (Flutter `deleteIconColor`).
+    pub fn delete_icon_color(mut self, color: Color) -> Self {
+        self.delete_color = Some(color);
+        self
+    }
     /// A leading icon.
     pub fn icon(mut self, kind: impl Into<IconData>) -> Self {
         self.icon_kind = Some(kind.into());
@@ -143,6 +199,15 @@ fn render_chip(p: &Chip) -> AnyWidget {
     } else {
         (Some(c.secondary), c.secondary_foreground, true)
     };
+    let now = WidgetStates::NONE
+        .with(WidgetState::Selected, p.selected)
+        .with(WidgetState::Focused, focused)
+        .with(WidgetState::Hovered, interactive && hovered.get())
+        .with(WidgetState::Pressed, interactive && pressed.get())
+        .with(WidgetState::Disabled, p.disabled);
+    let base_bg = said(&p.background, now).or(base_bg);
+    let words = said(&p.label_style, now);
+    let fg = words.as_ref().and_then(|w| w.color).unwrap_or(fg);
     // Blend the base background toward the foreground on hover/press (interactive only).
     let bg = base_bg.map(|b| {
         if interactive {
@@ -171,18 +236,35 @@ fn render_chip(p: &Chip) -> AnyWidget {
     if border {
         base = base.border(pebbles_render::Border::new(c.border, th.border_width));
     }
+    if let Some(side) = said(&p.side, now) {
+        base = base.border(pebbles_render::Border::all(side));
+    }
+    let corners = p.shape.map(OutlinedBorder::radius);
+    if let Some(corners) = corners {
+        base.radius = Some(corners);
+    }
+    if let Some(room) = p.padding {
+        base = base.padding(room);
+        base.height = Some(m.height.max(room.top + room.bottom + f64::from(m.font) * 1.3));
+    }
+    base.shadows
+        .extend(said(&p.elevation, now).map(pebbles_render::BoxShadow::elevation).unwrap_or_default());
 
     let mut row_items: Vec<AnyWidget> = Vec::new();
     // A leading check for a selected FilterChip.
     if p.selected && (p.show_check || m3) && !p.disabled {
-        row_items.push(icon(IconKind::Check).size(isz).color(fg).into_widget());
+        row_items.push(icon(IconKind::Check).size(isz).color(p.check.unwrap_or(fg)).into_widget());
         row_items.push(gap_w(6.0).into_widget());
     }
     if let Some(kind) = p.icon_kind {
-        row_items.push(icon(kind).size(isz).color(fg).into_widget());
+        row_items.push(icon(kind).size(isz).color(said(&p.icon_color, now).unwrap_or(fg)).into_widget());
         row_items.push(gap_w(6.0).into_widget());
     }
-    row_items.push(text(p.label.clone()).size(m.font).weight(500.0).color(fg).into_widget());
+    let label = text(p.label.clone()).size(m.font).weight(500.0).color(fg);
+    row_items.push(match &words {
+        Some(own) => label.text_style(own).into_widget(),
+        None => label.into_widget(),
+    });
     let mut body: AnyWidget =
         row(row_items).main_axis_size(pebbles_foundation::MainAxisSize::Min).into_widget();
     if p.deletable
@@ -191,7 +273,9 @@ fn render_chip(p: &Chip) -> AnyWidget {
     {
         // The ✕ is itself a focusable IconButton, so it is Tab-reachable and
         // Enter/Space-activatable for free; a label announces it to screen readers.
+        let ink = p.delete_color.map(|c| ButtonStyle::new().foreground_color(c)).unwrap_or_default();
         let close = icon_button(IconKind::Close)
+            .style(ink)
             .icon_size((isz - 2.0).max(8.0))
             .padding(0.0)
             .label(format!("Remove {}", p.label))
@@ -212,7 +296,9 @@ fn render_chip(p: &Chip) -> AnyWidget {
         pill = crate::widgets::Container::new()
             .foreground_decoration(
                 pebbles_render::BoxDecoration::new()
-                    .radius(pebbles_render::BorderRadius::all(th.corner(crate::design::look::Part::Chip)))
+                    .radius(corners.unwrap_or(pebbles_render::BorderRadius::all(
+                        th.corner(crate::design::look::Part::Chip),
+                    )))
                     .border(pebbles_render::Border::new(c.ring, 2.0)),
             )
             .child(pill)

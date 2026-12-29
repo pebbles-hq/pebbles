@@ -37,6 +37,7 @@ pub struct ToggleGroup {
     /// The first `text_cells` cells are the text `labels`, built at render time in
     /// the size's font (`cells` holds only the cells added after them).
     text_cells: usize,
+    style: Option<super::button_style::ButtonStyle>,
 }
 
 fn make(cells: Vec<AnyWidget>) -> ToggleGroup {
@@ -50,6 +51,7 @@ fn make(cells: Vec<AnyWidget>) -> ToggleGroup {
         variant: ToggleVariant::Outline,
         size: ToggleSize::default(),
         disabled: false,
+        style: None,
         on_changed: None,
         text_cells: 0,
     }
@@ -76,6 +78,12 @@ where
 }
 
 impl ToggleGroup {
+    /// How its cells look, a value per state (Flutter `SegmentedButton.style`): `Selected` is a chosen one. The `side` is
+    /// the line around the group and between the cells, the `shape` the group's corners.
+    pub fn style(mut self, style: super::button_style::ButtonStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
     /// Append a cell widget (e.g. an icon). The house `.item()` builder pattern.
     pub fn item(mut self, cell: impl IntoWidget) -> Self {
         self.cells.push(cell.into_widget());
@@ -193,6 +201,10 @@ impl IntoWidget for ToggleGroup {
             if pressed {
                 t = t.color(th.colors.secondary);
             }
+            if let Some(own) = &group.style {
+                // The lines and the corners are the strip's.
+                t = t.style(super::button_style::ButtonStyle { side: None, shape: None, ..own.clone() });
+            }
             if let Some(cb) = group.on_changed.clone() {
                 t = t.on_changed(move || {
                     let next = g.next_selection(i);
@@ -206,22 +218,28 @@ impl IntoWidget for ToggleGroup {
         // radius, divide with a hairline, and clip the whole strip to a rounded
         // frame. The selected cell takes the secondary fill.
         let lines = group.variant == ToggleVariant::Outline;
-        let line =
-            if lines { Border::new(th.colors.input, th.border_width) } else { Border::all(BorderSide::NONE) };
+        let rest = crate::design::widget_state::WidgetStates::NONE;
+        let own = group.style.clone().unwrap_or_default();
+        let side = crate::design::widget_state::said(&own.side, rest);
+        let line = match side {
+            Some(side) => Border::all(side),
+            None if lines => Border::new(th.colors.input, th.border_width),
+            None => Border::all(BorderSide::NONE),
+        };
+        let corners = crate::design::widget_state::said(&own.shape, rest).map_or(
+            BorderRadius::all(th.corner(crate::design::look::Part::Control)),
+            super::button_style::OutlinedBorder::radius,
+        );
         let mut kids: Vec<AnyWidget> = Vec::with_capacity(n * 2);
         for (i, cell) in cells.into_iter().enumerate() {
             kids.push(cell_widget(i, cell));
             if i + 1 < n && lines {
-                kids.push(Container::new().color(th.colors.input).width(1.0).into_widget());
+                let (color, width) = side.map_or((th.colors.input, 1.0), |s| (s.color, s.width));
+                kids.push(Container::new().color(color).width(width).into_widget());
             }
         }
         Container::new()
-            .decoration(
-                BoxDecoration::new()
-                    .color(th.colors.input_background)
-                    .border(line)
-                    .radius(BorderRadius::all(th.corner(crate::design::look::Part::Control))),
-            )
+            .decoration(BoxDecoration::new().color(th.colors.input_background).border(line).radius(corners))
             .clip()
             // Exactly the size's height, even inside a taller cross-axis slot (the
             // cells stretch to the strip, never past it).

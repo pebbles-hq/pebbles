@@ -33,6 +33,14 @@ impl WidgetStates {
     }
 }
 
+/// A setting of a widget that may differ per state; unset, the widget keeps its theme's.
+pub(crate) type Prop<T> = Option<WidgetStateProperty<T>>;
+
+/// What `p` says for `states`.
+pub(crate) fn said<T: Clone + 'static>(p: &Prop<T>, states: WidgetStates) -> Option<T> {
+    p.as_ref().and_then(|p| p.resolve(states))
+}
+
 /// A value that depends on the control's states. A plain value works wherever one is asked for: it is the same in
 /// every state.
 ///

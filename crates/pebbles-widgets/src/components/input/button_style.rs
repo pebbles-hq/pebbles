@@ -4,7 +4,7 @@
 use pebbles_foundation::{Alignment, Color, EdgeInsets, Size};
 use pebbles_render::{BorderRadius, BorderSide, BoxConstraints, BoxShadow, Cursor, TextStyle};
 
-use crate::design::widget_state::{WidgetState, WidgetStateProperty, WidgetStates};
+use crate::design::widget_state::{Prop, WidgetState, WidgetStateProperty, WidgetStates};
 use crate::theme::mix;
 
 /// The outline of a button (Flutter `OutlinedBorder`); its line is [`ButtonStyle::side`].
@@ -23,9 +23,15 @@ impl OutlinedBorder {
     pub const fn rounded(radius: f64) -> Self {
         Self::RoundedRectangle(BorderRadius::circular(radius))
     }
-}
 
-type Prop<T> = Option<WidgetStateProperty<T>>;
+    /// Its corners on a box of any size.
+    pub(crate) const fn radius(self) -> BorderRadius {
+        match self {
+            Self::RoundedRectangle(r) => r,
+            Self::Stadium | Self::Circle => BorderRadius::circular(999.0),
+        }
+    }
+}
 
 /// How a button looks (Flutter `ButtonStyle`). What isn't set stays as the button's variant, size and theme have it.
 ///
