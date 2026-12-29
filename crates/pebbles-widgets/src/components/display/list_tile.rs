@@ -10,7 +10,7 @@
 use std::rc::Rc;
 
 use pebbles_foundation::{Color, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use pebbles_render::Cursor;
+use pebbles_render::{Cursor, TextStyle};
 
 use crate::style::{Style, styled};
 use crate::theme::{mix, theme};
@@ -34,6 +34,10 @@ pub struct ListTile {
     color: Option<Color>,
     selected_color: Option<Color>,
     style: Option<Style>,
+    title_style: Option<TextStyle>,
+    subtitle_style: Option<TextStyle>,
+    hover: Option<Color>,
+    min_height: Option<f64>,
 }
 
 /// Create a [`ListTile`] with a title.
@@ -89,6 +93,26 @@ impl ListTile {
         self.leading_gap = gap;
         self
     }
+    /// How the title is written; what it leaves out stays the theme's (Flutter `titleTextStyle`).
+    pub fn title_text_style(mut self, style: TextStyle) -> Self {
+        self.title_style = Some(style);
+        self
+    }
+    /// How the second line is written (Flutter `subtitleTextStyle`).
+    pub fn subtitle_text_style(mut self, style: TextStyle) -> Self {
+        self.subtitle_style = Some(style);
+        self
+    }
+    /// The row under the pointer (Flutter `hoverColor`; default: a shade of its own colour).
+    pub fn hover_color(mut self, color: Color) -> Self {
+        self.hover = Some(color);
+        self
+    }
+    /// The least height of the row (Flutter `minTileHeight`).
+    pub fn min_tile_height(mut self, height: f64) -> Self {
+        self.min_height = Some(height);
+        self
+    }
     /// The row background (Flutter's `tileColor`).
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
@@ -117,6 +141,10 @@ struct TileProps {
     color: Option<Color>,
     selected_color: Option<Color>,
     style: Option<Style>,
+    title_style: Option<TextStyle>,
+    subtitle_style: Option<TextStyle>,
+    hover: Option<Color>,
+    min_height: Option<f64>,
 }
 
 impl IntoWidget for ListTile {
@@ -137,6 +165,10 @@ impl IntoWidget for ListTile {
                 color: self.color,
                 selected_color: self.selected_color,
                 style: self.style,
+                title_style: self.title_style,
+                subtitle_style: self.subtitle_style,
+                hover: self.hover,
+                min_height: self.min_height,
             },
         )
         .into_widget()
@@ -168,14 +200,23 @@ fn render_tile(p: &TileProps) -> AnyWidget {
     let title_color = if p.disabled { c.muted_foreground } else { merged.color.unwrap_or(own) };
     let title_size = merged.font_size.unwrap_or(if m3 { 16.0 } else { 14.0 });
     let title_weight = merged.font_weight.unwrap_or(if m3 { 400.0 } else { 500.0 });
-    let final_bg = mix(merged.background.unwrap_or(c.background), c.foreground, 0.05 * hv as f32);
-    let surface = merged.background(final_bg);
+    let under = merged.background.unwrap_or(c.background);
+    let final_bg = match p.hover {
+        Some(hover) => mix(under, hover, hv as f32),
+        None => mix(under, c.foreground, 0.05 * hv as f32),
+    };
+    let mut surface = merged.background(final_bg);
+    surface.min_height = p.min_height.or(surface.min_height);
 
-    let mut title_col: Vec<AnyWidget> =
-        vec![text(p.title.clone()).size(title_size).weight(title_weight).color(title_color).into_widget()];
+    let written = |t: crate::widgets::Text, own: &Option<TextStyle>| match own {
+        Some(own) => t.text_style(own).into_widget(),
+        None => t.into_widget(),
+    };
+    let title = text(p.title.clone()).size(title_size).weight(title_weight).color(title_color);
+    let mut title_col: Vec<AnyWidget> = vec![written(title, &p.title_style)];
     if let Some(sub) = &p.subtitle {
         title_col.push(gap_h(2.0).into_widget());
-        title_col.push(text(sub.clone()).size(12.0).color(c.muted_foreground).into_widget());
+        title_col.push(written(text(sub.clone()).size(12.0).color(c.muted_foreground), &p.subtitle_style));
     }
 
     let mut items: Vec<AnyWidget> = Vec::new();

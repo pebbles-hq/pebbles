@@ -99,6 +99,7 @@ mod transform;
 mod virtualization;
 mod wheel_axis;
 mod widget_span;
+mod widget_styles;
 mod window_chrome;
 mod window_knobs;
 mod wtb14;

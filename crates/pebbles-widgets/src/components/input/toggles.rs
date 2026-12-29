@@ -15,9 +15,13 @@ use pebbles_core::IntoCallback;
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, Axis, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconKind};
+use pebbles_render::{
+    Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, Cursor, IconData, IconKind, TextStyle,
+};
 
+use super::button_style::{ButtonStyle, OutlinedBorder, over};
 use crate::components::icon;
+use crate::design::widget_state::{Prop, WidgetState, WidgetStateProperty, WidgetStates, said};
 use crate::theme::{ControlSize, mix, theme};
 use crate::widgets::{
     ClipRRect, Container, GestureDetector, Opacity, Positioned, center, column, gap_h, gap_w, row, stack,
@@ -74,6 +78,43 @@ impl ControlSize {
 // Shared composition helpers
 // ---------------------------------------------------------------------------
 
+/// The states a control is in, chosen or not.
+fn states(chosen: bool, hovered: bool, focused: bool, disabled: bool) -> WidgetStates {
+    WidgetStates::NONE
+        .with(WidgetState::Selected, chosen)
+        .with(WidgetState::Hovered, hovered)
+        .with(WidgetState::Focused, focused)
+        .with(WidgetState::Disabled, disabled)
+}
+
+/// A colour on its way from the one it has unchosen to the one it has chosen (`t`, 0 to 1): what the widget sets for
+/// each, else its theme's `off` and `on`.
+fn between(p: &Prop<Color>, at: impl Fn(bool) -> WidgetStates, off: Color, on: Color, t: f64) -> Color {
+    mix(said(p, at(false)).unwrap_or(off), said(p, at(true)).unwrap_or(on), t as f32)
+}
+
+/// The same for a line, whose width moves too.
+fn side_between(
+    p: &Prop<BorderSide>,
+    at: impl Fn(bool) -> WidgetStates,
+    off: (Color, f64),
+    on: (Color, f64),
+    t: f64,
+) -> BorderSide {
+    let get = |chosen, own: (Color, f64)| said(p, at(chosen)).unwrap_or(BorderSide::new(own.0, own.1));
+    let (a, b) = (get(false, off), get(true, on));
+    BorderSide { color: mix(a.color, b.color, t as f32), width: a.width + (b.width - a.width) * t, ..b }
+}
+
+/// The disc a state lays around a control (Flutter's overlay), over nothing of the layout.
+fn halo(control: Container, overlay: &Prop<Color>, states: WidgetStates, room: f64) -> Container {
+    let Some(color) = said(overlay, states).filter(|c| c.components[3] > 0.0) else { return control };
+    let disc = BoxShadow::new(color, pebbles_foundation::Offset::ZERO, 0.0, room);
+    Container::new()
+        .decoration(BoxDecoration::new().radius(BorderRadius::all(999.0)).shadow(disc))
+        .child(control)
+}
+
 /// Lay an optional label / description beside a control. The whole row becomes the
 /// tap target (wired by [`wire`]), so clicking the text toggles too. A single-line
 /// label centers against the control; a description top-aligns them.
@@ -83,6 +124,7 @@ fn labeled(
     label: Option<String>,
     desc: Option<String>,
     disabled: bool,
+    words: Option<&TextStyle>,
 ) -> AnyWidget {
     if label.is_none() && desc.is_none() {
         return control;
@@ -92,7 +134,11 @@ fn labeled(
     let fg = if disabled { c.muted_foreground } else { c.foreground };
     let mut lines: Vec<AnyWidget> = Vec::new();
     if let Some(l) = label {
-        lines.push(text(l).size(size.font()).weight(500.0).color(fg).into_widget());
+        let label = text(l).size(size.font()).weight(500.0).color(fg);
+        lines.push(match words {
+            Some(own) => label.text_style(own).into_widget(),
+            None => label.into_widget(),
+        });
     }
     if let Some(d) = desc {
         if !lines.is_empty() {
@@ -162,6 +208,12 @@ pub struct Checkbox {
     description: Option<String>,
     on_changed: Option<Rc<dyn Fn(bool)>>,
     on_tap: Option<Callback>,
+    label_style: Option<TextStyle>,
+    fill: Prop<Color>,
+    check: Prop<Color>,
+    overlay: Prop<Color>,
+    side: Prop<BorderSide>,
+    shape: Option<OutlinedBorder>,
 }
 
 /// The line of an empty checkbox or radio button: Material's is heavier and darker.
@@ -182,6 +234,36 @@ pub fn checkbox(value: bool) -> Checkbox {
 }
 
 impl Checkbox {
+    /// The box's fill, a value per state (Flutter `Checkbox.fillColor`): `Selected` is checked.
+    pub fn fill_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.fill = Some(value.into());
+        self
+    }
+    /// The check's colour.
+    pub fn check_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.check = Some(value.into());
+        self
+    }
+    /// A disc around the box while hovered, focused…; none by default.
+    pub fn overlay_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.overlay = Some(value.into());
+        self
+    }
+    /// The box's line, a value per state.
+    pub fn side(mut self, value: impl Into<WidgetStateProperty<BorderSide>>) -> Self {
+        self.side = Some(value.into());
+        self
+    }
+    /// The box's corners.
+    pub fn shape(mut self, shape: OutlinedBorder) -> Self {
+        self.shape = Some(shape);
+        self
+    }
+    /// How the label is written; what it leaves out stays the theme's.
+    pub fn label_style(mut self, style: TextStyle) -> Self {
+        self.label_style = Some(style);
+        self
+    }
     pub fn size(mut self, size: ToggleSize) -> Self {
         self.size = size;
         self
@@ -261,31 +343,41 @@ fn render_checkbox(p: &Checkbox) -> AnyWidget {
     let dim = p.size.box_dim();
     let glyph = if p.indeterminate { IconKind::Minus } else { IconKind::Check };
 
-    let bg = mix(c.background, accent, t as f32);
+    let at = |chosen| states(chosen, hovered.get(), focused, p.disabled);
+    let bg = between(&p.fill, at, c.background, accent, t);
     // Fill/border track the accent as it checks; hover darkens the border only while
     // unchecked (checked already reads as filled).
     let (line, line_w) = rest_line();
-    let mut border = mix(line, accent, t as f32);
-    border = mix(border, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
+    let on_line = said(&p.fill, at(true)).unwrap_or(accent);
+    let mut side = side_between(&p.side, at, (line, line_w), (on_line, line_w), t);
+    if p.side.is_none() {
+        side.color = mix(side.color, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
+    }
+    let corners = p.shape.map_or(BorderRadius::all(checkbox_radius()), OutlinedBorder::radius);
+    let mark = said(&p.check, at(true)).unwrap_or(c.primary_foreground);
 
-    let mut deco = BoxDecoration::new().color(bg).radius(BorderRadius::all(checkbox_radius()));
-    deco = deco.border(Border::new(border, line_w));
+    let deco = BoxDecoration::new().color(bg).radius(corners).border(Border::all(side));
     let mut box_ = Container::new()
         .decoration(deco)
         .width(dim)
         .height(dim)
         .alignment(Alignment::CENTER)
-        .child(center(Opacity::new(t as f32, icon(glyph).size(dim * 0.72).color(c.primary_foreground))));
+        .child(center(Opacity::new(t as f32, icon(glyph).size(dim * 0.72).color(mark))));
     if focused {
         // A foreground ring never moves the content (PB2).
-        box_ = box_.foreground_decoration(
-            BoxDecoration::new()
-                .radius(BorderRadius::all(checkbox_radius()))
-                .border(Border::new(c.ring, 2.0)),
-        );
+        box_ =
+            box_.foreground_decoration(BoxDecoration::new().radius(corners).border(Border::new(c.ring, 2.0)));
     }
+    let box_ = halo(box_, &p.overlay, at(filled), dim * 0.5);
 
-    let body = labeled(box_.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
+    let body = labeled(
+        box_.into_widget(),
+        p.size,
+        p.label.clone(),
+        p.description.clone(),
+        p.disabled,
+        p.label_style.as_ref(),
+    );
     let out = wire(body, p.disabled, &p.tap_callback(), hovered, node, p.autofocus);
     crate::widgets::semantics(
         crate::widgets::SemanticsRole::Checkbox,
@@ -312,6 +404,13 @@ pub struct Switch {
     label: Option<String>,
     description: Option<String>,
     on_changed: Option<Callback>,
+    label_style: Option<TextStyle>,
+    thumb: Prop<Color>,
+    track: Prop<Color>,
+    outline: Prop<Color>,
+    outline_width: Prop<f64>,
+    thumb_icon: Prop<IconData>,
+    overlay: Prop<Color>,
 }
 
 /// Create a [`Switch`].
@@ -320,6 +419,49 @@ pub fn switch(value: bool) -> Switch {
 }
 
 impl Switch {
+    /// The thumb, a value per state (Flutter `Switch.thumbColor`): `Selected` is on.
+    pub fn thumb_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.thumb = Some(value.into());
+        self
+    }
+    /// The track, a value per state.
+    pub fn track_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.track = Some(value.into());
+        self
+    }
+    /// The line around the track.
+    pub fn track_outline_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.outline = Some(value.into());
+        self
+    }
+    /// How thick that line is (Material's 2; the other looks have none until it is set).
+    pub fn track_outline_width(mut self, value: impl Into<WidgetStateProperty<f64>>) -> Self {
+        self.outline_width = Some(value.into());
+        self
+    }
+    /// An icon in the thumb, a value per state.
+    pub fn thumb_icon(mut self, value: impl Into<WidgetStateProperty<IconData>>) -> Self {
+        self.thumb_icon = Some(value.into());
+        self
+    }
+    /// A disc around the thumb while hovered, focused…; none by default.
+    pub fn overlay_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.overlay = Some(value.into());
+        self
+    }
+    /// The thumb while on, and while off.
+    pub fn thumb_colors(self, on: Color, off: Color) -> Self {
+        self.thumb_color(WidgetStateProperty::all(off).when(WidgetState::Selected, on))
+    }
+    /// The track while on, and while off.
+    pub fn track_colors(self, on: Color, off: Color) -> Self {
+        self.track_color(WidgetStateProperty::all(off).when(WidgetState::Selected, on))
+    }
+    /// How the label is written; what it leaves out stays the theme's.
+    pub fn label_style(mut self, style: TextStyle) -> Self {
+        self.label_style = Some(style);
+        self
+    }
     pub fn size(mut self, size: ToggleSize) -> Self {
         self.size = size;
         self
@@ -369,17 +511,20 @@ fn render_switch(p: &Switch) -> AnyWidget {
     }
     let (tw, th, thumb, inset) = p.size.switch();
 
-    let track_color = mix(c.input, accent, t as f32);
+    let at = |chosen| states(chosen, hovered.get(), focused, p.disabled);
+    let track_color = between(&p.track, at, c.input, accent, t);
     // Off thumb is the muted foreground (Material: the off handle contrasts the track); `c.background` vanished on a dark panel.
-    let thumb_color = mix(c.muted_foreground, c.background, t as f32);
+    let thumb_color = between(&p.thumb, at, c.muted_foreground, c.background, t);
     let left = inset + (tw - thumb - inset * 2.0) * t;
-    let thumb_w = ClipRRect::new(
-        BorderRadius::all(thumb / 2.0),
-        Container::new().color(thumb_color).width(thumb).height(thumb),
-    );
+    let knob = Container::new().color(thumb_color).width(thumb).height(thumb);
+    let thumb_w =
+        ClipRRect::new(BorderRadius::all(thumb / 2.0), thumb_glyph(p, knob, at(p.value), thumb, track_color));
+    let thumb_w = halo(Container::new().child(thumb_w), &p.overlay, at(p.value), thumb * 0.5);
     let mut deco = BoxDecoration::new().color(track_color).radius(BorderRadius::all(999.0));
     if focused {
         deco = deco.border(Border::new(c.ring, 2.0));
+    } else if let Some(line) = said(&p.outline, at(p.value)) {
+        deco = deco.border(Border::new(line, said(&p.outline_width, at(p.value)).unwrap_or(1.0)));
     }
     let track = Container::new()
         .decoration(deco)
@@ -387,12 +532,29 @@ fn render_switch(p: &Switch) -> AnyWidget {
         .height(th)
         .child(stack(children![Positioned::new(thumb_w).left(left).top(inset)]));
 
-    let body = labeled(track.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
+    let body = labeled(
+        track.into_widget(),
+        p.size,
+        p.label.clone(),
+        p.description.clone(),
+        p.disabled,
+        p.label_style.as_ref(),
+    );
     let out = wire(body, p.disabled, &p.on_changed, hovered, node, p.autofocus);
     crate::widgets::semantics(crate::widgets::SemanticsRole::Switch, p.label.clone().unwrap_or_default(), out)
         .checked(p.value)
         .disabled(p.disabled)
         .into_widget()
+}
+
+/// The icon a switch has in its thumb, in the track's colour.
+fn thumb_glyph(p: &Switch, knob: Container, states: WidgetStates, thumb: f64, ink: Color) -> Container {
+    match said(&p.thumb_icon, states) {
+        Some(glyph) => {
+            knob.alignment(Alignment::CENTER).child(center(icon(glyph).size(thumb * 0.66).color(ink)))
+        }
+        None => knob,
+    }
 }
 
 /// Material 3's switch: a wide track with a line around it, and a thumb that grows when it is on.
@@ -405,6 +567,7 @@ fn material_switch(
     t: f64,
 ) -> AnyWidget {
     let c = theme().colors;
+    let at = |chosen| states(chosen, hovered.get(), focused, p.disabled);
     // 52 x 32 at the standard size, the others in proportion.
     let k = p.size.switch().1 / 20.0;
     let (tw, th) = (52.0 * k, 32.0 * k);
@@ -413,20 +576,31 @@ fn material_switch(
     let knob = Container::new()
         .decoration(
             BoxDecoration::new()
-                .color(mix(c.muted_foreground, c.primary_foreground, t as f32))
+                .color(between(&p.thumb, at, c.muted_foreground, c.primary_foreground, t))
                 .radius(BorderRadius::all(999.0)),
         )
         .width(thumb)
         .height(thumb);
+    let track_color = between(&p.track, at, c.muted, accent, t);
+    let knob = halo(thumb_glyph(p, knob, at(p.value), thumb, track_color), &p.overlay, at(p.value), 8.0 * k);
     let round = || BoxDecoration::new().radius(BorderRadius::all(999.0));
-    let line = if focused { c.ring } else { mix(c.muted_foreground, accent, t as f32) };
+    let own_line = said(&p.track, at(true)).unwrap_or(accent);
+    let line = if focused { c.ring } else { between(&p.outline, at, c.muted_foreground, own_line, t) };
+    let line_w = said(&p.outline_width, at(p.value)).unwrap_or(2.0 * k.min(1.0));
     let track = Container::new()
-        .decoration(round().color(mix(c.muted, accent, t as f32)))
-        .foreground_decoration(round().border(Border::new(line, 2.0 * k.min(1.0))))
+        .decoration(round().color(track_color))
+        .foreground_decoration(round().border(Border::new(line, line_w)))
         .width(tw)
         .height(th)
         .child(stack(children![Positioned::new(knob).left(center_x - thumb / 2.0).top((th - thumb) / 2.0)]));
-    let body = labeled(track.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
+    let body = labeled(
+        track.into_widget(),
+        p.size,
+        p.label.clone(),
+        p.description.clone(),
+        p.disabled,
+        p.label_style.as_ref(),
+    );
     let out = wire(body, p.disabled, &p.on_changed, hovered, node, p.autofocus);
     crate::widgets::semantics(crate::widgets::SemanticsRole::Switch, p.label.clone().unwrap_or_default(), out)
         .checked(p.value)
@@ -449,6 +623,12 @@ pub struct Radio {
     label: Option<String>,
     description: Option<String>,
     on_selected: Option<Callback>,
+    label_style: Option<TextStyle>,
+    fill: Prop<Color>,
+    background: Prop<Color>,
+    overlay: Prop<Color>,
+    side: Prop<BorderSide>,
+    inner_size: Option<f64>,
 }
 
 /// Create a [`Radio`].
@@ -457,6 +637,36 @@ pub fn radio(selected: bool) -> Radio {
 }
 
 impl Radio {
+    /// The ring and the dot, a value per state (Flutter `Radio.fillColor`): `Selected` is chosen.
+    pub fn fill_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.fill = Some(value.into());
+        self
+    }
+    /// Inside the ring.
+    pub fn background_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.background = Some(value.into());
+        self
+    }
+    /// A disc around the button while hovered, focused…; none by default.
+    pub fn overlay_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.overlay = Some(value.into());
+        self
+    }
+    /// The ring's line, a value per state.
+    pub fn side(mut self, value: impl Into<WidgetStateProperty<BorderSide>>) -> Self {
+        self.side = Some(value.into());
+        self
+    }
+    /// The dot's diameter (default: half the button).
+    pub fn inner_size(mut self, diameter: f64) -> Self {
+        self.inner_size = Some(diameter);
+        self
+    }
+    /// How the label is written; what it leaves out stays the theme's.
+    pub fn label_style(mut self, style: TextStyle) -> Self {
+        self.label_style = Some(style);
+        self
+    }
     pub fn size(mut self, size: ToggleSize) -> Self {
         self.size = size;
         self
@@ -504,18 +714,26 @@ fn render_radio(p: &Radio) -> AnyWidget {
     let focused = !p.disabled && node.is_focus_visible();
     let dim = p.size.box_dim();
 
+    let at = |chosen| states(chosen, hovered.get(), focused, p.disabled);
     let (line, line_w) = rest_line();
-    let mut border = mix(line, accent, t as f32);
-    border = mix(border, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
+    let off_line = said(&p.fill, at(false)).unwrap_or(line);
+    let accent = said(&p.fill, at(true)).unwrap_or(accent);
+    let mut side = side_between(&p.side, at, (off_line, line_w), (accent, line_w), t);
+    if p.side.is_none() && p.fill.is_none() {
+        side.color = mix(side.color, c.foreground, 0.22 * hv as f32 * (1.0 - t as f32));
+    }
+    let inner = p.inner_size.unwrap_or(dim * 0.5);
     let dot = Opacity::new(
         t as f32,
         Container::new()
             .decoration(BoxDecoration::new().color(accent).radius(BorderRadius::all(999.0)))
-            .width(dim * 0.5)
-            .height(dim * 0.5),
+            .width(inner)
+            .height(inner),
     );
-    let mut deco = BoxDecoration::new().color(c.background).radius(BorderRadius::all(999.0));
-    deco = deco.border(Border::new(border, line_w));
+    let deco = BoxDecoration::new()
+        .color(between(&p.background, at, c.background, c.background, t))
+        .radius(BorderRadius::all(999.0))
+        .border(Border::all(side));
     let mut ring = Container::new()
         .decoration(deco)
         .width(dim)
@@ -527,8 +745,16 @@ fn render_radio(p: &Radio) -> AnyWidget {
             BoxDecoration::new().radius(BorderRadius::all(999.0)).border(Border::new(c.ring, 2.0)),
         );
     }
+    let ring = halo(ring, &p.overlay, at(p.selected), dim * 0.5);
 
-    let body = labeled(ring.into_widget(), p.size, p.label.clone(), p.description.clone(), p.disabled);
+    let body = labeled(
+        ring.into_widget(),
+        p.size,
+        p.label.clone(),
+        p.description.clone(),
+        p.disabled,
+        p.label_style.as_ref(),
+    );
     let out = wire(body, p.disabled, &p.on_selected, hovered, node, p.autofocus);
     crate::widgets::semantics(
         crate::widgets::SemanticsRole::RadioButton,
@@ -567,6 +793,7 @@ pub struct Toggle {
     autofocus: bool,
     on_changed: Option<Callback>,
     label: Option<String>,
+    style: Option<ButtonStyle>,
 }
 
 /// Create a [`Toggle`] around `child`.
@@ -575,6 +802,12 @@ pub fn toggle(pressed: bool, child: impl IntoWidget) -> Toggle {
 }
 
 impl Toggle {
+    /// How it looks, a value per state (Flutter `ToggleButtons` / `SegmentedButton.style`): `Selected` is pressed. Used: the
+    /// background, the foreground, the text style, the overlay, the side, the shape, the padding, the least and the fixed size.
+    pub fn style(mut self, style: ButtonStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
     pub fn variant(mut self, variant: ToggleVariant) -> Self {
         self.variant = variant;
         self
@@ -625,6 +858,7 @@ struct ToggleProps {
     autofocus: bool,
     on_changed: Option<Callback>,
     label: Option<String>,
+    style: Option<ButtonStyle>,
 }
 
 impl IntoWidget for Toggle {
@@ -644,6 +878,7 @@ impl IntoWidget for Toggle {
                 autofocus: self.autofocus,
                 on_changed: self.on_changed,
                 label: self.label,
+                style: self.style,
             },
         )
         .into_widget()
@@ -661,30 +896,48 @@ fn render_toggle(p: &ToggleProps) -> AnyWidget {
     // Active = accent fill; inactive fades the accent in on hover.
     let active = p.color.unwrap_or(c.accent);
     let hover_bg = mix(c.background, c.accent, 0.6 * hv as f32);
-    let bg = mix(hover_bg, active, t as f32);
+    let own = p.style.clone().unwrap_or_default();
+    let at = |chosen| states(chosen, hovered.get(), focused, p.disabled);
+    let now = at(p.pressed);
+    let mut bg = between(&own.background_color, at, hover_bg, active, t);
+    if let Some(shade) = said(&own.overlay_color, now) {
+        bg = over(shade, bg);
+    }
 
-    let mut deco = BoxDecoration::new()
-        .color(bg)
-        .radius(BorderRadius::all(p.radius.unwrap_or(theme().corner(crate::design::look::Part::Control))));
+    let corners = said(&own.shape, now).map(OutlinedBorder::radius);
+    let corners = corners
+        .unwrap_or(BorderRadius::all(p.radius.unwrap_or(theme().corner(crate::design::look::Part::Control))));
+    let mut deco = BoxDecoration::new().color(bg).radius(corners);
     if focused {
         deco = deco.border(Border::new(c.ring, 2.0));
+    } else if let Some(side) = said(&own.side, now) {
+        deco = deco.border(Border::all(side));
     } else if p.variant == ToggleVariant::Outline {
         deco = deco.border(Border::new(c.border, theme().border_width));
     }
+    // The words and icons inside take what isn't theirs already.
+    let ink = said(&own.foreground_color, now);
+    let mut words = said(&own.text_style, now).unwrap_or_default();
+    words.color = ink.or(words.color);
+    let child = if words == TextStyle::default() {
+        p.child.clone()
+    } else {
+        crate::widgets::default_text_style(p.child.clone()).text_style(&words).into_widget()
+    };
     // Same height as a Button of this size; at least square (icon cells).
     let m = p.size.metrics();
     let container = Container::new()
         .decoration(deco)
-        .padding(EdgeInsets::symmetric(m.padding_x, 0.0))
-        .height(m.height)
+        .padding(said(&own.padding, now).unwrap_or(EdgeInsets::symmetric(m.padding_x, 0.0)))
+        .height(said(&own.fixed_size, now).map_or(m.height, |s| s.height))
         .constraints(pebbles_render::BoxConstraints {
-            min_width: m.height,
+            min_width: said(&own.minimum_size, now).map_or(m.height, |s| s.width),
             max_width: f64::INFINITY,
             min_height: 0.0,
             max_height: f64::INFINITY,
         })
         .alignment(Alignment::CENTER)
-        .child(center(p.child.clone()));
+        .child(center(child));
 
     let out = wire(container.into_widget(), p.disabled, &p.on_changed, hovered, node, p.autofocus);
     // Expose the toggle button to screen readers with its pressed state — Checkbox /

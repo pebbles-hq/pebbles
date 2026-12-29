@@ -20,6 +20,8 @@ use pebbles_core::{component_props, create_loop};
 struct SpinnerView {
     angle: f64,
     color: Color,
+    track: Option<Color>,
+    stroke_width: Option<f64>,
     diameter: f64,
 }
 
@@ -27,6 +29,10 @@ impl SpinnerView {
     fn make(&self) -> RenderSpinner {
         let mut r = RenderSpinner::new(self.diameter, self.color);
         r.angle = self.angle;
+        r.track = self.track;
+        if let Some(w) = self.stroke_width {
+            r.stroke_width = w;
+        }
         r
     }
 }
@@ -52,18 +58,30 @@ impl RenderWidget for SpinnerView {
 pub struct Spinner {
     diameter: f64,
     color: Option<Color>,
+    track: Option<Color>,
+    stroke_width: Option<f64>,
     period: f64,
 }
 
 /// Create a [`Spinner`] of the given diameter.
 pub fn spinner(diameter: f64) -> Spinner {
-    Spinner { diameter, color: None, period: 0.9 }
+    Spinner { diameter, color: None, track: None, stroke_width: None, period: 0.9 }
 }
 
 impl Spinner {
     /// The arc color (defaults to the theme's primary).
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self
+    }
+    /// The full circle behind the arc (Flutter `CircularProgressIndicator.backgroundColor`); none by default.
+    pub fn background_color(mut self, color: Color) -> Self {
+        self.track = Some(color);
+        self
+    }
+    /// The arc's thickness (default: an eighth of the diameter).
+    pub fn stroke_width(mut self, width: f64) -> Self {
+        self.stroke_width = Some(width);
         self
     }
     /// Seconds per rotation (default `0.9`).
@@ -76,6 +94,8 @@ impl Spinner {
 struct Props {
     diameter: f64,
     color: Option<Color>,
+    track: Option<Color>,
+    stroke_width: Option<f64>,
     period: f64,
 }
 
@@ -83,7 +103,13 @@ impl IntoWidget for Spinner {
     fn into_widget(self) -> AnyWidget {
         component_props(
             render_spinner,
-            Props { diameter: self.diameter, color: self.color, period: self.period },
+            Props {
+                diameter: self.diameter,
+                color: self.color,
+                track: self.track,
+                stroke_width: self.stroke_width,
+                period: self.period,
+            },
         )
         .into_widget()
     }
@@ -92,5 +118,11 @@ impl IntoWidget for Spinner {
 fn render_spinner(p: &Props) -> SpinnerView {
     let phase = create_loop(p.period);
     let color = p.color.unwrap_or_else(|| theme().colors.primary);
-    SpinnerView { angle: phase.get() * TAU, color, diameter: p.diameter }
+    SpinnerView {
+        angle: phase.get() * TAU,
+        color,
+        track: p.track,
+        stroke_width: p.stroke_width,
+        diameter: p.diameter,
+    }
 }

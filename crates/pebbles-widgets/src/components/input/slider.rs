@@ -13,8 +13,9 @@
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, Axis, Color, Offset};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, BoxShadow, Cursor};
+use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, Cursor};
 
+use crate::design::widget_state::{Prop, WidgetState, WidgetStateProperty, WidgetStates, said};
 use crate::theme::theme;
 use crate::widgets::{Container, GestureDetector, Opacity, Positioned, stack};
 use pebbles_core::focus::create_focus;
@@ -25,6 +26,18 @@ use pebbles_core::{action_event, component_props, create_signal};
 const HIT: f64 = 20.0; // interaction thickness (cross-axis)
 const TRACK: f64 = 6.0; // shadcn track thickness
 const THUMB: f64 = 16.0; // thumb diameter
+
+/// How a slider looks where it doesn't follow its theme (Flutter's `Slider` colours and `SliderThemeData`).
+#[derive(Clone, Default)]
+struct Look {
+    active: Prop<Color>,
+    inactive: Prop<Color>,
+    thumb: Prop<Color>,
+    overlay: Prop<Color>,
+    track_height: Option<f64>,
+    thumb_size: Option<f64>,
+    thumb_side: Prop<BorderSide>,
+}
 
 /// A draggable value slider over a `min..=max` domain with one or more thumbs.
 pub struct Slider {
@@ -38,6 +51,7 @@ pub struct Slider {
     autofocus: bool,
     /// The accessible name (read out by the screen reader).
     label: Option<String>,
+    look: Look,
     on_changed: Option<Rc<dyn Fn(Vec<f64>)>>,
 }
 
@@ -55,11 +69,47 @@ pub fn slider(length: f64) -> Slider {
         disabled: false,
         autofocus: false,
         label: None,
+        look: Look::default(),
         on_changed: None,
     }
 }
 
 impl Slider {
+    /// The chosen part of the track (Flutter `Slider.activeColor`), a value per state.
+    pub fn active_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.look.active = Some(value.into());
+        self
+    }
+    /// The rest of the track.
+    pub fn inactive_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.look.inactive = Some(value.into());
+        self
+    }
+    /// The thumb's fill.
+    pub fn thumb_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.look.thumb = Some(value.into());
+        self
+    }
+    /// The thumb's line.
+    pub fn thumb_side(mut self, value: impl Into<WidgetStateProperty<BorderSide>>) -> Self {
+        self.look.thumb_side = Some(value.into());
+        self
+    }
+    /// The ring around the thumb while hovered, focused or dragged.
+    pub fn overlay_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.look.overlay = Some(value.into());
+        self
+    }
+    /// How thick the track is (default 6; Material 4).
+    pub fn track_height(mut self, height: f64) -> Self {
+        self.look.track_height = Some(height);
+        self
+    }
+    /// The thumb's diameter (default 16; Material 20).
+    pub fn thumb_size(mut self, diameter: f64) -> Self {
+        self.look.thumb_size = Some(diameter);
+        self
+    }
     /// Lower bound of the value domain (default `0`).
     pub fn min(mut self, v: f64) -> Self {
         self.min = v;
@@ -120,6 +170,7 @@ struct SliderProps {
     disabled: bool,
     autofocus: bool,
     label: Option<String>,
+    look: Look,
     on_changed: Option<Rc<dyn Fn(Vec<f64>)>>,
 }
 
@@ -140,6 +191,7 @@ impl IntoWidget for Slider {
                 disabled: self.disabled,
                 autofocus: self.autofocus,
                 label: self.label,
+                look: self.look,
                 on_changed: self.on_changed,
             },
         )
@@ -230,6 +282,8 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     // ----- geometry -----
     let m3 = theme().m3();
     let (thumb, bar) = if m3 { (20.0, 4.0) } else { (THUMB, TRACK) };
+    let (thumb, bar) = (p.look.thumb_size.unwrap_or(thumb), p.look.track_height.unwrap_or(bar));
+    let hit = HIT.max(thumb).max(bar);
     let values = vals.get();
     let active_i = active.get();
     let is_hovered = hovered.get();
@@ -239,20 +293,30 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     let hi_f = frac(*values.last().unwrap());
 
     let horiz = orient == Axis::Horizontal;
-    let cross_off = |thickness: f64| (HIT - thickness) / 2.0;
+    let cross_off = |thickness: f64| (hit - thickness) / 2.0;
+
+    let now = WidgetStates::NONE
+        .with(WidgetState::Focused, focused)
+        .with(WidgetState::Hovered, is_hovered)
+        .with(WidgetState::Disabled, p.disabled);
+    let active_color = said(&p.look.active, now).unwrap_or(c.primary);
+    let rest_color = said(&p.look.inactive, now).unwrap_or(c.secondary);
+    let thumb_color = said(&p.look.thumb, now);
+    let side = said(&p.look.thumb_side, now);
+    let overlay = said(&p.look.overlay, now);
 
     // Track + filled range.
     let track = if horiz {
-        Positioned::new(rounded(len, bar, c.secondary)).left(0.0).top(cross_off(bar))
+        Positioned::new(rounded(len, bar, rest_color)).left(0.0).top(cross_off(bar))
     } else {
-        Positioned::new(rounded(bar, len, c.secondary)).left(cross_off(bar)).top(0.0)
+        Positioned::new(rounded(bar, len, rest_color)).left(cross_off(bar)).top(0.0)
     };
     let fill_len = ((hi_f - lo_f) * len).max(0.0);
     let fill = if horiz {
-        Positioned::new(rounded(fill_len, bar, c.primary)).left(lo_f * len).top(cross_off(bar))
+        Positioned::new(rounded(fill_len, bar, active_color)).left(lo_f * len).top(cross_off(bar))
     } else {
         // vertical fill grows from the bottom (top = max)
-        Positioned::new(rounded(bar, fill_len, c.primary)).left(cross_off(bar)).top(len * (1.0 - hi_f))
+        Positioned::new(rounded(bar, fill_len, active_color)).left(cross_off(bar)).top(len * (1.0 - hi_f))
     };
 
     // Thumbs.
@@ -260,9 +324,9 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     for (i, &v) in values.iter().enumerate() {
         let f = frac(v);
         let ring = if focused && i == active_i {
-            Some(Color::new([c.ring.components[0], c.ring.components[1], c.ring.components[2], 0.55]))
+            overlay.or(Some(c.ring.with_alpha(0.55)))
         } else if is_hovered {
-            Some(Color::new([c.ring.components[0], c.ring.components[1], c.ring.components[2], 0.22]))
+            overlay.or(Some(c.ring.with_alpha(0.22)))
         } else {
             None
         };
@@ -274,11 +338,21 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
             } else {
                 0.0
             };
-            let disc = BoxDecoration::new().color(c.primary).radius(BorderRadius::all(999.0));
-            let disc = disc.shadow(BoxShadow::new(c.primary.with_alpha(halo), Offset::ZERO, 0.0, 10.0));
+            let fill = thumb_color.unwrap_or(active_color);
+            let around = overlay.filter(|_| halo > 0.0).unwrap_or(fill.with_alpha(halo));
+            let mut disc = BoxDecoration::new().color(fill).radius(BorderRadius::all(999.0));
+            if let Some(side) = side {
+                disc = disc.border(Border::all(side));
+            }
+            let disc = disc.shadow(BoxShadow::new(around, Offset::ZERO, 0.0, 10.0));
             Container::new().width(thumb).height(thumb).decoration(disc)
         } else {
-            mk_thumb(c.background, c.primary, ring)
+            mk_thumb(
+                thumb,
+                thumb_color.unwrap_or(c.background),
+                side.unwrap_or(BorderSide::new(active_color, 2.0)),
+                ring,
+            )
         };
         let pos = if horiz {
             Positioned::new(t).left((f * len - thumb / 2.0).clamp(0.0, len - thumb)).top(cross_off(thumb))
@@ -290,7 +364,7 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
         kids.push(pos.into_widget());
     }
 
-    let (body_w, body_h) = if horiz { (len, HIT) } else { (HIT, len) };
+    let (body_w, body_h) = if horiz { (len, hit) } else { (hit, len) };
     let body = Container::new()
         .width(body_w)
         .height(body_h)
@@ -336,15 +410,15 @@ fn rounded(w: f64, h: f64, color: Color) -> Container {
 
 /// The circular thumb: white fill, 2px accent border, soft drop shadow, plus an
 /// optional hover/focus ring rendered as a spread shadow.
-fn mk_thumb(bg: Color, accent: Color, ring: Option<Color>) -> Container {
+fn mk_thumb(size: f64, bg: Color, side: BorderSide, ring: Option<Color>) -> Container {
     let mut deco = BoxDecoration::new()
         .color(bg)
-        .border(Border::new(accent, 2.0))
+        .border(Border::all(side))
         .radius(BorderRadius::all(999.0))
         .shadow(BoxShadow::new(Color::from_rgba8(0, 0, 0, 30), Offset::new(0.0, 1.0), 2.0, 0.0));
     if let Some(ring) = ring {
         // A 0-blur spread reads as a solid ring around the thumb.
         deco = deco.shadow(BoxShadow::new(ring, Offset::new(0.0, 0.0), 0.0, 4.0));
     }
-    Container::new().width(THUMB).height(THUMB).decoration(deco)
+    Container::new().width(size).height(size).decoration(deco)
 }

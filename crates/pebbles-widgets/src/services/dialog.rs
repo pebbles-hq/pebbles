@@ -24,6 +24,17 @@ use pebbles_core::{Signal, create_root_signal};
 /// Identifies an open dialog.
 pub type DialogId = u64;
 
+/// How the surface looks where it doesn't follow the theme (Flutter's `Dialog`).
+#[derive(Clone, Default)]
+struct DialogLook {
+    shape: Option<pebbles_render::BorderRadius>,
+    side: Option<pebbles_render::BorderSide>,
+    elevation: Option<f64>,
+    barrier: Option<Color>,
+    alignment: Option<pebbles_foundation::Alignment>,
+    inset: Option<pebbles_foundation::EdgeInsets>,
+}
+
 /// The live modal: its content, id, panel width, and behavior.
 #[derive(Clone)]
 struct DialogEntry {
@@ -44,6 +55,7 @@ struct DialogEntry {
     /// host paints modals in ascending order, so a dialog opened after a sheet
     /// (a confirm from within a sheet) sits on top of it.
     seq: u64,
+    look: DialogLook,
 }
 
 thread_local! {
@@ -115,6 +127,7 @@ pub struct Dialog {
     may_dismiss: Option<Rc<dyn Fn() -> bool>>,
     outside: bool,
     on_close: Option<Rc<dyn Fn()>>,
+    look: DialogLook,
 }
 
 /// Create a [`Dialog`] wrapping `content` (a centered ~480-wide surface by default).
@@ -129,6 +142,7 @@ pub fn dialog(content: impl IntoWidget) -> Dialog {
         may_dismiss: None,
         outside: true,
         on_close: None,
+        look: DialogLook::default(),
     }
 }
 
@@ -154,6 +168,36 @@ impl Dialog {
     /// The surface background (defaults to the theme popover color).
     pub fn background(mut self, color: Color) -> Self {
         self.background = Some(color);
+        self
+    }
+    /// The surface's corners (Flutter `Dialog.shape`).
+    pub fn border_radius(mut self, radius: pebbles_render::BorderRadius) -> Self {
+        self.look.shape = Some(radius);
+        self
+    }
+    /// The line around the surface.
+    pub fn side(mut self, side: pebbles_render::BorderSide) -> Self {
+        self.look.side = Some(side);
+        self
+    }
+    /// How far it is raised, 0 to 24.
+    pub fn elevation(mut self, elevation: f64) -> Self {
+        self.look.elevation = Some(elevation);
+        self
+    }
+    /// What the page behind it is dimmed with (Flutter `barrierColor`).
+    pub fn barrier_color(mut self, color: Color) -> Self {
+        self.look.barrier = Some(color);
+        self
+    }
+    /// Where in the window it is (default: the middle).
+    pub fn alignment(mut self, alignment: pebbles_foundation::Alignment) -> Self {
+        self.look.alignment = Some(alignment);
+        self
+    }
+    /// The least room it keeps from the window's edges (Flutter `insetPadding`; default 20 left and right).
+    pub fn inset_padding(mut self, room: pebbles_foundation::EdgeInsets) -> Self {
+        self.look.inset = Some(room);
         self
     }
     /// Whether Escape / an outside click closes it (default `true`).
@@ -194,6 +238,7 @@ impl Dialog {
             on_close: self.on_close,
             title: self.title,
             top: self.top,
+            look: self.look,
             seq: crate::overlay::next_modal_seq(),
         }));
         id
@@ -340,26 +385,37 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
 
     // Dimming scrim; an outside click dismisses (if dismissible).
     let scrim = Positioned::fill(
-        GestureDetector::new(Container::new().color(Color::new([0.0, 0.0, 0.0, 0.45])))
-            .on_tap(move || {
-                if entry.outside {
-                    dismiss_top();
-                }
-            })
-            // Swallow the press too, so it never reaches the page behind the modal.
-            .on_pointer_down(|| {})
-            .on_button_down(|| {}),
+        GestureDetector::new(
+            Container::new().color(entry.look.barrier.unwrap_or(Color::new([0.0, 0.0, 0.0, 0.45]))),
+        )
+        .on_tap(move || {
+            if entry.outside {
+                dismiss_top();
+            }
+        })
+        // Swallow the press too, so it never reaches the page behind the modal.
+        .on_pointer_down(|| {})
+        .on_button_down(|| {}),
     )
     .into_widget();
 
     // Centered surface holding the content. Cap the width to the window so a wide
     // dialog (the 440px default) still fits a phone-sized window, with a 20px margin.
     let ww = crate::overlay::window_size().0;
-    let width = if ww > 40.0 { entry.width.min(ww - 40.0) } else { entry.width };
-    let surface = Container::new()
-        .width(width)
-        .decoration(theme().surface(crate::design::look::Part::Dialog, entry.background.unwrap_or(c.popover)))
-        .child(entry.content);
+    let room = entry.look.inset.unwrap_or(pebbles_foundation::EdgeInsets::symmetric(20.0, 0.0));
+    let beside = room.left + room.right;
+    let width = if ww > beside { entry.width.min(ww - beside) } else { entry.width };
+    let mut deco = theme().surface(crate::design::look::Part::Dialog, entry.background.unwrap_or(c.popover));
+    if let Some(radius) = entry.look.shape {
+        deco = deco.radius(radius);
+    }
+    if let Some(side) = entry.look.side {
+        deco = deco.border(pebbles_render::Border::all(side));
+    }
+    if let Some(e) = entry.look.elevation {
+        deco.shadows = pebbles_render::BoxShadow::elevation(e);
+    }
+    let surface = Container::new().width(width).decoration(deco).child(entry.content);
     // Consume taps on the surface so they don't fall through to the dismiss scrim
     // behind it (a tap OUTSIDE the surface still reaches the scrim and dismisses).
     let surface = GestureDetector::new(surface).on_tap(|| {});
@@ -378,6 +434,10 @@ pub(crate) fn overlay_children() -> Vec<AnyWidget> {
                 .child(trapped),
         )
         .into_widget(),
+        None if entry.look.alignment.is_some() || entry.look.inset.is_some() => {
+            let at = entry.look.alignment.unwrap_or(pebbles_foundation::Alignment::CENTER);
+            Positioned::fill(Container::new().alignment(at).padding(room).child(trapped)).into_widget()
+        }
         None => Positioned::fill(center(trapped)).into_widget(),
     };
 

@@ -25,6 +25,7 @@ pub struct Segmented {
     label: String,
     size: ControlSize,
     disabled: bool,
+    style: Option<super::button_style::ButtonStyle>,
     on_changed: Option<TextCallback>,
 }
 
@@ -39,6 +40,7 @@ where
         label: "Options".into(),
         size: ControlSize::Md,
         disabled: false,
+        style: None,
         on_changed: None,
     }
 }
@@ -62,6 +64,11 @@ impl Segmented {
         self.disabled = disabled;
         self
     }
+    /// How the segments look, a value per state (Flutter `SegmentedButton.style`): `Selected` is the chosen one.
+    pub fn style(mut self, style: super::button_style::ButtonStyle) -> Self {
+        self.style = Some(style);
+        self
+    }
     /// Reports the picked option's text.
     pub fn on_changed(mut self, f: impl Fn(&str) + 'static) -> Self {
         self.on_changed = Some(Rc::new(f));
@@ -74,6 +81,9 @@ impl IntoWidget for Segmented {
         let mut g = toggle_group_labels(self.options.clone()).size(self.size).disabled(self.disabled);
         if let Some(i) = self.options.iter().position(|o| *o == self.value) {
             g = g.value(i);
+        }
+        if let Some(style) = self.style {
+            g = g.style(style);
         }
         if let Some(cb) = self.on_changed {
             let options = self.options;
