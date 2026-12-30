@@ -244,7 +244,7 @@ struct Entry {
     /// Re-registering the same binding from the same instance OVERWRITES in
     /// place instead of stacking — a component that re-renders every frame
     /// neither leaks entries nor shifts dispatch order.
-    owner: Option<u64>,
+    owner: Option<(u64, u64)>,
     /// Returns whether the press was consumed; `false` falls through to the
     /// next (older) registration, then to the shell's scroll fallback.
     cb: Rc<dyn Fn() -> bool>,
@@ -315,7 +315,7 @@ fn key_token(token: &str) -> Result<ShortcutKey, String> {
 /// create_shortcut("Mod+K", move || { /* open the command palette */ });
 /// ```
 pub fn create_shortcut(binding: impl Into<Shortcut>, cb: impl Fn() + 'static) {
-    register(binding, move || {
+    register(0, binding, move || {
         cb();
         true
     });
@@ -331,16 +331,22 @@ pub fn create_shortcut(binding: impl Into<Shortcut>, cb: impl Fn() + 'static) {
 /// # Panics
 /// Same as [`create_shortcut`] — panics at first render on an unparsable `binding`.
 pub fn create_shortcut_if(binding: impl Into<Shortcut>, cb: impl Fn() -> bool + 'static) {
-    register(binding, cb);
+    register(0, binding, cb);
 }
 
-/// The shared registrar. Keyed by the calling component instance: a re-render
+/// [`create_shortcut_if`] for something a component may have several of, such as two trees: `of` tells
+/// them apart (a signal's `raw_id`, the same in every render). Without it the last one's keys replace the others'.
+pub fn create_shortcut_if_of(of: u64, binding: impl Into<Shortcut>, cb: impl Fn() -> bool + 'static) {
+    register(of, binding, cb);
+}
+
+/// The shared registrar. Keyed by the calling component instance (and `of` inside it): a re-render
 /// overwrites its own previous registration in place (same dispatch position,
 /// no leak — cleanups only run at unmount, so per-render pushes would stack).
-fn register(binding: impl Into<Shortcut>, cb: impl Fn() -> bool + 'static) {
+fn register(of: u64, binding: impl Into<Shortcut>, cb: impl Fn() -> bool + 'static) {
     let (mods, key) = binding.into().0.expect("create_shortcut: invalid binding grammar");
     let window = current_window();
-    let owner = crate::reactive::owner_id();
+    let owner = crate::reactive::owner_id().map(|o| (o, of));
     let id = NEXT.with(|n| {
         let v = n.get().wrapping_add(1);
         n.set(v);

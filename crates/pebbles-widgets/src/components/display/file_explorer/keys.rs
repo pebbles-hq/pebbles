@@ -14,7 +14,8 @@ impl FileExplorer {
         let create_shortcut_if = move |combo: &str, f: Box<dyn Fn() -> bool>| {
             // A handled key reveals the active row (VS Code: keyboard focus
             // never leaves the viewport — arrows, Home/End, type-to-find, F2).
-            create_shortcut_if(combo, move || {
+            // By this explorer: a component can have several.
+            create_shortcut_if_of(self.selected.raw_id(), combo, move || {
                 let handled = self.caps.peek().allows(Capability::Keyboard) && f();
                 if handled {
                     self.scroll_active_into_view();

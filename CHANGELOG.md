@@ -63,6 +63,10 @@ All notable changes to Pebbles are documented here. The format follows
 - Shows a widget zoomed as a browser's page zoom or a design tool does: borders and outlines are whole device pixels wide and never thinner
   than one, in their full colour. `Transform::scale` stays as it is, like a CSS transform: a thin line fades with it.
 
+### Added: an app's own light and dark themes
+- `set_themes(light, dark)`: the app follows the platform between two themes of its own, as `MaterialApp(theme:, darkTheme:)` does in
+  Flutter. `set_theme_mode` and `toggle_theme` choose between the same two. Before, following the platform meant Pebbles' own palettes.
+
 ### Added: ready-made dialogs
 - `dialog_window(heading)`: a question answered with any type, in a window of its own: text, icon, any `content`, buttons with a role, and
   `open(|answer: Option<T>| ..)`. Enter gives the default answer (from a field and with a checkbox in focus too), Escape cancels, the buttons
@@ -94,6 +98,14 @@ All notable changes to Pebbles are documented here. The format follows
   to move and close it by. What a browser doesn't let a page do is in PLATFORMS.md. The limit of the web program's size goes up by 0.8% for it.
 - Example: `windows`. Checked by hand on X11, in Chrome (WebGPU and WebGL2) and in Safari's engine (WebKitGTK); not yet: Windows, macOS,
   Wayland, Firefox.
+
+### Fixed: the keys of two file trees in one component
+- Each `file_explorer` keeps its own keys (Delete, F2, arrows). Before, the last one in a component took them from the others.
+  `create_shortcut_if_of` does the same for other things a component has several of.
+
+### Fixed: a tooltip under the keyboard
+- A tooltip that the pointer brought goes away at the next key press, and one still waiting does not show (`focus::on_next_key`). Before, it
+  stayed over the list or menu that the arrow keys were moving through.
 
 ### Fixed: toast
 - One long word (a file's path) breaks inside the card. It pushed the action and the close button out of the window.

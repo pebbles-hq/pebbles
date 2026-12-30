@@ -75,9 +75,9 @@ pub mod prelude {
         Spring, Store, Transition, action, action_event, animate_spring, animate_to, animate_to_with,
         animated, animated_spring, animated_with, channel, component, component_memo, component_props,
         consume_context, create_effect, create_focus, create_focus_scope, create_memo, create_resource,
-        create_shortcut, create_shortcut_if, create_signal, create_store, create_timeout, ports,
-        prefers_reduced_motion, provide_context, set_prefers_reduced_motion, spawn, spawn_after, transition,
-        untrack, use_bounds, use_size,
+        create_shortcut, create_shortcut_if, create_shortcut_if_of, create_signal, create_store,
+        create_timeout, ports, prefers_reduced_motion, provide_context, set_prefers_reduced_motion, spawn,
+        spawn_after, transition, untrack, use_bounds, use_size,
     };
     // shortcut key vocabulary + wasm-safe timers (siblings of create_shortcut / create_timeout,
     // which were in the prelude while their companion types/fns were not).
@@ -112,8 +112,8 @@ pub mod prelude {
     pub use pebbles_widgets::{
         Brightness, Colors, ControlMetrics, ControlSize, DesignLanguage, ModifierExt, SizeScale, Style,
         StyleExt, Theme, ThemeMode, WidgetState, WidgetStateProperty, WidgetStates, design,
-        platform_brightness, set_design, set_text_direction, set_theme, set_theme_mode, style, styled,
-        styles, text_direction, theme, theme_mode, theme_override, toggle_theme,
+        platform_brightness, set_design, set_text_direction, set_theme, set_theme_mode, set_themes, style,
+        styled, styles, text_direction, theme, theme_mode, theme_override, toggle_theme,
     };
     #[cfg(feature = "image-view")]
     pub use pebbles_widgets::{ImageView, image_from_bytes, image_from_path};
