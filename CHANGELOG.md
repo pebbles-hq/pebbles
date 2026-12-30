@@ -99,6 +99,10 @@ All notable changes to Pebbles are documented here. The format follows
 - Example: `windows`. Checked by hand on X11, in Chrome (WebGPU and WebGL2) and in Safari's engine (WebKitGTK); not yet: Windows, macOS,
   Wayland, Firefox.
 
+### Fixed: the keys of two file trees in one component
+- Each `file_explorer` keeps its own keys (Delete, F2, arrows). Before, the last one in a component took them from the others.
+  `create_shortcut_if_of` does the same for other things a component has several of.
+
 ### Fixed: a tooltip under the keyboard
 - A tooltip that the pointer brought goes away at the next key press, and one still waiting does not show (`focus::on_next_key`). Before, it
   stayed over the list or menu that the arrow keys were moving through.

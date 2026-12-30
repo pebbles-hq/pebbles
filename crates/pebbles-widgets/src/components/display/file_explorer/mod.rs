@@ -111,7 +111,7 @@ use crate::widgets::{Container, Expanded, GestureDetector, Padding, column, gap_
 use pebbles_core::children;
 use pebbles_core::keyboard::{KeyInput, ctrl_held, shift_held};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
-use pebbles_core::{Signal, animated, component_props, create_shortcut_if, create_signal};
+use pebbles_core::{Signal, animated, component_props, create_shortcut_if_of, create_signal};
 
 mod caps;
 mod deco;

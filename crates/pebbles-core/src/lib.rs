@@ -66,7 +66,9 @@ pub use reactive::{
     create_selector, create_signal, create_signal_with, create_store, create_unique_id, on, on_defer,
     on_mount, owner_id, provide_context, set_render_panic_handler, untrack,
 };
-pub use shortcuts::{Mods, Shortcut, ShortcutKey, create_shortcut, create_shortcut_if};
+pub use shortcuts::{
+    Mods, Shortcut, ShortcutKey, create_shortcut, create_shortcut_if, create_shortcut_if_of,
+};
 #[cfg(target_family = "wasm")]
 pub use task::spawn_local_future;
 pub use task::{Resource, create_resource, spawn, spawn_after};
