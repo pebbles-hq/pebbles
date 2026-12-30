@@ -498,8 +498,8 @@ fn paint_image(cx: &mut PaintCx<'_>, rect: Rect, path: Outline, d: &BoxDecoratio
         let (kx, ky) = p.fit.unwrap_or(d.image_fit).scale(own, (rect.width(), rect.height()));
         let (sx, sy) = (kx / per, ky / per);
         let (dw, dh) = (natural.0 * sx, natural.1 * sy);
-        let tx = rect.x0 + (rect.width() - dw) * (p.alignment.x + 1.0) / 2.0;
-        let ty = rect.y0 + (rect.height() - dh) * (p.alignment.y + 1.0) / 2.0;
+        let tx = rect.x0 + (rect.width() - dw) * (p.alignment.x + 1.0) / 2.0 + p.offset.x;
+        let ty = rect.y0 + (rect.height() - dh) * (p.alignment.y + 1.0) / 2.0 + p.offset.y;
         let placement = Affine::translate((tx, ty)) * Affine::scale_non_uniform(sx, sy);
         let (x, y) = match p.repeat {
             ImageRepeat::NoRepeat => (false, false),
@@ -1325,6 +1325,9 @@ mod tests {
         assert_eq!(at(Alignment::CENTER), Rect::new(40.0, 20.0, 60.0, 30.0));
         assert_eq!(at(Alignment::TOP_LEFT), Rect::new(0.0, 0.0, 20.0, 10.0));
         assert_eq!(at(Alignment::BOTTOM_RIGHT), Rect::new(80.0, 40.0, 100.0, 50.0));
+        let moved =
+            pic(20, 10).fit(ImageFit::None).alignment(Alignment::TOP_LEFT).offset(Offset::new(12.0, 8.0));
+        assert_eq!(placed(BoxDecoration::new().image(moved)), Rect::new(12.0, 8.0, 32.0, 18.0));
     }
 
     #[test]

@@ -16,6 +16,9 @@ All notable changes to Pebbles are documented here. The format follows
   colours of icons, lines and markers, and a `style` for the surface: card, alert, banner, badge, avatar, skeleton, empty, stat, timeline,
   stepper, breadcrumb, toolbar, status bar, toast, field, search bar, number stepper, rating and the one-time code.
 
+### Added
+- `DecorationImage::offset`: a picture behind a box stands some px in from where its alignment puts it.
+
 ### Faster
 - The place of a component on screen (`use_bounds`, `layout_builder`, tooltips) is worked out once for all that ask, not from the
   root for each; a component is found by its id without a search. With a few hundred of them this was 40 % of a frame.
