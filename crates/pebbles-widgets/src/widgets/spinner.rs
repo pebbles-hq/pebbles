@@ -10,7 +10,7 @@ use pebbles_render::{RenderObject, RenderSpinner};
 
 use crate::theme::theme;
 use pebbles_core::widget::{AnyWidget, IntoWidget, RenderWidget};
-use pebbles_core::{component_props, create_loop};
+use pebbles_core::{component_props, create_loop_while};
 
 // ---------------------------------------------------------------------------
 // Low-level render widget.
@@ -23,6 +23,7 @@ struct SpinnerView {
     track: Option<Color>,
     stroke_width: Option<f64>,
     diameter: f64,
+    value: Option<f64>,
 }
 
 impl SpinnerView {
@@ -30,6 +31,7 @@ impl SpinnerView {
         let mut r = RenderSpinner::new(self.diameter, self.color);
         r.angle = self.angle;
         r.track = self.track;
+        r.value = self.value;
         if let Some(w) = self.stroke_width {
             r.stroke_width = w;
         }
@@ -61,11 +63,12 @@ pub struct Spinner {
     track: Option<Color>,
     stroke_width: Option<f64>,
     period: f64,
+    value: Option<f64>,
 }
 
 /// Create a [`Spinner`] of the given diameter.
 pub fn spinner(diameter: f64) -> Spinner {
-    Spinner { diameter, color: None, track: None, stroke_width: None, period: 0.9 }
+    Spinner { diameter, color: None, track: None, stroke_width: None, period: 0.9, value: None }
 }
 
 impl Spinner {
@@ -84,6 +87,12 @@ impl Spinner {
         self.stroke_width = Some(width);
         self
     }
+    /// A known part instead of turning: the arc from the top covers this share of the circle, `0..=1` (Flutter
+    /// `CircularProgressIndicator.value`).
+    pub fn value(mut self, value: f64) -> Self {
+        self.value = Some(value.clamp(0.0, 1.0));
+        self
+    }
     /// Seconds per rotation (default `0.9`).
     pub fn period(mut self, period: f64) -> Self {
         self.period = period;
@@ -97,6 +106,7 @@ struct Props {
     track: Option<Color>,
     stroke_width: Option<f64>,
     period: f64,
+    value: Option<f64>,
 }
 
 impl IntoWidget for Spinner {
@@ -109,20 +119,29 @@ impl IntoWidget for Spinner {
                 track: self.track,
                 stroke_width: self.stroke_width,
                 period: self.period,
+                value: self.value,
             },
         )
         .into_widget()
     }
 }
 
-fn render_spinner(p: &Props) -> SpinnerView {
-    let phase = create_loop(p.period);
+fn render_spinner(p: &Props) -> AnyWidget {
+    // A known part doesn't turn: no frames while nothing changes.
+    let phase = create_loop_while(p.value.is_none(), p.period);
     let color = p.color.unwrap_or_else(|| theme().colors.primary);
-    SpinnerView {
-        angle: phase.get() * TAU,
+    let view = SpinnerView {
+        angle: if p.value.is_none() { phase.get() * TAU } else { 0.0 },
         color,
         track: p.track,
         stroke_width: p.stroke_width,
         diameter: p.diameter,
+        value: p.value,
+    };
+    match p.value {
+        Some(v) => crate::widgets::semantics(pebbles_render::SemanticsRole::ProgressBar, "", view)
+            .value(format!("{:.0}%", v * 100.0))
+            .into_widget(),
+        None => view.into_widget(),
     }
 }

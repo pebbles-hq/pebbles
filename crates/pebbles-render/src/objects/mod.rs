@@ -1,6 +1,7 @@
 //! The built-in render objects. Each corresponds to one low-level layout or paint
 //! behavior; the widget layer composes them into the familiar widget catalog.
 
+mod animated_size;
 mod aspect;
 mod basic;
 mod boundary;
@@ -18,6 +19,7 @@ mod link;
 mod list;
 mod measure;
 mod overflow;
+mod overflow_bar;
 mod paragraph;
 mod pointer;
 mod scroll;
@@ -33,6 +35,7 @@ mod wrap;
 #[cfg(debug_assertions)]
 #[cfg(debug_assertions)]
 pub use crate::text::{layout_count, reset_layout_count, reset_shape_count, shape_count};
+pub use animated_size::{RenderAnimatedSize, SizeChange};
 pub use aspect::RenderAspectRatio;
 pub use basic::{
     RenderAlign, RenderColoredBox, RenderConstrainedBox, RenderPadding, RenderPointerBarrier,
@@ -59,6 +62,7 @@ pub use link::{LayerLink, RenderLinkFollower, RenderLinkTarget};
 pub use list::RenderList;
 pub use measure::{RenderContentProbe, RenderMeasureProbe, RenderPositionProbe};
 pub use overflow::{RenderLimitedBox, RenderOverflowBox};
+pub use overflow_bar::RenderOverflowBar;
 pub use paragraph::{
     FontFeature, FontVariation, ParagraphStyle, Placeholder, PlaceholderAlignment, RenderParagraph,
     StrutStyle, TextDecorationStyle, TextShadow, TextSpanStyle, TextStroke,

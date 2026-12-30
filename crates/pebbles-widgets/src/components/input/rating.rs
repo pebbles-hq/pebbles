@@ -9,7 +9,8 @@
 
 use std::rc::Rc;
 
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, SemanticsRole, tabler};
+use pebbles_foundation::Color;
+use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor, IconData, SemanticsRole, tabler};
 
 use crate::components::icon;
 use crate::theme::{ControlSize, theme};
@@ -27,6 +28,10 @@ pub struct Rating {
     size: ControlSize,
     label: String,
     disabled: bool,
+    color: Option<Color>,
+    empty_color: Option<Color>,
+    icon_size: Option<f64>,
+    icons: Option<(IconData, IconData)>,
     on_changed: Option<Rc<dyn Fn(usize)>>,
 }
 
@@ -39,6 +44,10 @@ pub fn rating(value: f64) -> Rating {
         size: ControlSize::Md,
         label: String::new(),
         disabled: false,
+        color: None,
+        empty_color: None,
+        icon_size: None,
+        icons: None,
         on_changed: None,
     }
 }
@@ -61,6 +70,26 @@ impl Rating {
     /// The accessible name ("Average rating"); an input without one is called "Rating".
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
+        self
+    }
+    /// The lit stars (default: the theme's warning yellow).
+    pub fn color(mut self, value: Color) -> Self {
+        self.color = Some(value);
+        self
+    }
+    /// The stars that are not lit.
+    pub fn empty_color(mut self, value: Color) -> Self {
+        self.empty_color = Some(value);
+        self
+    }
+    /// A star's size in px, instead of a control size.
+    pub fn icon_size(mut self, value: f64) -> Self {
+        self.icon_size = Some(value);
+        self
+    }
+    /// Other signs than stars: the empty one and the lit one (hearts). A half shows a whole one then.
+    pub fn icons(mut self, empty: impl Into<IconData>, lit: impl Into<IconData>) -> Self {
+        self.icons = Some((empty.into(), lit.into()));
         self
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -93,6 +122,9 @@ fn render(p: &Rating) -> AnyWidget {
         ControlSize::Lg => 28.0,
         ControlSize::Custom(m) => m.icon,
     };
+    let px = p.icon_size.unwrap_or(px);
+    let (lit, unlit) = (p.color.unwrap_or(c.warning), p.empty_color.unwrap_or(c.muted_foreground));
+    let (outline, filled) = p.icons.unwrap_or((tabler::STAR.into(), tabler::filled::STAR.into()));
     let value = p.value.clamp(0.0, max as f64);
 
     if input {
@@ -117,15 +149,15 @@ fn render(p: &Rating) -> AnyWidget {
 
     // Hover previews the star under the pointer; the keyboard ring sits on the whole row.
     let shown = if input { hovered.get().map_or(value, |i| (i + 1) as f64) } else { value };
+    let half: IconData = if p.icons.is_some() { filled } else { tabler::filled::STAR_HALF.into() };
     let mut stars: Vec<AnyWidget> = Vec::with_capacity(max);
     for i in 0..max {
         let fill = (shown - i as f64).clamp(0.0, 1.0);
-        let mut layers: Vec<AnyWidget> =
-            vec![icon(tabler::STAR).size(px).color(c.muted_foreground).into_widget()];
+        let mut layers: Vec<AnyWidget> = vec![icon(outline).size(px).color(unlit).into_widget()];
         if fill >= 0.75 || (!p.allow_half && fill >= 0.5) {
-            layers.push(icon(tabler::filled::STAR).size(px).color(c.warning).into_widget());
+            layers.push(icon(filled).size(px).color(lit).into_widget());
         } else if p.allow_half && fill >= 0.25 {
-            layers.push(icon(tabler::filled::STAR_HALF).size(px).color(c.warning).into_widget());
+            layers.push(icon(half).size(px).color(lit).into_widget());
         }
         let star = stack(layers).into_widget();
         stars.push(if input {

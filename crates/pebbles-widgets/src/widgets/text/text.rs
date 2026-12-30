@@ -466,6 +466,13 @@ impl Text {
         apply_text_style(&mut self.style, &mut self.set, style);
         self
     }
+    /// A part of a ready-made widget: the style its user gave it, over the theme's.
+    pub(crate) fn styled_as(self, style: &Option<TextStyle>) -> Self {
+        match style {
+            Some(s) => self.text_style(s),
+            None => self,
+        }
+    }
 
     /// Style this text from an explicit [`ParagraphStyle`] — sets every property
     /// (so nothing inherits).

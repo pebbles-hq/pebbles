@@ -179,6 +179,14 @@ pub mod prelude {
         rotation_transition, scale_transition, size_transition, slide_transition,
     };
 
+    // sizes and numbers that go to a new value over time
+    pub use pebbles_widgets::{
+        AnimatedFractionallySizedBox, AnimatedSize, TweenAnimationBuilder, animated_fractionally_sized_box,
+        animated_size, tween_animation_builder,
+    };
+    // a row that becomes a column when it doesn't fit; squared paper over a design
+    pub use pebbles_widgets::{GridPaper, OverflowBar, grid_paper, overflow_bar};
+
     // drag & drop / pointer control (Flutter's Draggable / DragTarget / Ignore/AbsorbPointer
     // / ReorderableListView / InteractiveViewer)
     pub use pebbles_widgets::{

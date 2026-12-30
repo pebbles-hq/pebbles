@@ -35,6 +35,12 @@ pub fn use_carousel_controller() -> CarouselController {
 }
 
 impl CarouselController {
+    pub(super) fn offset_signal(&self) -> Signal<f64> {
+        self.offset
+    }
+    pub(super) fn set_width(&self, px: f64) {
+        self.width.set(px);
+    }
     fn page_width(&self) -> f64 {
         self.width.peek().max(1.0)
     }
@@ -224,7 +230,16 @@ fn render_carousel(p: &Props) -> pebbles_core::Element {
         .snap(page_w)
         .scrollbar(ScrollbarStyle { policy: pebbles_render::ScrollbarPolicy::Hidden, ..Default::default() })
         .controller(ScrollController::from_parts(id, offset));
-    let list: AnyWidget = list.into_widget();
+    // The first frame doesn't know its width yet: the first slide alone fills the box, instead of slides one pixel wide.
+    let list: AnyWidget = if width.get() < 1.0 && count > 0 {
+        crate::widgets::Container::new()
+            .width(f64::INFINITY)
+            .height(f64::INFINITY)
+            .child(p.pages[0].clone())
+            .into_widget()
+    } else {
+        list.into_widget()
+    };
 
     // Measure the viewport width through a probe; the report keeps `width` live.
     let probed = extent_probe(Axis::Horizontal, move |w: f64| width.set(w), list);

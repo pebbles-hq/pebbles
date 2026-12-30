@@ -6,6 +6,20 @@ All notable changes to Pebbles are documented here. The format follows
 
 ## [Unreleased]
 
+### Added: the rest of Flutter's catalogue
+- `page_view` (pages that fill the box, swiped or turned by a controller) and `page_indicator` (its dots), `wheel_picker` (a value turned
+  into the middle), `autocomplete` (a field that suggests as you type), `overflow_bar` (a row that becomes a column), `animated_size`,
+  `animated_fractionally_sized_box`, `tween_animation_builder`, `grid_paper`. Example: `flutter_catalogue`.
+- `slider`: `ticks` with `active_tick_color` and `inactive_tick_color`, `value_label` (the value over the thumb), `on_change_end`.
+- `spinner(d).value(0.4)`: a ring that shows a known part and rests.
+- The ready-made widgets take a style for each part, as Flutter's do: `title_style`, `description_style`, `label_style`, `value_style`,
+  colours of icons, lines and markers, and a `style` for the surface: card, alert, banner, badge, avatar, skeleton, empty, stat, timeline,
+  stepper, breadcrumb, toolbar, status bar, toast, field, search bar, number stepper, rating and the one-time code.
+
+### Fixed
+- A list that starts further down than its end minus 800 px was drawn at the wrong place until something redrew it.
+- A carousel's first frame drew its slides one pixel wide.
+
 ### Added: styling as in Flutter
 - `TextStyle` with Flutter's settings (colour, background, size, weight, style, letter and word
   spacing, height, decoration with colour, style and thickness, family with fallbacks, shadows,

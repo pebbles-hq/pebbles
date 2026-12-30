@@ -14,9 +14,9 @@ use pebbles_core::keyboard::{KeyInput, Motion};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
 use pebbles_core::{component_props, create_signal};
 use pebbles_foundation::{CrossAxisAlignment, MainAxisSize};
-use pebbles_render::tabler;
+use pebbles_render::{TextStyle, tabler};
 
-use crate::components::{ButtonVariant, InputKind, icon_button, text_field};
+use crate::components::{ButtonStyle, ButtonVariant, InputDecoration, InputKind, icon_button, text_field};
 use crate::theme::{ControlSize, theme};
 use crate::widgets::{column, gap_h, gap_w, row, text};
 
@@ -32,6 +32,12 @@ pub struct NumberStepper {
     helper: String,
     size: ControlSize,
     disabled: bool,
+    decoration: Option<InputDecoration>,
+    button_style: Option<ButtonStyle>,
+    text_style: Option<TextStyle>,
+    label_style: Option<TextStyle>,
+    helper_style: Option<TextStyle>,
+    field_width: f64,
     on_changed: Option<ChangeCb>,
 }
 
@@ -45,6 +51,12 @@ pub fn number_stepper(value: f64) -> NumberStepper {
         helper: String::new(),
         size: ControlSize::Md,
         disabled: false,
+        decoration: None,
+        button_style: None,
+        text_style: None,
+        label_style: None,
+        helper_style: None,
+        field_width: 84.0,
         on_changed: None,
     }
 }
@@ -75,6 +87,36 @@ impl NumberStepper {
     }
     pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
+        self
+    }
+    /// What surrounds the number, as Flutter's `InputDecoration`.
+    pub fn decoration(mut self, value: InputDecoration) -> Self {
+        self.decoration = Some(value);
+        self
+    }
+    /// The two buttons, everything per state.
+    pub fn button_style(mut self, value: ButtonStyle) -> Self {
+        self.button_style = Some(value);
+        self
+    }
+    /// How the number looks; what it does not say stays the theme's.
+    pub fn text_style(mut self, value: TextStyle) -> Self {
+        self.text_style = Some(value);
+        self
+    }
+    /// How the label looks; what it does not say stays the theme's.
+    pub fn label_style(mut self, value: TextStyle) -> Self {
+        self.label_style = Some(value);
+        self
+    }
+    /// How the hint looks; what it does not say stays the theme's.
+    pub fn helper_style(mut self, value: TextStyle) -> Self {
+        self.helper_style = Some(value);
+        self
+    }
+    /// How wide the number's field is (default 84).
+    pub fn field_width(mut self, value: f64) -> Self {
+        self.field_width = value;
         self
     }
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -143,6 +185,10 @@ fn render(p: &NumberStepper) -> AnyWidget {
 
     let name = if p.label.is_empty() { String::new() } else { format!(" {}", p.label.to_lowercase()) };
     let (c_dec, c_inc, c_enter, c_nav) = (commit.clone(), commit.clone(), commit.clone(), commit.clone());
+    let dressed = |b: crate::components::IconButton| match &p.button_style {
+        Some(s) => b.style(s.clone()),
+        None => b,
+    };
     let dec = icon_button(tabler::MINUS)
         .variant(ButtonVariant::Outline)
         .size(p.size)
@@ -158,7 +204,7 @@ fn render(p: &NumberStepper) -> AnyWidget {
     let field = text_field()
         .kind(InputKind::Number)
         .size(p.size)
-        .width(84.0)
+        .width(p.field_width)
         .bind(draft)
         .placeholder(if p.label.is_empty() { "Number".to_string() } else { p.label.clone() })
         .disabled(p.disabled)
@@ -176,18 +222,34 @@ fn render(p: &NumberStepper) -> AnyWidget {
             _ => false,
         });
 
+    let field = match &p.decoration {
+        Some(d) => field.decoration(d.clone()),
+        None => field,
+    };
+    let field = match &p.text_style {
+        Some(t) => field.text_style(t.clone()),
+        None => field,
+    };
+
     let mut col: Vec<AnyWidget> = Vec::new();
     if !p.label.is_empty() {
-        col.push(text(p.label.clone()).size(13.5).weight(500.0).color(c.foreground).into_widget());
+        col.push(
+            text(p.label.clone())
+                .size(13.5)
+                .weight(500.0)
+                .color(c.foreground)
+                .styled_as(&p.label_style)
+                .into_widget(),
+        );
         col.push(gap_h(7.0).into_widget());
     }
     col.push(
         row(vec![
-            dec.into_widget(),
+            dressed(dec).into_widget(),
             gap_w(6.0).into_widget(),
             field.into_widget(),
             gap_w(6.0).into_widget(),
-            inc.into_widget(),
+            dressed(inc).into_widget(),
         ])
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .main_axis_size(MainAxisSize::Min)
@@ -195,7 +257,13 @@ fn render(p: &NumberStepper) -> AnyWidget {
     );
     if !p.helper.is_empty() {
         col.push(gap_h(6.0).into_widget());
-        col.push(text(p.helper.clone()).size(12.5).color(c.muted_foreground).into_widget());
+        col.push(
+            text(p.helper.clone())
+                .size(12.5)
+                .color(c.muted_foreground)
+                .styled_as(&p.helper_style)
+                .into_widget(),
+        );
     }
     column(col)
         .cross_axis_alignment(CrossAxisAlignment::Start)

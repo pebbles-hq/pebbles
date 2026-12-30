@@ -13,6 +13,8 @@
 use pebbles_foundation::CrossAxisAlignment;
 use pebbles_foundation::MainAxisSize;
 
+use pebbles_render::TextStyle;
+
 use crate::theme::theme;
 use crate::widgets::{column, gap_h, text};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
@@ -24,6 +26,9 @@ pub struct Field {
     label: Option<String>,
     description: Option<String>,
     error: Option<String>,
+    label_style: Option<TextStyle>,
+    description_style: Option<TextStyle>,
+    error_style: Option<TextStyle>,
 }
 
 /// Wrap `control` in a form field. Add `.label(..)` / `.description(..)` / `.error_opt(..)`.
@@ -35,6 +40,21 @@ impl Field {
     /// The label rendered above the control.
     pub fn label(mut self, s: impl Into<String>) -> Self {
         self.label = Some(s.into());
+        self
+    }
+    /// How the label looks; what it does not say stays the theme's.
+    pub fn label_style(mut self, value: TextStyle) -> Self {
+        self.label_style = Some(value);
+        self
+    }
+    /// How the description looks; what it does not say stays the theme's.
+    pub fn description_style(mut self, value: TextStyle) -> Self {
+        self.description_style = Some(value);
+        self
+    }
+    /// How the error looks; what it does not say stays the theme's.
+    pub fn error_style(mut self, value: TextStyle) -> Self {
+        self.error_style = Some(value);
         self
     }
     /// Muted helper text below the control (hidden when an error is set).
@@ -60,16 +80,31 @@ impl IntoWidget for Field {
         let c = theme().colors;
         let mut col: Vec<AnyWidget> = Vec::new();
         if let Some(lbl) = self.label.take() {
-            col.push(text(lbl).size(13.5).weight(500.0).color(c.foreground).into_widget());
+            col.push(
+                text(lbl)
+                    .size(13.5)
+                    .weight(500.0)
+                    .color(c.foreground)
+                    .styled_as(&self.label_style)
+                    .into_widget(),
+            );
             col.push(gap_h(7.0).into_widget());
         }
         col.push(self.control.take().unwrap_or_else(|| gap_h(0.0).into_widget()));
         if let Some(err) = self.error.take() {
             col.push(gap_h(6.0).into_widget());
-            col.push(text(err).size(12.5).color(c.destructive_text()).into_widget());
+            col.push(
+                text(err).size(12.5).color(c.destructive_text()).styled_as(&self.error_style).into_widget(),
+            );
         } else if let Some(help) = self.description.take() {
             col.push(gap_h(6.0).into_widget());
-            col.push(text(help).size(12.5).color(c.muted_foreground).into_widget());
+            col.push(
+                text(help)
+                    .size(12.5)
+                    .color(c.muted_foreground)
+                    .styled_as(&self.description_style)
+                    .into_widget(),
+            );
         }
         column(col)
             .cross_axis_alignment(CrossAxisAlignment::Start)

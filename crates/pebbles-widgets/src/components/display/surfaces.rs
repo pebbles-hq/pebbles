@@ -2,7 +2,7 @@
 //! [`Separator`] and [`Skeleton`].
 
 use pebbles_foundation::{Alignment, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, IconData, IconKind};
+use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, IconData, IconKind, TextStyle};
 
 #[cfg(feature = "image-view")]
 use crate::ImageView;
@@ -32,6 +32,8 @@ pub struct Card {
     action: Option<AnyWidget>,
     footer: Option<AnyWidget>,
     padding: EdgeInsets,
+    title_style: Option<TextStyle>,
+    description_style: Option<TextStyle>,
     style: Option<Style>,
 }
 
@@ -66,6 +68,16 @@ impl Card {
         self.footer = Some(w.into_widget());
         self
     }
+    /// How the header title looks; what it does not say stays the theme's.
+    pub fn title_style(mut self, value: TextStyle) -> Self {
+        self.title_style = Some(value);
+        self
+    }
+    /// How the header description looks; what it does not say stays the theme's.
+    pub fn description_style(mut self, value: TextStyle) -> Self {
+        self.description_style = Some(value);
+        self
+    }
     pub fn padding(mut self, insets: EdgeInsets) -> Self {
         self.padding = insets;
         self
@@ -87,13 +99,27 @@ impl IntoWidget for Card {
         if has_header {
             let mut head_texts: Vec<AnyWidget> = Vec::new();
             if let Some(t) = self.title.take() {
-                head_texts.push(text(t).size(16.0).semibold().color(c.foreground).into_widget());
+                head_texts.push(
+                    text(t)
+                        .size(16.0)
+                        .semibold()
+                        .color(c.foreground)
+                        .styled_as(&self.title_style)
+                        .into_widget(),
+                );
             }
             if let Some(d) = self.description.take() {
                 if !head_texts.is_empty() {
                     head_texts.push(gap_h(4.0).into_widget());
                 }
-                head_texts.push(text(d).size(13.5).line_height(1.4).color(c.muted_foreground).into_widget());
+                head_texts.push(
+                    text(d)
+                        .size(13.5)
+                        .line_height(1.4)
+                        .color(c.muted_foreground)
+                        .styled_as(&self.description_style)
+                        .into_widget(),
+                );
             }
             let head_col = column(head_texts)
                 .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -156,6 +182,7 @@ pub enum BadgeVariant {
 pub struct Badge {
     label: String,
     variant: BadgeVariant,
+    label_style: Option<TextStyle>,
     style: Option<Style>,
 }
 
@@ -167,6 +194,11 @@ pub fn badge(label: impl Into<String>) -> Badge {
 impl Badge {
     pub fn variant(mut self, variant: BadgeVariant) -> Self {
         self.variant = variant;
+        self
+    }
+    /// How the label looks; what it does not say stays the theme's.
+    pub fn label_style(mut self, value: TextStyle) -> Self {
+        self.label_style = Some(value);
         self
     }
     /// Merge a [`Style`] onto the pill's base presentation (user fields win).
@@ -197,7 +229,11 @@ impl IntoWidget for Badge {
             let edge = if self.variant == BadgeVariant::Muted { c.input } else { c.border };
             base = base.border(Border::new(edge, th.border_width));
         }
-        let label = text(std::mem::take(&mut self.label)).size(12.0).weight(500.0).color(fg);
+        let label = text(std::mem::take(&mut self.label))
+            .size(12.0)
+            .weight(500.0)
+            .color(fg)
+            .styled_as(&self.label_style);
         styled(label, base.merge(self.style.take().unwrap_or_default()))
     }
 }
@@ -221,6 +257,10 @@ pub struct Alert {
     title: String,
     description: String,
     variant: AlertVariant,
+    icon: Option<IconData>,
+    icon_color: Option<Color>,
+    title_style: Option<TextStyle>,
+    description_style: Option<TextStyle>,
     style: Option<Style>,
 }
 
@@ -237,6 +277,26 @@ impl Alert {
     }
     pub fn variant(mut self, variant: AlertVariant) -> Self {
         self.variant = variant;
+        self
+    }
+    /// Another icon than the variant's.
+    pub fn icon(mut self, value: impl Into<IconData>) -> Self {
+        self.icon = Some(value.into());
+        self
+    }
+    /// The icon's colour (default: the variant's).
+    pub fn icon_color(mut self, value: Color) -> Self {
+        self.icon_color = Some(value);
+        self
+    }
+    /// How the title looks; what it does not say stays the theme's.
+    pub fn title_style(mut self, value: TextStyle) -> Self {
+        self.title_style = Some(value);
+        self
+    }
+    /// How the body line looks; what it does not say stays the theme's.
+    pub fn description_style(mut self, value: TextStyle) -> Self {
+        self.description_style = Some(value);
         self
     }
     /// Merge a [`Style`] onto the callout's base surface (user fields win).
@@ -262,7 +322,12 @@ impl IntoWidget for Alert {
             .radius_all(th.corner(crate::design::look::Part::Card))
             .padding(th.pad_all(14.0));
         let mut texts: Vec<AnyWidget> = vec![
-            text(std::mem::take(&mut self.title)).size(14.0).semibold().color(c.foreground).into_widget(),
+            text(std::mem::take(&mut self.title))
+                .size(14.0)
+                .semibold()
+                .color(c.foreground)
+                .styled_as(&self.title_style)
+                .into_widget(),
         ];
         if !self.description.is_empty() {
             texts.push(gap_h(2.0).into_widget());
@@ -270,11 +335,12 @@ impl IntoWidget for Alert {
                 text(std::mem::take(&mut self.description))
                     .size(13.0)
                     .color(c.muted_foreground)
+                    .styled_as(&self.description_style)
                     .into_widget(),
             );
         }
         let body = row(children![
-            icon(kind).size(18.0).color(accent),
+            icon(self.icon.unwrap_or(kind.into())).size(18.0).color(self.icon_color.unwrap_or(accent)),
             gap_w(12.0),
             // Loose-flexible so long text wraps at the alert's max width instead of overflowing.
             crate::widgets::flexible(
@@ -300,7 +366,10 @@ impl IntoWidget for Alert {
 pub struct Banner {
     message: String,
     icon: Option<IconData>,
+    icon_color: Option<Color>,
     actions: Vec<AnyWidget>,
+    message_style: Option<TextStyle>,
+    style: Option<Style>,
 }
 
 /// Create a [`Banner`] with a `message`. Add a leading [`icon`](Banner::icon) and
@@ -315,6 +384,21 @@ impl Banner {
         self.icon = Some(kind.into());
         self
     }
+    /// The leading icon's colour.
+    pub fn icon_color(mut self, value: Color) -> Self {
+        self.icon_color = Some(value);
+        self
+    }
+    /// How the message looks; what it does not say stays the theme's.
+    pub fn message_style(mut self, value: TextStyle) -> Self {
+        self.message_style = Some(value);
+        self
+    }
+    /// Merge a [`Style`] onto the bar's surface (user fields win).
+    pub fn style(mut self, value: Style) -> Self {
+        self.style = Some(value);
+        self
+    }
     /// A trailing action (usually a `Button`). Multiple are laid out in order.
     pub fn action(mut self, w: impl IntoWidget) -> Self {
         self.actions.push(w.into_widget());
@@ -327,10 +411,16 @@ impl IntoWidget for Banner {
         let c = theme().colors;
         let mut items: Vec<AnyWidget> = Vec::new();
         if let Some(kind) = self.icon.take() {
-            items.push(icon(kind).size(18.0).color(c.foreground).into_widget());
+            items.push(icon(kind).size(18.0).color(self.icon_color.unwrap_or(c.foreground)).into_widget());
             items.push(gap_w(12.0).into_widget());
         }
-        items.push(text(std::mem::take(&mut self.message)).size(13.5).color(c.foreground).into_widget());
+        items.push(
+            text(std::mem::take(&mut self.message))
+                .size(13.5)
+                .color(c.foreground)
+                .styled_as(&self.message_style)
+                .into_widget(),
+        );
         items.push(spacer().into_widget());
         for (i, action) in std::mem::take(&mut self.actions).into_iter().enumerate() {
             if i > 0 {
@@ -345,11 +435,11 @@ impl IntoWidget for Banner {
             bottom: BorderSide::new(c.border, 1.0),
             left: BorderSide::new(c.border, 0.0),
         };
-        Container::new()
-            .decoration(BoxDecoration::new().color(c.card).border(bottom))
-            .padding(EdgeInsets::symmetric(16.0, 12.0))
-            .child(row(items).cross_axis_alignment(CrossAxisAlignment::Center))
-            .into_widget()
+        let base = style().background(c.card).border(bottom).padding(EdgeInsets::symmetric(16.0, 12.0));
+        styled(
+            row(items).cross_axis_alignment(CrossAxisAlignment::Center),
+            base.merge(self.style.take().unwrap_or_default()),
+        )
     }
 }
 
@@ -377,6 +467,7 @@ pub struct Avatar {
     src: Option<String>,
     shape: AvatarShape,
     status: Option<Color>,
+    text_style: Option<TextStyle>,
 }
 
 /// Create an [`Avatar`] from initials (e.g. "RS").
@@ -403,6 +494,11 @@ impl Avatar {
         self.shape = shape;
         self
     }
+    /// How the initials looks; what it does not say stays the theme's.
+    pub fn text_style(mut self, value: TextStyle) -> Self {
+        self.text_style = Some(value);
+        self
+    }
     /// A small status dot at the bottom-right (e.g. `palette::emerald::S500`).
     pub fn status(mut self, color: Color) -> Self {
         self.status = Some(color);
@@ -419,7 +515,14 @@ impl Avatar {
 }
 
 /// The initials-on-color face (also used as the image fallback).
-fn initials_face(initials: String, bg: Color, fg: Color, size: f64, radius: f64) -> AnyWidget {
+fn initials_face(
+    initials: String,
+    bg: Color,
+    fg: Color,
+    size: f64,
+    radius: f64,
+    style: &Option<TextStyle>,
+) -> AnyWidget {
     ClipRRect::new(
         BorderRadius::all(radius),
         Container::new()
@@ -427,7 +530,7 @@ fn initials_face(initials: String, bg: Color, fg: Color, size: f64, radius: f64)
             .width(size)
             .height(size)
             .alignment(Alignment::CENTER)
-            .child(center(text(initials).size((size * 0.4) as f32).semibold().color(fg))),
+            .child(center(text(initials).size((size * 0.4) as f32).semibold().color(fg).styled_as(style))),
     )
     .into_widget()
 }
@@ -457,7 +560,8 @@ impl IntoWidget for Avatar {
             Some(custom) => on_color(custom),
             None => c.secondary_foreground,
         };
-        let mk = |init: String| initials_face(init, bg, fg, size, radius);
+        let words = self.text_style.take();
+        let mk = |init: String| initials_face(init, bg, fg, size, radius, &words);
 
         let face: AnyWidget = match self.src.take() {
             #[cfg(feature = "image-view")]
@@ -558,7 +662,8 @@ impl IntoWidget for AvatarGroup {
             left += step;
         }
         if overflow > 0 {
-            let bubble = initials_face(format!("+{overflow}"), c.muted, c.muted_foreground, size, size / 2.0);
+            let bubble =
+                initials_face(format!("+{overflow}"), c.muted, c.muted_foreground, size, size / 2.0, &None);
             items.push(Positioned::new(ringed(bubble)).left(left).top(0.0).into_widget());
             left += step;
         }
@@ -635,14 +740,32 @@ pub struct Skeleton {
     width: f64,
     height: f64,
     shimmer: bool,
+    color: Option<Color>,
+    highlight: Option<Color>,
+    radius: Option<BorderRadius>,
 }
 
 /// Create a [`Skeleton`] of the given size.
 pub fn skeleton(width: f64, height: f64) -> Skeleton {
-    Skeleton { width, height, shimmer: false }
+    Skeleton { width, height, shimmer: false, color: None, highlight: None, radius: None }
 }
 
 impl Skeleton {
+    /// The block's colour.
+    pub fn color(mut self, value: Color) -> Self {
+        self.color = Some(value);
+        self
+    }
+    /// The band that runs across it.
+    pub fn highlight_color(mut self, value: Color) -> Self {
+        self.highlight = Some(value);
+        self
+    }
+    /// The block's corners.
+    pub fn border_radius(mut self, value: BorderRadius) -> Self {
+        self.radius = Some(value);
+        self
+    }
     /// Animate a light band sweeping across the block (shadcn's shimmer).
     pub fn shimmer(mut self) -> Self {
         self.shimmer = true;
@@ -658,9 +781,10 @@ impl IntoWidget for Skeleton {
 
 fn render_skeleton(s: &Skeleton) -> AnyWidget {
     let c = theme().colors;
-    let radius = BorderRadius::all(theme().corner(crate::design::look::Part::Small));
+    let radius = s.radius.unwrap_or(BorderRadius::all(theme().corner(crate::design::look::Part::Small)));
+    let color = s.color.unwrap_or(c.muted);
     let base = Container::new()
-        .decoration(BoxDecoration::new().color(c.muted).radius(radius))
+        .decoration(BoxDecoration::new().color(color).radius(radius))
         .width(s.width)
         .height(s.height);
     if !s.shimmer {
@@ -671,7 +795,9 @@ fn render_skeleton(s: &Skeleton) -> AnyWidget {
     let band_w = s.width * 0.4;
     let x = -band_w + (s.width + band_w) * phase;
     let band = Container::new()
-        .decoration(BoxDecoration::new().color(mix(c.muted, c.background, 0.6)).radius(radius))
+        .decoration(
+            BoxDecoration::new().color(s.highlight.unwrap_or(mix(color, c.background, 0.6))).radius(radius),
+        )
         .width(band_w)
         .height(s.height);
     base.child(ClipRRect::new(radius, stack(children![Positioned::new(band).left(x).top(0.0)]))).into_widget()
