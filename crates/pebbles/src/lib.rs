@@ -112,8 +112,8 @@ pub mod prelude {
     pub use pebbles_widgets::{
         Brightness, Colors, ControlMetrics, ControlSize, DesignLanguage, ModifierExt, SizeScale, Style,
         StyleExt, Theme, ThemeMode, WidgetState, WidgetStateProperty, WidgetStates, design,
-        platform_brightness, set_design, set_text_direction, set_theme, set_theme_mode, style, styled,
-        styles, text_direction, theme, theme_mode, theme_override, toggle_theme,
+        platform_brightness, set_design, set_text_direction, set_theme, set_theme_mode, set_themes, style,
+        styled, styles, text_direction, theme, theme_mode, theme_override, toggle_theme,
     };
     #[cfg(feature = "image-view")]
     pub use pebbles_widgets::{ImageView, image_from_bytes, image_from_path};

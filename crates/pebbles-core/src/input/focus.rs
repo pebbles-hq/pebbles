@@ -81,6 +81,7 @@ thread_local! {
     static KEYBOARD_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// Primary presses seen so far; a delayed hint armed before a press is stale after it.
     static PRESSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static NEXT_KEY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     static MGR: RefCell<Option<FocusManager>> = const { RefCell::new(None) };
 }
 
@@ -570,6 +571,17 @@ pub fn dispatch_key(key: KeyInput) -> bool {
 /// [`KeyEventResult::Ignored`] when nothing is focused or the node has no handler —
 /// the caller then runs the intent / shortcut chain (releases stop here).
 pub fn dispatch_key_event(event: &KeyEvent) -> KeyEventResult {
+    use crate::keyboard::{LogicalKey, NamedKey};
+    let modifier = matches!(
+        event.logical,
+        LogicalKey::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Meta)
+    );
+    if event.is_press()
+        && !modifier
+        && let Some(f) = NEXT_KEY.with(std::cell::RefCell::take)
+    {
+        f();
+    }
     let focused = focus_signal().peek();
     let handler = with_mgr(|m| focused.and_then(|k| m.raw.get(&k).cloned()));
     match handler {
@@ -608,6 +620,12 @@ pub fn note_pointer_press() {
 /// Whether focus last moved by keyboard (`:focus-visible`), not by a pointer press.
 pub fn focus_by_keyboard() -> bool {
     KEYBOARD_FOCUS.with(|k| k.get())
+}
+
+/// Run `f` at the next key press (a modifier alone is none), before the key goes anywhere: how a
+/// tooltip the pointer brought goes away. There is one such callback at a time; `None` takes it back.
+pub fn on_next_key(f: Option<Box<dyn FnOnce()>>) {
+    NEXT_KEY.with(|n| *n.borrow_mut() = f);
 }
 
 /// How many primary presses have happened (see [`note_pointer_press`]).

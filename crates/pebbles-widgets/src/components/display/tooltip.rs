@@ -282,6 +282,11 @@ fn render_tooltip(p: &Props) -> AnyWidget {
                 let show_chip = show_chip.clone();
                 // A press while waiting answers the tip: don't show it afterwards.
                 let armed_at = pebbles_core::focus::press_count();
+                // The keyboard takes it away too, as in browsers and VS Code.
+                pebbles_core::focus::on_next_key(Some(Box::new(move || {
+                    animation::clear_timeout(key);
+                    hide_passive();
+                })));
                 animation::set_timeout(key, delay, move || {
                     if pebbles_core::focus::press_count() == armed_at {
                         show_chip(ax, ay, gap)
@@ -290,6 +295,7 @@ fn render_tooltip(p: &Props) -> AnyWidget {
             }
         }))
         .on_hover_exit(move || {
+            pebbles_core::focus::on_next_key(None);
             animation::clear_timeout(key);
             hide_passive();
         })

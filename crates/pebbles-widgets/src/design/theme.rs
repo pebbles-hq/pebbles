@@ -549,6 +549,8 @@ thread_local! {
     static CURRENT: RefCell<Option<Signal<Theme>>> = const { RefCell::new(None) };
     /// The global [`ThemeMode`] signal (lazily, like `CURRENT`).
     static MODE: RefCell<Option<Signal<ThemeMode>>> = const { RefCell::new(None) };
+    /// The app's own light and dark themes ([`set_themes`]); `None` = Pebbles' own palettes.
+    static PAIR: std::cell::Cell<Option<(Theme, Theme)>> = const { std::cell::Cell::new(None) };
     /// The last platform brightness the shell reported (`None` = unknown / unsupported).
     static PLATFORM: std::cell::Cell<Option<Brightness>> = const { std::cell::Cell::new(None) };
 }
@@ -589,8 +591,32 @@ pub fn set_platform_brightness(b: Option<Brightness>) {
 fn apply_brightness(dark: bool) {
     let cur = theme_signal().peek();
     if cur.dark != dark {
-        theme_signal().set(if dark { Theme::dark() } else { Theme::light() }.design(cur.design));
+        theme_signal().set(palette(dark, cur.design));
     }
+}
+
+/// The app's own light or dark theme, else Pebbles' in `design`.
+fn palette(dark: bool, design: DesignLanguage) -> Theme {
+    match PAIR.with(std::cell::Cell::get) {
+        Some((light, night)) => {
+            if dark {
+                night
+            } else {
+                light
+            }
+        }
+        None => if dark { Theme::dark() } else { Theme::light() }.design(design),
+    }
+}
+
+/// Give the app its own light and dark themes and follow the platform between them, as Flutter's
+/// `MaterialApp(theme:, darkTheme:)` with `ThemeMode.system`. [`set_theme_mode`] and
+/// [`toggle_theme`] choose between the same two. `set_design` changes only the theme in use.
+pub fn set_themes(mut light: Theme, mut dark: Theme) {
+    (light.dark, dark.dark) = (false, true);
+    PAIR.with(|c| c.set(Some((light, dark))));
+    mode_signal().set(ThemeMode::System);
+    theme_signal().set(if ThemeMode::System.resolve(platform_brightness()) { dark } else { light });
 }
 
 /// Create the global theme signal. Call once at startup (before the tree runs) so the
@@ -663,8 +689,7 @@ pub fn design() -> DesignLanguage {
 pub fn toggle_theme() {
     // Global theme (`peek`), never a `theme_override` subtree — see `set_design`.
     let cur = theme_signal().peek();
-    let next = if cur.dark { Theme::light() } else { Theme::dark() }.design(cur.design);
-    set_theme(next);
+    set_theme(palette(!cur.dark, cur.design));
 }
 
 // ---------------------------------------------------------------------------
@@ -722,6 +747,7 @@ mod mode_tests {
     use super::*;
 
     fn reset() {
+        PAIR.with(|c| c.set(None));
         set_theme_mode(ThemeMode::System);
         set_platform_brightness(None);
         set_theme(Theme::light());
@@ -750,6 +776,25 @@ mod mode_tests {
         set_platform_brightness(None);
         assert!(!theme_signal().peek().dark);
         assert_eq!(theme_mode(), ThemeMode::System);
+    }
+
+    #[test]
+    fn an_app_with_two_themes_of_its_own_follows_the_platform_between_them() {
+        reset();
+        let (mut day, mut night) = (Theme::light(), Theme::dark());
+        (day.radius, night.radius) = (3.0, 5.0);
+        set_platform_brightness(Some(Brightness::Dark));
+        set_themes(day, night);
+        assert_eq!(
+            (theme_signal().peek().dark, theme_signal().peek().radius),
+            (true, 5.0),
+            "it starts in the platform's"
+        );
+        set_platform_brightness(Some(Brightness::Light));
+        assert_eq!((theme_signal().peek().dark, theme_signal().peek().radius), (false, 3.0));
+        toggle_theme();
+        assert_eq!(theme_signal().peek().radius, 5.0, "the toggle uses the same two");
+        reset();
     }
 
     #[test]
