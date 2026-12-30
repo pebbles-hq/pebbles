@@ -251,6 +251,8 @@ struct Runtime {
     /// registries (text-edit layout, scroll) key by, so they never collide across
     /// windows even though raw element ids do.
     instances: std::collections::HashMap<CompKey, u64>,
+    /// The other way round: the component an instance id belongs to.
+    instance_keys: std::collections::HashMap<u64, CompKey>,
     next_instance: u64,
     /// Reverse index: which signals each component is subscribed to. Lets
     /// `begin_component`/`dispose_component` clear a component's subscriptions in
@@ -1378,6 +1380,7 @@ pub(crate) fn begin_component(id: ElementId) -> ComponentGuard {
             rt.next_instance += 1;
             let iid = rt.next_instance;
             rt.instances.insert(key, iid);
+            rt.instance_keys.insert(iid, key);
         }
         // Cleanups are re-registered fresh each render (they only run on unmount).
         rt.cleanups.remove(&key);
@@ -1461,7 +1464,9 @@ pub(crate) fn dispose_component(id: ElementId) {
                 }
             }
         }
-        rt.instances.remove(&key);
+        if let Some(iid) = rt.instances.remove(&key) {
+            rt.instance_keys.remove(&iid);
+        }
         rt.provided.remove(&key);
         rt.render_contexts.remove(&key);
     });
@@ -1699,7 +1704,7 @@ pub fn owner_id() -> Option<u64> {
 
 /// The element a component instance id (from [`owner_id`]) belongs to in `window`.
 pub(crate) fn element_of_instance(window: u32, instance: u64) -> Option<ElementId> {
-    with_rt(|rt| rt.instances.iter().find(|(k, v)| k.0 == window && **v == instance).map(|(k, _)| k.1))
+    with_rt(|rt| rt.instance_keys.get(&instance).filter(|k| k.0 == window).map(|k| k.1))
 }
 
 /// The globally-unique instance id for `(window, element)`, assigning one if the
@@ -1713,6 +1718,7 @@ pub fn instance_id(window: u32, element: ElementId) -> u64 {
             rt.next_instance += 1;
             let id = rt.next_instance;
             rt.instances.insert(key, id);
+            rt.instance_keys.insert(id, key);
             id
         }
     })

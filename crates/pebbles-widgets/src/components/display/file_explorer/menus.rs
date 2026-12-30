@@ -218,7 +218,7 @@ impl FileExplorer {
         use MenuContext::*;
         use menu_ids as m;
         let ex = self;
-        let has = move |id: &'static str| move |_: &MenuTarget| ex.menu_handlers.get().contains_key(id);
+        let has = move |id: &'static str| move |_: &MenuTarget| ex.menu_handlers.with(|s| s.contains_key(id));
         let cap = move |c: Capability| move |_: &MenuTarget| ex.caps.get().allows(c);
         let handler = move |id: &'static str| {
             move |t: &MenuTarget| {
@@ -323,7 +323,7 @@ impl FileExplorer {
                 let target = match t.context {
                     Empty => None,
                     Folder => t.entry().map(|e| e.id),
-                    File => t.entry().and_then(|e| ex.tree.peek().parent_of(e.id)),
+                    File => t.entry().and_then(|e| ex.tree.peek_with(|t| t.parent_of(e.id))),
                     Multi => ex.insertion_parent(),
                 };
                 let _ = ex.paste_clipboard_into(target);
@@ -367,7 +367,7 @@ impl FileExplorer {
                 }
             })
             .visible_when(move |t| {
-                t.context == Folder && t.entry().is_some_and(|e| ex.expanded.get().contains(&e.id))
+                t.context == Folder && t.entry().is_some_and(|e| ex.expanded.with(|s| s.contains(&e.id)))
             }),
             ExplorerMenuItem::new(m::REFRESH, "Refresh", move |_| {
                 ex.refresh();

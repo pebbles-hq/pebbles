@@ -87,6 +87,8 @@ pub struct DecorationImage {
     pub fit: Option<ImageFit>,
     /// Where the picture sits when it is smaller or larger than the box.
     pub alignment: Alignment,
+    /// How far from there, in logical pixels (CSS `background-position` in px, with the alignment at the top left).
+    pub offset: Offset,
     pub repeat: ImageRepeat,
     /// 0 (not there) to 1.
     pub opacity: f64,
@@ -112,6 +114,7 @@ impl DecorationImage {
             image,
             fit: None,
             alignment: Alignment::CENTER,
+            offset: Offset::ZERO,
             repeat: ImageRepeat::NoRepeat,
             opacity: 1.0,
             color_filter: None,
@@ -125,6 +128,10 @@ impl DecorationImage {
     }
     pub fn alignment(mut self, alignment: Alignment) -> Self {
         self.alignment = alignment;
+        self
+    }
+    pub fn offset(mut self, offset: Offset) -> Self {
+        self.offset = offset;
         self
     }
     pub fn repeat(mut self, repeat: ImageRepeat) -> Self {

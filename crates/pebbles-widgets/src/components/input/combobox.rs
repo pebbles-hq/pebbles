@@ -565,7 +565,7 @@ fn render_multi(p: &MultiProps) -> AnyWidget {
             let (left, top) = anchor_below(trigger_left, trigger_top, height.get(), width, est);
 
             let opts = menu_options.clone();
-            let is_selected: Rc<dyn Fn(usize) -> bool> = Rc::new(move |i| selected.get().contains(&i));
+            let is_selected: Rc<dyn Fn(usize) -> bool> = Rc::new(move |i| selected.with(|s| s.contains(&i)));
             let oc = on_changed.clone();
             let on_pick: Rc<dyn Fn(usize)> = Rc::new(move |i| {
                 selected.update(|v| {

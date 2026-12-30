@@ -257,8 +257,10 @@ impl Ui {
         let tree = self.render_tree();
         // Transforms included (a scaled-down FittedBox…): drop targets and anchors must sit
         // where the pointer actually lands.
+        // Components near each other share most of the way up the tree: it is walked once.
+        let frames = std::cell::RefCell::new(pebbles_render::Frames::default());
         let rect_of = |rid| {
-            let r = tree.absolute_rect(rid);
+            let r = tree.absolute_rect_with(rid, &mut frames.borrow_mut());
             pebbles_foundation::Rect::new(r.x0, r.y0, r.x1, r.y1)
         };
         for (w, iid) in crate::bounds::wanted_bounds() {
