@@ -3,6 +3,7 @@
 mod animated;
 mod animated_list;
 mod motion;
+mod size;
 mod transform;
 
 pub use animated::{AnimatedContainer, animated_container};
@@ -15,5 +16,9 @@ pub use motion::{
     animated_rotation, animated_scale, animated_slide, animated_switcher, decorated_box_transition,
     dismissible, fade_transition, positioned_transition, rotation_transition, scale_transition,
     size_transition, slide_transition,
+};
+pub use size::{
+    AnimatedFractionallySizedBox, AnimatedSize, TweenAnimationBuilder, animated_fractionally_sized_box,
+    animated_size, tween_animation_builder,
 };
 pub use transform::{Transform, transform};

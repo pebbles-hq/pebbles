@@ -10,9 +10,9 @@ use std::rc::Rc;
 
 use pebbles_core::Signal;
 use pebbles_core::widget::{AnyWidget, IntoWidget};
-use pebbles_render::Border;
+use pebbles_render::{Border, TextStyle};
 
-use super::{InputKind, text_field};
+use super::{InputDecoration, InputKind, text_field};
 use crate::design::look::Part;
 use crate::style::style;
 use crate::theme::theme;
@@ -27,6 +27,8 @@ pub struct SearchBar {
     bind: Option<Signal<String>>,
     width: Option<f64>,
     disabled: bool,
+    decoration: Option<InputDecoration>,
+    text_style: Option<TextStyle>,
     on_changed: Option<TextCallback>,
     on_search: Option<TextCallback>,
 }
@@ -38,6 +40,8 @@ pub fn search_bar() -> SearchBar {
         bind: None,
         width: None,
         disabled: false,
+        decoration: None,
+        text_style: None,
         on_changed: None,
         on_search: None,
     }
@@ -63,6 +67,16 @@ impl SearchBar {
         self.width = Some(w);
         self
     }
+    /// What surrounds the text, as Flutter's `InputDecoration`: fill, line per state, room, icons.
+    pub fn decoration(mut self, value: InputDecoration) -> Self {
+        self.decoration = Some(value);
+        self
+    }
+    /// How the typed text looks; what it does not say stays the theme's.
+    pub fn text_style(mut self, value: TextStyle) -> Self {
+        self.text_style = Some(value);
+        self
+    }
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -83,6 +97,12 @@ impl IntoWidget for SearchBar {
     fn into_widget(self) -> AnyWidget {
         let mut f =
             text_field().kind(InputKind::Search).placeholder(self.placeholder).disabled(self.disabled);
+        if let Some(d) = self.decoration {
+            f = f.decoration(d);
+        }
+        if let Some(t) = self.text_style {
+            f = f.text_style(t);
+        }
         if let Some(v) = self.value {
             f = f.value(v);
         }

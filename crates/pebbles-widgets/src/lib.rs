@@ -125,6 +125,12 @@ pub use widgets::{
     drag_target, draggable, end_drag, file_drop_target, ignore_pointer, interactive_viewer,
     long_press_draggable, reorderable_list_view, start_drag, update_drag,
 };
+// sizes and numbers that go to a new value over time; a row that becomes a column; squared paper
+pub use widgets::{
+    AnimatedFractionallySizedBox, AnimatedSize, GridPaper, OverflowBar, TweenAnimationBuilder,
+    animated_fractionally_sized_box, animated_size, grid_paper, overflow_bar, tween_animation_builder,
+};
+
 // painting & effects (siblings of clip_rrect / opacity)
 pub use widgets::{
     BackdropFilter, ClipOval, ClipPath, ColorFiltered, ImageFiltered, ShaderMask, backdrop_filter, clip_oval,

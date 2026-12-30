@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use pebbles_foundation::{Color, CrossAxisAlignment, MainAxisSize};
-use pebbles_render::{BorderRadius, BoxDecoration, IconKind};
+use pebbles_render::{BorderRadius, BoxDecoration, IconKind, TextStyle};
 
 use crate::components::icon;
 use crate::overlay::window_size;
@@ -42,6 +42,8 @@ struct ToastEntry {
     variant: ToastVariant,
     action: Option<(String, Rc<dyn Fn()>)>,
     dismissible: bool,
+    title_style: Option<TextStyle>,
+    description_style: Option<TextStyle>,
     style: Option<crate::style::Style>,
     /// Original auto-dismiss duration (0 = sticky). Used to re-arm after a hover-pause.
     duration: f64,
@@ -129,6 +131,8 @@ pub struct Toast {
     duration: f64,
     action: Option<(String, Rc<dyn Fn()>)>,
     dismissible: bool,
+    title_style: Option<TextStyle>,
+    description_style: Option<TextStyle>,
     style: Option<crate::style::Style>,
 }
 
@@ -141,11 +145,23 @@ pub fn toast(title: impl Into<String>) -> Toast {
         duration: 4.0,
         action: None,
         dismissible: true,
+        title_style: None,
+        description_style: None,
         style: None,
     }
 }
 
 impl Toast {
+    /// How the title looks; what it does not say stays the theme's.
+    pub fn title_style(mut self, value: TextStyle) -> Self {
+        self.title_style = Some(value);
+        self
+    }
+    /// How the description looks; what it does not say stays the theme's.
+    pub fn description_style(mut self, value: TextStyle) -> Self {
+        self.description_style = Some(value);
+        self
+    }
     pub fn description(mut self, s: impl Into<String>) -> Self {
         self.description = Some(s.into());
         self
@@ -188,6 +204,8 @@ impl Toast {
                 variant: self.variant,
                 action: self.action,
                 dismissible: self.dismissible,
+                title_style: self.title_style,
+                description_style: self.description_style,
                 style: self.style,
                 duration: self.duration,
                 leaving: false,
@@ -238,11 +256,12 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
     if turned {
         box_.color = Some(c.foreground);
     }
-    let mut textcol: Vec<AnyWidget> =
-        vec![text(e.title.clone()).size(14.0).weight(600.0).color(fg).into_widget()];
+    let mut textcol: Vec<AnyWidget> = vec![
+        text(e.title.clone()).size(14.0).weight(600.0).color(fg).styled_as(&e.title_style).into_widget(),
+    ];
     if let Some(d) = &e.description {
         textcol.push(gap_h(3.0).into_widget());
-        textcol.push(text(d.clone()).size(12.5).color(dim).into_widget());
+        textcol.push(text(d.clone()).size(12.5).color(dim).styled_as(&e.description_style).into_widget());
     }
     // The text takes the width left after the icon and the buttons and wraps there, so a
     // long description (a CLI error) or one long word (a path) can't push the action and close button off the card

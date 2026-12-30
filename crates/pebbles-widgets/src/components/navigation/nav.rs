@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use pebbles_core::IntoCallback;
-use pebbles_foundation::{CrossAxisAlignment, MainAxisAlignment, MainAxisSize};
-use pebbles_render::{Border, BoxDecoration, IconData, IconKind, tabler};
+use pebbles_foundation::{Color, CrossAxisAlignment, MainAxisAlignment, MainAxisSize};
+use pebbles_render::{Border, IconData, IconKind, TextStyle, tabler};
 
 use crate::style::{Style, styled};
 use crate::theme::theme;
@@ -25,12 +25,23 @@ pub struct Breadcrumb {
     segments: Vec<String>,
     max_visible: usize,
     separator: IconData,
+    separator_color: Option<Color>,
+    text_style: Option<TextStyle>,
+    active_text_style: Option<TextStyle>,
     style: Option<Style>,
 }
 
 /// Create a [`Breadcrumb`] from path segments.
 pub fn breadcrumb(segments: Vec<String>) -> Breadcrumb {
-    Breadcrumb { segments, max_visible: usize::MAX, separator: IconKind::ChevronRight.into(), style: None }
+    Breadcrumb {
+        segments,
+        max_visible: usize::MAX,
+        separator: IconKind::ChevronRight.into(),
+        separator_color: None,
+        text_style: None,
+        active_text_style: None,
+        style: None,
+    }
 }
 
 impl Breadcrumb {
@@ -43,6 +54,21 @@ impl Breadcrumb {
     /// The glyph between segments (default `ChevronRight`).
     pub fn separator(mut self, glyph: impl Into<IconData>) -> Self {
         self.separator = glyph.into();
+        self
+    }
+    /// The colour of the glyph between segments.
+    pub fn separator_color(mut self, value: Color) -> Self {
+        self.separator_color = Some(value);
+        self
+    }
+    /// How a segment looks; what it does not say stays the theme's.
+    pub fn text_style(mut self, value: TextStyle) -> Self {
+        self.text_style = Some(value);
+        self
+    }
+    /// How the last segment, where the person is, looks; what it does not say stays the theme's.
+    pub fn active_text_style(mut self, value: TextStyle) -> Self {
+        self.active_text_style = Some(value);
         self
     }
     /// Merge a [`Style`](crate::Style) over the trail: box props wrap the row;
@@ -90,12 +116,18 @@ impl IntoWidget for Breadcrumb {
                 }
                 items.push(menu.into_widget());
             } else {
+                let own = if i == last { &self.active_text_style } else { &self.text_style };
                 let color = if i == last { seg_color } else { th.colors.muted_foreground };
-                items.push(text(seg).size(seg_size).color(color).into_widget());
+                items.push(text(seg).size(seg_size).color(color).styled_as(own).into_widget());
             }
             if i != last {
                 items.push(gap_w(6.0).into_widget());
-                items.push(icon(self.separator).size(14.0).color(th.colors.muted_foreground).into_widget());
+                items.push(
+                    icon(self.separator)
+                        .size(14.0)
+                        .color(self.separator_color.unwrap_or(th.colors.muted_foreground))
+                        .into_widget(),
+                );
                 items.push(gap_w(6.0).into_widget());
             }
         }
@@ -107,25 +139,33 @@ impl IntoWidget for Breadcrumb {
 #[derive(Clone)]
 pub struct Toolbar {
     children: Vec<AnyWidget>,
+    style: Option<Style>,
+}
+
+impl Toolbar {
+    /// Merge a [`Style`](crate::Style) onto the bar: fill, line, room (user fields win).
+    pub fn style(mut self, value: Style) -> Self {
+        self.style = Some(value);
+        self
+    }
 }
 
 /// Create a [`Toolbar`] row.
 pub fn toolbar(children: Vec<AnyWidget>) -> Toolbar {
-    Toolbar { children }
+    Toolbar { children, style: None }
 }
 
 impl IntoWidget for Toolbar {
     fn into_widget(mut self) -> AnyWidget {
         let th = theme();
-        Container::new()
-            .decoration(
-                BoxDecoration::new()
-                    .color(th.colors.background)
-                    .border(Border::new(th.colors.border, th.border_width)),
-            )
-            .padding(th.pad(12.0, 8.0))
-            .child(row(std::mem::take(&mut self.children)).main_axis_size(MainAxisSize::Min))
-            .into_widget()
+        let base = crate::style::style()
+            .background(th.colors.background)
+            .border(Border::new(th.colors.border, th.border_width))
+            .padding(th.pad(12.0, 8.0));
+        styled(
+            row(std::mem::take(&mut self.children)).main_axis_size(MainAxisSize::Min),
+            base.merge(self.style.take().unwrap_or_default()),
+        )
     }
 }
 
@@ -133,26 +173,40 @@ impl IntoWidget for Toolbar {
 #[derive(Clone)]
 pub struct StatusBar {
     text: String,
+    text_style: Option<TextStyle>,
+    style: Option<Style>,
+}
+
+impl StatusBar {
+    /// How the text looks; what it does not say stays the theme's.
+    pub fn text_style(mut self, value: TextStyle) -> Self {
+        self.text_style = Some(value);
+        self
+    }
+    /// Merge a [`Style`](crate::Style) onto the bar: fill, line, room (user fields win).
+    pub fn style(mut self, value: Style) -> Self {
+        self.style = Some(value);
+        self
+    }
 }
 
 /// Create a [`StatusBar`] with the given text.
 pub fn status_bar(text: impl Into<String>) -> StatusBar {
-    StatusBar { text: text.into() }
+    StatusBar { text: text.into(), text_style: None, style: None }
 }
 
 impl IntoWidget for StatusBar {
     fn into_widget(mut self) -> AnyWidget {
         let th = theme();
-        Container::new()
-            .decoration(BoxDecoration::new().color(th.colors.muted))
-            .padding(th.pad(12.0, 5.0))
-            .child(
-                row(children![
-                    text(std::mem::take(&mut self.text)).size(12.0).color(th.colors.muted_foreground)
-                ])
-                .main_axis_alignment(MainAxisAlignment::Start),
-            )
-            .into_widget()
+        let base = crate::style::style().background(th.colors.muted).padding(th.pad(12.0, 5.0));
+        let words = text(std::mem::take(&mut self.text))
+            .size(12.0)
+            .color(th.colors.muted_foreground)
+            .styled_as(&self.text_style);
+        styled(
+            row(children![words]).main_axis_alignment(MainAxisAlignment::Start),
+            base.merge(self.style.take().unwrap_or_default()),
+        )
     }
 }
 

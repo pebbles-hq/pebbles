@@ -169,6 +169,7 @@ pub struct TextField {
     placeholder: String,
     initial: String,
     select_range: Option<(usize, usize)>,
+    caret_to_end: Option<Signal<bool>>,
     width: Option<f64>,
     multiline: bool,
     lines: u32,
@@ -384,6 +385,11 @@ impl TextField {
         self.focus_request = Some(pending);
         self
     }
+    /// Put the caret at the end when `pending` is `true`, then reset it: a text taken from a list of suggestions.
+    pub(crate) fn caret_to_end(mut self, pending: Signal<bool>) -> Self {
+        self.caret_to_end = Some(pending);
+        self
+    }
     /// Initial selection (byte offsets into the value), applied when the field
     /// mounts — e.g. a rename field selecting the file stem so typing replaces
     /// it. Ignored (caret at the end) if the offsets are out of range or not on
@@ -463,6 +469,7 @@ struct Props {
     read_only: bool,
     bare: bool,
     select_range: Option<(usize, usize)>,
+    caret_to_end: Option<Signal<bool>>,
     on_changed: Option<StrCb>,
     on_submit: Option<StrCb>,
     on_editing_complete: Option<Rc<dyn Fn()>>,
@@ -505,6 +512,7 @@ impl IntoWidget for TextField {
                 read_only: self.read_only,
                 bare: self.bare,
                 select_range: self.select_range,
+                caret_to_end: self.caret_to_end,
                 on_changed: self.on_changed,
                 on_submit: self.on_submit,
                 on_editing_complete: self.on_editing_complete,
@@ -903,6 +911,13 @@ fn render_field(p: &Props) -> AnyWidget {
         id: focus.raw_id(),
         multiline: p.multiline,
     };
+    if let Some(pending) = p.caret_to_end
+        && pending.get()
+    {
+        pending.set(false);
+        ed.anchor.set(start);
+        ed.focus.set(start);
+    }
     // Release the field's published text layout when it unmounts (E6a): the
     // render object stores it every layout pass keyed by `ed.id`, and nothing
     // else clears it — a text field unmounted while holding text would otherwise

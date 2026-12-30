@@ -4,8 +4,8 @@
 
 use std::rc::Rc;
 
-use pebbles_foundation::{Axis, CrossAxisAlignment, EdgeInsets, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, IconKind};
+use pebbles_foundation::{Axis, Color, CrossAxisAlignment, EdgeInsets, MainAxisSize};
+use pebbles_render::{Border, BorderRadius, BoxDecoration, IconKind, TextStyle};
 
 use crate::components::icon;
 use crate::theme::theme;
@@ -34,24 +34,66 @@ impl Step {
     }
 }
 
+/// How a step flow looks where it doesn't follow its theme.
+#[derive(Clone, Default)]
+struct Look {
+    active: Option<Color>,
+    inactive: Option<Color>,
+    line: Option<Color>,
+    number: Option<TextStyle>,
+    title: Option<TextStyle>,
+    subtitle: Option<TextStyle>,
+}
+
 /// A numbered step flow. Built by [`stepper`]; `current` selects which step is active
 /// (and whose content shows), and earlier steps render as complete.
 pub struct Stepper {
     steps: Vec<Step>,
     current: usize,
     axis: Axis,
+    look: Look,
     on_step_tapped: Option<Rc<dyn Fn(usize)>>,
 }
 
 /// See [`Stepper`]. Vertical by default.
 pub fn stepper(steps: Vec<Step>) -> Stepper {
-    Stepper { steps, current: 0, axis: Axis::Vertical, on_step_tapped: None }
+    Stepper { steps, current: 0, axis: Axis::Vertical, look: Look::default(), on_step_tapped: None }
 }
 
 impl Stepper {
     /// The active step index (its content is shown; earlier steps are complete).
     pub fn current(mut self, i: usize) -> Self {
         self.current = i;
+        self
+    }
+    /// The circles of the current and the done steps, and the line between done ones.
+    pub fn active_color(mut self, value: Color) -> Self {
+        self.look.active = Some(value);
+        self
+    }
+    /// The circles of the steps to come.
+    pub fn inactive_color(mut self, value: Color) -> Self {
+        self.look.inactive = Some(value);
+        self
+    }
+    /// The line to a step that is still to come.
+    pub fn line_color(mut self, value: Color) -> Self {
+        self.look.line = Some(value);
+        self
+    }
+    /// How the numbers in the circles look.
+    pub fn number_style(mut self, value: TextStyle) -> Self {
+        self.look.number = Some(value);
+        self
+    }
+    /// How the titles look; what it does not say stays the theme's.
+    pub fn title_style(mut self, value: TextStyle) -> Self {
+        self.look.title = Some(value);
+        self
+    }
+    /// How the subtitles look.
+    pub fn subtitle_style(mut self, value: TextStyle) -> Self {
+        self.look.subtitle = Some(value);
         self
     }
     /// Lay the step headers out in a horizontal row (content below).
@@ -67,16 +109,19 @@ impl Stepper {
 }
 
 /// The numbered/checked circle for step `i` given its state relative to `current`.
-fn indicator(i: usize, current: usize) -> AnyWidget {
+fn indicator(i: usize, current: usize, look: &Look) -> AnyWidget {
     let c = theme().colors;
     let complete = i < current;
     let active = i == current;
-    let (bg, fg) =
-        if complete || active { (c.primary, c.primary_foreground) } else { (c.muted, c.muted_foreground) };
+    let (bg, fg) = if complete || active {
+        (look.active.unwrap_or(c.primary), c.primary_foreground)
+    } else {
+        (look.inactive.unwrap_or(c.muted), c.muted_foreground)
+    };
     let inner: AnyWidget = if complete {
         icon(IconKind::Check).size(15.0).color(fg).into_widget()
     } else {
-        text((i + 1).to_string()).size(13.0).semibold().color(fg).into_widget()
+        text((i + 1).to_string()).size(13.0).semibold().color(fg).styled_as(&look.number).into_widget()
     };
     Container::new()
         .width(28.0)
@@ -87,14 +132,17 @@ fn indicator(i: usize, current: usize) -> AnyWidget {
 }
 
 /// The bare title + optional subtitle block (no interactivity).
-fn head_block(title: &str, subtitle: &Option<String>, i: usize, current: usize) -> AnyWidget {
+fn head_block(title: &str, subtitle: &Option<String>, i: usize, current: usize, look: &Look) -> AnyWidget {
     let c = theme().colors;
     let title_color = if i <= current { c.foreground } else { c.muted_foreground };
-    let mut col: Vec<AnyWidget> =
-        vec![text(title.to_string()).size(14.0).semibold().color(title_color).into_widget()];
+    let mut col: Vec<AnyWidget> = vec![
+        text(title.to_string()).size(14.0).semibold().color(title_color).styled_as(&look.title).into_widget(),
+    ];
     if let Some(sub) = subtitle {
         col.push(gap_h(2.0).into_widget());
-        col.push(text(sub.clone()).size(12.0).color(c.muted_foreground).into_widget());
+        col.push(
+            text(sub.clone()).size(12.0).color(c.muted_foreground).styled_as(&look.subtitle).into_widget(),
+        );
     }
     column(col)
         .cross_axis_alignment(CrossAxisAlignment::Start)
@@ -108,6 +156,7 @@ struct StepHeaderProps {
     subtitle: Option<String>,
     index: usize,
     current: usize,
+    look: Look,
     on_tap: Rc<dyn Fn(usize)>,
 }
 
@@ -123,7 +172,7 @@ fn render_step_header(p: &StepHeaderProps) -> AnyWidget {
     let on_activate = p.on_tap.clone();
     node.register(Rc::new(move || on_activate(i)), None, false);
 
-    let head = head_block(&p.title, &p.subtitle, p.index, p.current);
+    let head = head_block(&p.title, &p.subtitle, p.index, p.current, &p.look);
     let deco =
         BoxDecoration::new().radius(BorderRadius::all(theme().corner(crate::design::look::Part::Small)));
     let mut boxed = Container::new().decoration(deco).child(head);
@@ -146,7 +195,7 @@ fn render_step_header(p: &StepHeaderProps) -> AnyWidget {
 
 /// A step's title + optional subtitle. Interactive (focusable + keyboard) when a
 /// handler is set; otherwise a display-only Label semantics node.
-fn header(s: &Step, i: usize, current: usize, on_tap: &Option<Rc<dyn Fn(usize)>>) -> AnyWidget {
+fn header(s: &Step, i: usize, current: usize, look: &Look, on_tap: &Option<Rc<dyn Fn(usize)>>) -> AnyWidget {
     match on_tap {
         Some(f) => component_props(
             render_step_header,
@@ -155,6 +204,7 @@ fn header(s: &Step, i: usize, current: usize, on_tap: &Option<Rc<dyn Fn(usize)>>
                 subtitle: s.subtitle.clone(),
                 index: i,
                 current,
+                look: look.clone(),
                 on_tap: f.clone(),
             },
         )
@@ -162,16 +212,16 @@ fn header(s: &Step, i: usize, current: usize, on_tap: &Option<Rc<dyn Fn(usize)>>
         None => crate::widgets::semantics(
             crate::widgets::SemanticsRole::Label,
             s.title.clone(),
-            head_block(&s.title, &s.subtitle, i, current),
+            head_block(&s.title, &s.subtitle, i, current, look),
         )
         .into_widget(),
     }
 }
 
 /// A short connector between two step indicators.
-fn connector(vertical: bool, done: bool) -> AnyWidget {
+fn connector(vertical: bool, done: bool, look: &Look) -> AnyWidget {
     let c = theme().colors;
-    let col = if done { c.primary } else { c.border };
+    let col = if done { look.active.unwrap_or(c.primary) } else { look.line.unwrap_or(c.border) };
     let b = Container::new().decoration(BoxDecoration::new().color(col));
     if vertical { b.width(2.0).height(22.0).into_widget() } else { b.height(2.0).width(40.0).into_widget() }
 }
@@ -188,9 +238,9 @@ impl Stepper {
         let mut items: Vec<AnyWidget> = Vec::new();
         for (i, s) in self.steps.iter().enumerate() {
             let head_row = row(vec![
-                indicator(i, self.current),
+                indicator(i, self.current, &self.look),
                 gap_w(12.0).into_widget(),
-                header(s, i, self.current, &self.on_step_tapped),
+                header(s, i, self.current, &self.look, &self.on_step_tapped),
             ])
             .cross_axis_alignment(CrossAxisAlignment::Center)
             .main_axis_size(MainAxisSize::Min);
@@ -210,7 +260,7 @@ impl Stepper {
                 items.push(
                     Container::new()
                         .padding(EdgeInsets { left: 13.0, right: 0.0, top: 8.0, bottom: 8.0 })
-                        .child(connector(true, i < self.current))
+                        .child(connector(true, i < self.current, &self.look))
                         .into_widget(),
                 );
             }
@@ -225,12 +275,12 @@ impl Stepper {
         let last = self.steps.len().saturating_sub(1);
         let mut strip: Vec<AnyWidget> = Vec::new();
         for (i, s) in self.steps.iter().enumerate() {
-            strip.push(indicator(i, self.current));
+            strip.push(indicator(i, self.current, &self.look));
             strip.push(gap_w(8.0).into_widget());
-            strip.push(header(s, i, self.current, &self.on_step_tapped));
+            strip.push(header(s, i, self.current, &self.look, &self.on_step_tapped));
             if i != last {
                 strip.push(gap_w(12.0).into_widget());
-                strip.push(connector(false, i < self.current));
+                strip.push(connector(false, i < self.current, &self.look));
                 strip.push(gap_w(12.0).into_widget());
             }
         }

@@ -689,8 +689,12 @@ fn render_list(p: &Props) -> ListViewport {
     // clamped into the content first (the viewport clamps what it paints the same way),
     // so an out-of-range signal — set before a remount, or by a caller — never builds an
     // empty window over a full list.
-    let viewport = scroll_metrics::get(id).map(|m| m.viewport).unwrap_or(800.0);
-    let o = offset.get().clamp(0.0, (padded_extent - viewport).max(0.0));
+    // Before the first layout the viewport is a guess, good for how many items to build and not for where the end is: a short
+    // list that starts further down (a wheel at 9 o'clock) must not be pulled up by it. The viewport clamps with the real one.
+    let known = scroll_metrics::get(id).map(|m| m.viewport);
+    let viewport = known.unwrap_or(800.0);
+    let furthest = (padded_extent - known.unwrap_or(0.0)).max(0.0);
+    let o = offset.get().clamp(0.0, furthest);
     // Guard: a non-finite or non-positive stride (e.g. a negative item_extent
     // cancelling the separator) would divide-by-zero / overflow the window math.
     let unit = {
@@ -809,11 +813,10 @@ fn render_list(p: &Props) -> ListViewport {
         }
     }
 
-    let max = (padded_extent - viewport).max(0.0);
     ListViewport {
         axis: p.axis,
         reverse: p.reverse,
-        offset: o.clamp(0.0, max),
+        offset: o,
         content_extent: padded_extent,
         id,
         scrollbar: p.scrollbar,

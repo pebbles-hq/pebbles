@@ -8,6 +8,7 @@ mod flex_children;
 mod layout;
 mod layout_extra;
 mod link;
+mod overflow_bar;
 mod sizing;
 mod stack;
 
@@ -30,6 +31,7 @@ pub use link::{
     CompositedTransformFollower, CompositedTransformTarget, composited_transform_follower,
     composited_transform_target,
 };
+pub use overflow_bar::{OverflowBar, overflow_bar};
 pub use sizing::{
     FittedBox, FractionallySizedBox, IntrinsicHeight, IntrinsicWidth, LimitedBox, OverflowBox, fitted_box,
     fractionally_sized_box, intrinsic_height, intrinsic_width, limited_box, overflow_box,

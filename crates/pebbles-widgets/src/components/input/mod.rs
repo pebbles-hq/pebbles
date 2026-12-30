@@ -1,5 +1,6 @@
 //! Interactive input controls — buttons, toggles, sliders and text fields.
 
+mod autocomplete;
 mod button;
 mod button_group;
 mod button_style;
@@ -31,6 +32,7 @@ mod time_field;
 mod toggle_group;
 mod toggles;
 
+pub use autocomplete::{Autocomplete, autocomplete};
 pub use button::{Button, ButtonSize, ButtonVariant, IconButton, button, icon_button};
 pub use button_group::{ButtonGroup, button_group};
 pub use button_style::{ButtonStyle, OutlinedBorder};

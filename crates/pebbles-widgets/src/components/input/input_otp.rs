@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use pebbles_foundation::{Alignment, MainAxisSize};
-use pebbles_render::{Border, BorderRadius, BoxDecoration, Cursor};
+use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, Cursor, TextStyle};
 
 use crate::theme::{mix, theme};
 use crate::widgets::{Container, GestureDetector, Opacity, gap_w, row, text};
@@ -16,6 +16,15 @@ use pebbles_core::{KeyInput, animated, clipboard, component_props, create_signal
 
 type StrCb = Rc<dyn Fn(&str)>;
 
+/// How the cells look where they don't follow the theme.
+#[derive(Clone, Default)]
+struct Look {
+    size: Option<(f64, f64)>,
+    decoration: Option<BoxDecoration>,
+    active_side: Option<BorderSide>,
+    text: Option<TextStyle>,
+}
+
 /// A one-time-code input. Build with [`input_otp`].
 pub struct InputOtp {
     len: usize,
@@ -23,6 +32,7 @@ pub struct InputOtp {
     obscured: bool,
     disabled: bool,
     autofocus: bool,
+    look: Look,
     on_changed: Option<StrCb>,
     on_complete: Option<StrCb>,
 }
@@ -35,6 +45,7 @@ pub fn input_otp(len: usize) -> InputOtp {
         obscured: false,
         disabled: false,
         autofocus: false,
+        look: Look::default(),
         on_changed: None,
         on_complete: None,
     }
@@ -59,6 +70,26 @@ impl InputOtp {
         self.autofocus = true;
         self
     }
+    /// A cell's width and height (default 40 by 40).
+    pub fn cell_size(mut self, width: f64, height: f64) -> Self {
+        self.look.size = Some((width, height));
+        self
+    }
+    /// A cell's box: fill, line, corners, shadow. The cell being filled takes [`active_side`](Self::active_side).
+    pub fn cell_decoration(mut self, decoration: BoxDecoration) -> Self {
+        self.look.decoration = Some(decoration);
+        self
+    }
+    /// The line of the cell being filled (default: 2 px in the ring colour).
+    pub fn active_side(mut self, side: BorderSide) -> Self {
+        self.look.active_side = Some(side);
+        self
+    }
+    /// How the digits look; what it does not say stays the theme's.
+    pub fn text_style(mut self, value: TextStyle) -> Self {
+        self.look.text = Some(value);
+        self
+    }
     /// Called with the current code on every change.
     pub fn on_changed(mut self, f: impl Fn(&str) + 'static) -> Self {
         self.on_changed = Some(Rc::new(f));
@@ -77,6 +108,7 @@ struct Props {
     obscured: bool,
     disabled: bool,
     autofocus: bool,
+    look: Look,
     on_changed: Option<StrCb>,
     on_complete: Option<StrCb>,
 }
@@ -91,6 +123,7 @@ impl IntoWidget for InputOtp {
                 obscured: self.obscured,
                 disabled: self.disabled,
                 autofocus: self.autofocus,
+                look: self.look,
                 on_changed: self.on_changed,
                 on_complete: self.on_complete,
             },
@@ -165,6 +198,7 @@ fn render_otp(p: &Props) -> AnyWidget {
         }));
     }
 
+    let (cell_w, cell_h) = p.look.size.unwrap_or((CELL, CELL));
     let digits: Vec<char> = code.get().chars().collect();
     let active_i = active.get();
     let ring = animated(if focused { 1.0 } else { 0.0 }, 0.14);
@@ -176,7 +210,7 @@ fn render_otp(p: &Props) -> AnyWidget {
             cells.push(
                 Container::new()
                     .width(8.0)
-                    .height(CELL)
+                    .height(cell_h)
                     .alignment(Alignment::CENTER)
                     .child(text("·").size(18.0).color(c.muted_foreground))
                     .into_widget(),
@@ -191,18 +225,31 @@ fn render_otp(p: &Props) -> AnyWidget {
         let border_w = if is_active { 2.0 } else { 1.0 };
         let glyph: Option<AnyWidget> = digits.get(i).map(|ch| {
             let shown = if p.obscured { '•' } else { *ch };
-            text(shown.to_string()).size(18.0).weight(500.0).color(c.foreground).into_widget()
+            text(shown.to_string())
+                .size(18.0)
+                .weight(500.0)
+                .color(c.foreground)
+                .styled_as(&p.look.text)
+                .into_widget()
         });
+        let side = match p.look.active_side {
+            Some(side) if is_active => side,
+            _ => BorderSide::new(border_color, border_w),
+        };
+        let boxed = match &p.look.decoration {
+            // Its own line stays until the cell is the one being filled.
+            Some(own) if is_active => own.clone().border(Border::all(side)),
+            Some(own) => own.clone(),
+            None => BoxDecoration::new()
+                .color(c.background)
+                .border(Border::all(side))
+                .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Field))),
+        };
         let cell = Container::new()
-            .width(CELL)
-            .height(CELL)
+            .width(cell_w)
+            .height(cell_h)
             .alignment(Alignment::CENTER)
-            .decoration(
-                BoxDecoration::new()
-                    .color(c.background)
-                    .border(Border::new(border_color, border_w))
-                    .radius(BorderRadius::all(theme().corner(crate::design::look::Part::Field))),
-            )
+            .decoration(boxed)
             .child(glyph.unwrap_or_else(|| gap_w(0.0).into_widget()));
         cells.push(cell.into_widget());
     }

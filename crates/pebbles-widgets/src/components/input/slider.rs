@@ -12,12 +12,12 @@
 
 use std::rc::Rc;
 
-use pebbles_foundation::{Alignment, Axis, Color, Offset};
+use pebbles_foundation::{Alignment, Axis, Color, EdgeInsets, Offset};
 use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, Cursor};
 
 use crate::design::widget_state::{Prop, WidgetState, WidgetStateProperty, WidgetStates, said};
 use crate::theme::theme;
-use crate::widgets::{Container, GestureDetector, Opacity, Positioned, stack};
+use crate::widgets::{Container, GestureDetector, Opacity, Positioned, ignore_pointer, stack, text};
 use pebbles_core::focus::create_focus;
 use pebbles_core::keyboard::{KeyInput, Motion};
 use pebbles_core::widget::{AnyWidget, IntoWidget};
@@ -39,6 +39,16 @@ struct Look {
     thumb_side: Prop<BorderSide>,
 }
 
+/// What a slider writes beside its track: a mark per step, the value over the thumb, and who is told when the thumb is let go.
+#[derive(Clone, Default)]
+struct Marks {
+    ticks: bool,
+    active_tick: Prop<Color>,
+    inactive_tick: Prop<Color>,
+    value_label: Option<Rc<dyn Fn(f64) -> String>>,
+    on_change_end: Option<Rc<dyn Fn(Vec<f64>)>>,
+}
+
 /// A draggable value slider over a `min..=max` domain with one or more thumbs.
 pub struct Slider {
     length: f64,
@@ -52,6 +62,7 @@ pub struct Slider {
     /// The accessible name (read out by the screen reader).
     label: Option<String>,
     look: Look,
+    marks: Marks,
     on_changed: Option<Rc<dyn Fn(Vec<f64>)>>,
 }
 
@@ -70,6 +81,7 @@ pub fn slider(length: f64) -> Slider {
         autofocus: false,
         label: None,
         look: Look::default(),
+        marks: Marks::default(),
         on_changed: None,
     }
 }
@@ -108,6 +120,32 @@ impl Slider {
     /// The thumb's diameter (default 16; Material 20).
     pub fn thumb_size(mut self, diameter: f64) -> Self {
         self.look.thumb_size = Some(diameter);
+        self
+    }
+    /// A mark at every step (Flutter's `divisions`); none when they would lie closer than 4 px.
+    pub fn ticks(mut self, on: bool) -> Self {
+        self.marks.ticks = on;
+        self
+    }
+    /// The marks on the chosen part (Flutter `SliderThemeData.activeTickMarkColor`).
+    pub fn active_tick_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.marks.active_tick = Some(value.into());
+        self
+    }
+    /// The marks on the rest of the track.
+    pub fn inactive_tick_color(mut self, value: impl Into<WidgetStateProperty<Color>>) -> Self {
+        self.marks.inactive_tick = Some(value.into());
+        self
+    }
+    /// The value in a bubble over the thumb while it is hovered, focused or dragged (Flutter's value indicator), written by `f`:
+    /// `.value_label(|v| format!("{v:.0} %"))`.
+    pub fn value_label(mut self, f: impl Fn(f64) -> String + 'static) -> Self {
+        self.marks.value_label = Some(Rc::new(f));
+        self
+    }
+    /// Told the values when the thumb is let go or a key has moved it (Flutter `onChangeEnd`): the moment to save.
+    pub fn on_change_end(mut self, f: impl Fn(Vec<f64>) + 'static) -> Self {
+        self.marks.on_change_end = Some(Rc::new(f));
         self
     }
     /// Lower bound of the value domain (default `0`).
@@ -171,6 +209,7 @@ struct SliderProps {
     autofocus: bool,
     label: Option<String>,
     look: Look,
+    marks: Marks,
     on_changed: Option<Rc<dyn Fn(Vec<f64>)>>,
 }
 
@@ -192,6 +231,7 @@ impl IntoWidget for Slider {
                 autofocus: self.autofocus,
                 label: self.label,
                 look: self.look,
+                marks: self.marks,
                 on_changed: self.on_changed,
             },
         )
@@ -208,6 +248,7 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     let active = create_signal(0usize);
     let hovered = create_signal(false);
     let node = create_focus();
+    let pressed = create_signal(false);
 
     // Commit a new value to thumb `i`, snapped to `step` and clamped between its
     // neighbors, then report the whole list.
@@ -259,6 +300,7 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
     if !p.disabled {
         node.register(Rc::new(|| {}), None, p.autofocus);
         let apply_kb = apply.clone();
+        let ended = p.marks.on_change_end.clone();
         node.register_editor(Rc::new(move |k: KeyInput| {
             let i = active.peek();
             let cur = vals.peek()[i];
@@ -275,6 +317,9 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
             };
             if let Some(nv) = nv {
                 apply_kb(i, nv);
+                if let Some(f) = &ended {
+                    f(vals.peek());
+                }
             }
         }));
     }
@@ -319,8 +364,29 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
         Positioned::new(rounded(bar, fill_len, active_color)).left(cross_off(bar)).top(len * (1.0 - hi_f))
     };
 
-    // Thumbs.
     let mut kids: Vec<AnyWidget> = vec![track.into_widget(), fill.into_widget()];
+    // A mark per step, on the track.
+    let steps = if step > 0.0 { (domain / step).round() as usize } else { 0 };
+    let dot = (bar / 2.0).clamp(2.0, 4.0);
+    if p.marks.ticks && steps > 0 && (len - dot) / steps as f64 >= 4.0 {
+        let on = said(&p.marks.active_tick, now).unwrap_or(c.primary_foreground.with_alpha(0.6));
+        let off = said(&p.marks.inactive_tick, now).unwrap_or(c.muted_foreground.with_alpha(0.6));
+        for i in 0..=steps {
+            let f = (i as f64 * step / domain).min(1.0);
+            let mark = rounded(dot, dot, if f >= lo_f && f <= hi_f { on } else { off });
+            let along = (f * len - dot / 2.0).clamp(1.0, len - dot - 1.0);
+            let mark = Positioned::new(mark);
+            kids.push(
+                if horiz {
+                    mark.left(along).top(cross_off(dot))
+                } else {
+                    mark.left(cross_off(dot)).top(len - along - dot)
+                }
+                .into_widget(),
+            );
+        }
+    }
+    // Thumbs.
     for (i, &v) in values.iter().enumerate() {
         let f = frac(v);
         let ring = if focused && i == active_i {
@@ -364,6 +430,25 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
         kids.push(pos.into_widget());
     }
 
+    // The value over the thumb being used. It lies outside the slider's own box and takes no presses.
+    if let Some(write) =
+        p.marks.value_label.as_ref().filter(|_| !p.disabled && (is_hovered || focused || pressed.get()))
+    {
+        let v = values[active_i.min(values.len() - 1)];
+        let bubble = Container::new()
+            .padding(EdgeInsets::symmetric(8.0, 3.0))
+            .decoration(BoxDecoration::new().color(c.primary).radius(BorderRadius::all(6.0)))
+            .child(text(write(v)).size(12.0).weight(500.0).color(c.primary_foreground));
+        let (w, h, f) = (120.0, 24.0, frac(v));
+        let (across, spot) = if horiz {
+            (Alignment::BOTTOM_CENTER, (f * len - w / 2.0, -h - 4.0))
+        } else {
+            (Alignment::CENTER_LEFT, (hit + 6.0, len * (1.0 - f) - h / 2.0))
+        };
+        let place = Container::new().width(w).height(h).alignment(across).child(bubble);
+        kids.push(Positioned::new(ignore_pointer(place)).left(spot.0).top(spot.1).into_widget());
+    }
+
     let (body_w, body_h) = if horiz { (len, hit) } else { (hit, len) };
     let body = Container::new()
         .width(body_w)
@@ -377,15 +462,28 @@ fn render_slider(p: &SliderProps) -> AnyWidget {
         let a_press = move_to.clone();
         let a_start = move_to.clone();
         let a_move = move_to.clone();
+        let ended = p.marks.on_change_end.clone();
+        let end: Rc<dyn Fn()> = Rc::new(move || {
+            pressed.set(false);
+            if let Some(f) = &ended {
+                f(vals.peek());
+            }
+        });
+        let tap_end = end.clone();
         GestureDetector::new(body)
             .cursor(crate::design::theme::action_cursor())
             .on_hover_enter(move || hovered.set(true))
             .on_hover_exit(move || hovered.set(false))
             // Jump to the press point on pointer-down (Flutter/VS Code); the drag
             // then follows once the gesture layer's pan slop is crossed.
-            .on_pointer_down(action_event(move |e| a_press(e.position.x, e.position.y)))
+            .on_pointer_down(action_event(move |e| {
+                pressed.set(true);
+                a_press(e.position.x, e.position.y);
+            }))
             .on_pan_start(action_event(move |e| a_start(e.position.x, e.position.y)))
             .on_pan_update(action_event(move |e| a_move(e.position.x, e.position.y)))
+            .on_pan_end(move || end())
+            .on_tap(move || tap_end())
             // Sliders consume right-clicks by default.
             .on_secondary_tap(|| {})
             .into_widget()
