@@ -57,6 +57,10 @@ fn decode(bytes: &[u8]) -> Result<Image, String> {
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(format!("image exceeds the {} MB size limit", MAX_IMAGE_BYTES / (1024 * 1024)));
     }
+    #[cfg(feature = "svg")]
+    if let Some(i) = decode_svg(bytes) {
+        return i;
+    }
     let mut reader =
         image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
@@ -66,6 +70,21 @@ fn decode(bytes: &[u8]) -> Result<Image, String> {
     let rgba = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
     let (w, h) = rgba.dimensions();
     Ok(image_from_rgba8(w, h, rgba.into_raw()))
+}
+
+/// An SVG, drawn at least 1024 px wide or high so that it stays sharp when it is shown large; `None`: it is none.
+#[cfg(feature = "svg")]
+fn decode_svg(bytes: &[u8]) -> Option<Result<Image, String>> {
+    let head = &bytes[..bytes.len().min(512)];
+    if !(head.trim_ascii_start().starts_with(b"<") || head.starts_with(b"\xEF\xBB\xBF<")) {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let (w, h) = crate::design::svg::size_of(text)?;
+    let long = w.max(h).max(1.0);
+    let k = long.clamp(1024.0, 4096.0) / long;
+    let (w, h) = (((w * k).round() as u32).max(1), ((h * k).round() as u32).max(1));
+    Some(crate::design::svg::rasterize(text, w, h).map(|rgba| image_from_rgba8(w, h, rgba)))
 }
 
 /// Decode base64 (optionally a `data:...;base64,` URI) into an [`Image`].
@@ -163,6 +182,95 @@ fn load(url: String, state: Signal<ImageState>) {
     });
 }
 
+/// How many bytes of decoded pictures are kept (Flutter's `ImageCache` keeps 100 MB too).
+const KEPT_BYTES: usize = 100 * 1024 * 1024;
+
+thread_local! {
+    /// The files read by [`ImageView::asset`] and [`use_image`], the last used at the end.
+    static KEPT: std::cell::RefCell<Vec<(std::path::PathBuf, Image)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn kept(path: &std::path::Path) -> Option<Image> {
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        let i = k.iter().position(|(p, _)| p == path)?;
+        let hit = k.remove(i);
+        let image = hit.1.clone();
+        k.push(hit);
+        Some(image)
+    })
+}
+
+fn keep(path: &std::path::Path, image: &Image) {
+    let size = |i: &Image| i.image.width as usize * i.image.height as usize * 4;
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        k.retain(|(p, _)| p != path);
+        k.push((path.to_path_buf(), image.clone()));
+        let mut all: usize = k.iter().map(|(_, i)| size(i)).sum();
+        while all > KEPT_BYTES {
+            all -= size(&k.remove(0).1);
+        }
+    });
+}
+
+/// Forget a picture read from a file: it is read again the next time it is shown (Flutter `ImageProvider.evict`).
+pub fn evict_image(path: impl AsRef<std::path::Path>) {
+    KEPT.with(|k| k.borrow_mut().retain(|(p, _)| p != path.as_ref()));
+}
+
+fn asset(path: &std::path::Path) -> Result<Image, String> {
+    if let Some(i) = kept(path) {
+        return Ok(i);
+    }
+    let image = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| decode(&bytes))?;
+    keep(path, &image);
+    Ok(image)
+}
+
+/// Component hook: the picture at `src`, a web address or a file, for a [`DecorationImage`](pebbles_render::DecorationImage)
+/// or a canvas; `None` until it is there. It is read and decoded away from the UI thread.
+pub fn use_image(src: &str) -> Option<Image> {
+    let from = create_signal(String::new());
+    if from.peek() != src {
+        from.set(src.to_string());
+    }
+    let state = create_signal(None::<Image>);
+    let net = create_signal(String::new());
+    create_effect(move || {
+        let src = from.get();
+        if src.is_empty() || src.starts_with("http://") || src.starts_with("https://") {
+            net.set(src);
+            return;
+        }
+        net.set(String::new());
+        let path = std::path::PathBuf::from(src);
+        if let Some(i) = kept(&path) {
+            state.set(Some(i));
+            return;
+        }
+        state.set(None);
+        let file = path.clone();
+        spawn(
+            move || std::fs::read(&file).ok().and_then(|bytes| decode(&bytes).ok()),
+            move |image: Option<Image>| {
+                if let Some(i) = &image {
+                    keep(&path, i);
+                }
+                state.set(image);
+            },
+        );
+    });
+    let web = use_network(net);
+    if net.get().is_empty() {
+        return state.get();
+    }
+    match web.get() {
+        ImageState::Loaded(i) => Some(i),
+        _ => None,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ImageView
 // ---------------------------------------------------------------------------
@@ -199,10 +307,10 @@ fn make(source: Source) -> ImageView {
 }
 
 impl ImageView {
-    /// An image decoded from a file on disk.
+    /// An image decoded from a file on disk. It is read once and kept (see [`evict_image`]), so a widget that is
+    /// made again shows it at once.
     pub fn asset(path: impl AsRef<std::path::Path>) -> Self {
-        let result = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| decode(&bytes));
-        make(Source::Ready(result))
+        make(Source::Ready(asset(path.as_ref())))
     }
     /// An image fetched from a URL (loads on a background thread).
     ///
@@ -504,4 +612,34 @@ fn render_fade_in_image(p: &FadeProps) -> AnyWidget {
         layers.push(Opacity::new(opacity, fade_image_box(&img, p)).into_widget());
     }
     stack(layers).into_widget()
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_read_once_until_it_is_evicted() {
+        let dir = std::env::temp_dir().join(format!("pebbles-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.png");
+        let save = |w: u32| image::RgbaImage::new(w, 2).save(&file).unwrap();
+        save(3);
+        assert_eq!(asset(&file).unwrap().image.width, 3);
+        save(5);
+        assert_eq!(asset(&file).unwrap().image.width, 3, "the one that is kept");
+        evict_image(&file);
+        assert_eq!(asset(&file).unwrap().image.width, 5);
+        assert!(asset(&dir.join("none.png")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn an_svg_is_a_picture_too() {
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 10\"><rect width=\"20\" height=\"10\" fill=\"#f00\"/></svg>";
+        let i = decode(svg.as_bytes()).unwrap();
+        assert_eq!((i.image.width, i.image.height), (1024, 512));
+        assert!(decode(b"<html></html>").is_err());
+    }
 }

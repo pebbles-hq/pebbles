@@ -31,6 +31,8 @@ native-menus = ["pebbles-shell/native-menus"]
 global-hotkeys = ["pebbles-shell/global-hotkeys"]
 # Forward the widget catalog's optional integrations the same way.
 image-view = ["pebbles-widgets/image-view"]
+# SVG files in `ImageView` and `use_image`.
+svg = ["image-view", "pebbles-widgets/svg"]
 file-dialogs = ["pebbles-widgets/file-dialogs"]
 # Forward the runtime's optional tokio integration (`create_resource_future`,
 # `spawn_future`) — the README advertises it, so the umbrella must expose it.

@@ -1921,7 +1921,9 @@ mod tests {
             pebbles_foundation::Alignment::TOP_LEFT,
             gesture_detector(container().width(4.0).height(100.0))
                 .on_pan_start(action_event(move |e: PointerEvent| log(format!("start {}", e.global.x))))
-                .on_pan_update(action_event(move |e: PointerEvent| log(format!("update {}", e.global.x))))
+                .on_pan_update(action_event(move |e: PointerEvent| {
+                    log(format!("update {} by {}", e.global.x, e.delta.x))
+                }))
                 .on_pan_end(action(move || log("end".into()))),
         )
     }
@@ -1941,15 +1943,23 @@ mod tests {
             h.pointer_move(Offset::new(x, 50.0));
         }
         let log = PAN_LOG.with(|l| l.borrow().clone());
-        assert_eq!(log.last().map(String::as_str), Some("update 120"), "{log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("update 120 by 170"), "{log:?}");
         assert!(!log.contains(&"end".to_string()), "no end before the release: {log:?}");
         h.button_up(Offset::new(120.0, 50.0), PointerButton::Primary);
         let log = PAN_LOG.with(|l| l.borrow().clone());
         assert_eq!(
             log,
-            ["start 2", "update 40", "update 300", "update 700", "update -50", "update 120", "end"]
-                .map(String::from)
-                .to_vec()
+            [
+                "start 2",
+                "update 40 by 38",
+                "update 300 by 260",
+                "update 700 by 400",
+                "update -50 by -750",
+                "update 120 by 170",
+                "end"
+            ]
+            .map(String::from)
+            .to_vec()
         );
     }
 

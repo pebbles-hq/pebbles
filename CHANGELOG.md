@@ -18,6 +18,11 @@ All notable changes to Pebbles are documented here. The format follows
 
 ### Added
 - `DecorationImage::offset`: a picture behind a box stands some px in from where its alignment puts it.
+- `Lerp`: the value between two values, for numbers, colours, offsets, sizes, insets, corners, borders, shadows, gradients, transforms
+  and a whole `BoxDecoration` (as Flutter's `lerp`). `motion` uses it.
+- Feature `svg`: `ImageView::asset("a.svg")` and `decode_svg` draw an SVG file at the size it is shown.
+- `use_image(path)` gives a picture file to a component when it is there; `evict_image` forgets one. Files are read once and kept, up to
+  100 MB of pixels.
 
 ### Faster
 - The place of a component on screen (`use_bounds`, `layout_builder`, tooltips) is worked out once for all that ask, not from the
@@ -25,6 +30,7 @@ All notable changes to Pebbles are documented here. The format follows
 - The file explorer looks into its sets and its tree instead of copying them for every row and every folder it opens.
 
 ### Fixed
+- `on_pan_update` said that the pointer hadn't moved: `delta` was always zero.
 - A list that starts further down than its end minus 800 px was drawn at the wrong place until something redrew it.
 - A carousel's first frame drew its slides one pixel wide.
 

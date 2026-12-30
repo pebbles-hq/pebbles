@@ -121,6 +121,8 @@ pub struct Ui {
     /// `content_drag` because a controlled list has no internal drag state — the delta
     /// is routed to its offset signal each move.
     list_drag: Option<(RenderId, u64, f64)>,
+    /// The pan under way: its listener and where the pointer was last.
+    pan_at: Option<(u64, Offset)>,
     /// Test override for [`Ui::clock_now`] (drag/fling velocity estimation);
     /// `None` uses the wall clock.
     clock_override: Option<f64>,

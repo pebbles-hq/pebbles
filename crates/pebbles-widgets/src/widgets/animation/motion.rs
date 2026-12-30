@@ -15,11 +15,10 @@
 use std::f64::consts::TAU;
 
 use pebbles_foundation::{Alignment, Axis, EdgeInsets, Offset, Rect};
-use pebbles_render::{Border, BorderRadius, BorderSide, BoxDecoration, BoxShadow, CornerShape};
+use pebbles_render::{BorderRadius, BoxDecoration, Lerp};
 
 use std::rc::Rc;
 
-use crate::theme::mix;
 use crate::widgets::{
     Align, Container, DecoratedBox, GestureDetector, Opacity, Transform, clip_rrect, padding, positioned,
     stack,
@@ -349,8 +348,7 @@ impl IntoWidget for PositionedTransition {
 }
 
 /// Cross-fade a child's `BoxDecoration` from `from` to `to` by an externally-driven
-/// `t` signal (Flutter `DecoratedBoxTransition`). Color, radius, border and shadows
-/// interpolate; gradient/image/shape/blend snap at the midpoint.
+/// `t` signal (Flutter `DecoratedBoxTransition`), as [`Lerp`](pebbles_render::Lerp) says.
 #[derive(Clone)]
 pub struct DecoratedBoxTransition {
     from: BoxDecoration,
@@ -374,94 +372,9 @@ impl IntoWidget for DecoratedBoxTransition {
 }
 fn render_decorated_box_transition(b: &DecoratedBoxTransition) -> Element {
     let t = b.value.get().clamp(0.0, 1.0);
-    let dec = lerp_decoration(&b.from, &b.to, t);
+    let dec = BoxDecoration::lerp(&b.from, &b.to, t);
     let child = b.child.clone().unwrap_or_else(|| Container::new().into_widget());
     DecoratedBox::new(dec, child).into_widget()
-}
-
-fn lerp_f64(a: f64, b: f64, t: f64) -> f64 {
-    a + (b - a) * t
-}
-fn lerp_color(
-    a: pebbles_foundation::Color,
-    b: pebbles_foundation::Color,
-    t: f64,
-) -> pebbles_foundation::Color {
-    mix(a, b, t as f32)
-}
-fn lerp_radius(a: BorderRadius, b: BorderRadius, t: f64) -> BorderRadius {
-    BorderRadius {
-        top_left: lerp_f64(a.top_left, b.top_left, t),
-        top_right: lerp_f64(a.top_right, b.top_right, t),
-        bottom_right: lerp_f64(a.bottom_right, b.bottom_right, t),
-        bottom_left: lerp_f64(a.bottom_left, b.bottom_left, t),
-    }
-}
-fn lerp_shadow(a: &BoxShadow, b: &BoxShadow, t: f64) -> BoxShadow {
-    BoxShadow {
-        color: lerp_color(a.color, b.color, t),
-        offset: Offset::new(lerp_f64(a.offset.x, b.offset.x, t), lerp_f64(a.offset.y, b.offset.y, t)),
-        blur: lerp_f64(a.blur, b.blur, t),
-        spread: lerp_f64(a.spread, b.spread, t),
-        sigma: match (a.sigma, b.sigma) {
-            (Some(x), Some(y)) => Some(lerp_f64(x, y, t)),
-            (x, y) => {
-                if t < 0.5 {
-                    x
-                } else {
-                    y
-                }
-            }
-        },
-        // The new kind shows from the middle on.
-        inset: if t < 0.5 { a.inset } else { b.inset },
-    }
-}
-/// Interpolate the animatable parts of a decoration; snap the rest at the midpoint.
-fn lerp_decoration(a: &BoxDecoration, b: &BoxDecoration, t: f64) -> BoxDecoration {
-    let snap = if t < 0.5 { a } else { b };
-    BoxDecoration {
-        color: match (a.color, b.color) {
-            (Some(x), Some(y)) => Some(lerp_color(x, y, t)),
-            (x, y) => y.or(x),
-        },
-        radius: lerp_radius(a.radius, b.radius, t),
-        corner_shape: CornerShape::lerp(a.corner_shape, b.corner_shape, t),
-        border: match (a.border, b.border) {
-            (Some(x), Some(y)) => Some(Border {
-                top: BorderSide::lerp(x.top, y.top, t),
-                right: BorderSide::lerp(x.right, y.right, t),
-                bottom: BorderSide::lerp(x.bottom, y.bottom, t),
-                left: BorderSide::lerp(x.left, y.left, t),
-            }),
-            (x, y) => y.or(x),
-        },
-        shadows: if a.shadows.len() == b.shadows.len() {
-            a.shadows.iter().zip(&b.shadows).map(|(x, y)| lerp_shadow(x, y, t)).collect()
-        } else {
-            snap.shadows.clone()
-        },
-        // Non-scalar / rare fields: snap at the midpoint.
-        gradient: snap.gradient.clone(),
-        border_gradient: snap.border_gradient.clone(),
-        shape: snap.shape,
-        image: snap.image.clone(),
-        image_fit: snap.image_fit,
-        blend: snap.blend,
-        backgrounds: snap.backgrounds.clone(),
-        outline: match (a.outline, b.outline) {
-            (Some(x), Some(y)) => Some(BorderSide::lerp(x, y, t)),
-            // From and to nothing it fades.
-            (None, Some(y)) => Some(BorderSide { color: y.color.multiply_alpha(t as f32), ..y }),
-            (Some(x), None) => Some(BorderSide { color: x.color.multiply_alpha(1.0 - t as f32), ..x }),
-            (None, None) => None,
-        },
-        outline_offset: match (a.outline, b.outline) {
-            (Some(_), Some(_)) => lerp_f64(a.outline_offset, b.outline_offset, t),
-            (None, _) => b.outline_offset,
-            (_, None) => a.outline_offset,
-        },
-    }
 }
 
 // ===========================================================================
