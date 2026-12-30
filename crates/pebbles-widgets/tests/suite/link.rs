@@ -44,7 +44,17 @@ fn mounted(root: AnyWidget) -> (Ui, TextEnv) {
 
 fn follower_at(ui: &Ui) -> Rect {
     let tree = ui.render_tree();
-    let r = tree.absolute_rect(tree.find::<RenderLinkFollower>().expect("a follower"));
+    let id = tree.find::<RenderLinkFollower>().expect("a follower");
+    let r = tree.absolute_rect(id);
+    // Read together with others, a node is where it is by itself.
+    let mut frames = pebbles_render::Frames::default();
+    for n in [tree.find::<RenderLinkTarget>(), Some(id), Some(id)].into_iter().flatten() {
+        let (a, b) = (tree.absolute_rect(n), tree.absolute_rect_with(n, &mut frames));
+        assert!(
+            [a.x0 - b.x0, a.y0 - b.y0, a.x1 - b.x1, a.y1 - b.y1].iter().all(|d| d.abs() < 1e-6),
+            "{a:?} {b:?}"
+        );
+    }
     Rect::new(r.x0.round(), r.y0.round(), r.x1.round(), r.y1.round())
 }
 

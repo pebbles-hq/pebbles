@@ -205,8 +205,10 @@ impl FileExplorer {
         let mut cur = id;
         loop {
             self.ensure_loaded(cur);
-            let next = self.tree.peek().node(cur).and_then(|n| {
-                (n.children.len() == 1 && n.children[0].kind == FsKind::Folder).then(|| n.children[0].id)
+            let next = self.tree.peek_with(|t| {
+                t.node(cur).and_then(|n| {
+                    (n.children.len() == 1 && n.children[0].kind == FsKind::Folder).then(|| n.children[0].id)
+                })
             });
             match next {
                 Some(n) => {

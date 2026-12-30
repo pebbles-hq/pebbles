@@ -149,13 +149,13 @@ impl FileExplorer {
             "ArrowLeft",
             Box::new(move || {
                 let Some(id) = self.active() else { return false };
-                let is_open = self.tree.peek().node(id).is_some_and(|n| n.kind == FsKind::Folder)
-                    && self.expanded.peek().contains(&id);
+                let is_open = self.tree.peek_with(|t| t.node(id).is_some_and(|n| n.kind == FsKind::Folder))
+                    && self.expanded.peek_with(|s| s.contains(&id));
                 if is_open {
                     self.expanded.update(|e| {
                         e.remove(&id);
                     });
-                } else if let Some(parent) = self.tree.peek().parent_of(id) {
+                } else if let Some(parent) = self.tree.peek_with(|t| t.parent_of(id)) {
                     self.select_only(parent);
                 }
                 true
@@ -166,19 +166,19 @@ impl FileExplorer {
             "ArrowRight",
             Box::new(move || {
                 let Some(id) = self.active() else { return false };
-                let node = self.tree.peek().node(id).cloned();
+                let node = self.tree.peek_with(|t| t.node(id).cloned());
                 let Some(node) = node else { return false };
                 if node.kind != FsKind::Folder {
                     return true; // engaged but nothing to expand — consume, like VSCode
                 }
                 // A folder item: its rows aren't tree rows (nothing to step into).
                 if self.folder_item(id).is_some() {
-                    if !self.expanded.peek().contains(&id) {
+                    if !self.expanded.peek_with(|s| s.contains(&id)) {
                         self.toggle_folder(id);
                     }
                     return true;
                 }
-                if !self.expanded.peek().contains(&id) {
+                if !self.expanded.peek_with(|s| s.contains(&id)) {
                     self.toggle_folder(id);
                 } else if let Some(first) = node.children.first() {
                     self.select_only(first.id);

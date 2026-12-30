@@ -185,7 +185,8 @@ impl FileExplorer {
         if self.fs_root.get().is_none() {
             return;
         }
-        let needs = self.tree.peek().node(id).is_some_and(|n| n.kind == FsKind::Folder && !n.loaded);
+        let needs =
+            self.tree.peek_with(|t| t.node(id).is_some_and(|n| n.kind == FsKind::Folder && !n.loaded));
         if !needs {
             return;
         }
@@ -296,7 +297,7 @@ impl FileExplorer {
         let name = name.trim_matches('/');
         tree::validate_segments(name)?;
         if !name.contains('/') {
-            let parent = self.tree.peek().parent_of(id);
+            let parent = self.tree.peek_with(|t| t.parent_of(id));
             if let Some(other) = self.child_named(parent, name)
                 && other != id
             {
@@ -322,7 +323,7 @@ impl FileExplorer {
             self.ensure_loaded(p);
         }
         if let Some(id) = self.child_named(parent, name) {
-            let is_dir = self.tree.peek().node(id).is_some_and(|n| n.kind == FsKind::Folder);
+            let is_dir = self.tree.peek_with(|t| t.node(id).is_some_and(|n| n.kind == FsKind::Folder));
             if !is_dir {
                 return self.fail(ExplorerError::Invalid(format!("'{name}' is a file")));
             }
@@ -348,7 +349,8 @@ impl FileExplorer {
         for id in ids {
             if self.fs_root.get().is_some() {
                 if let Some(path) = self.path_of(*id) {
-                    let is_dir = self.tree.peek().node(*id).is_some_and(|n| n.kind == FsKind::Folder);
+                    let is_dir =
+                        self.tree.peek_with(|t| t.node(*id).is_some_and(|n| n.kind == FsKind::Folder));
                     let res =
                         if is_dir { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
                     if let Err(e) = res {
@@ -536,7 +538,7 @@ impl FileExplorer {
         let mut done = Vec::new();
         let mut err = None;
         for &id in plan {
-            let old_parent = self.tree.peek().parent_of(id);
+            let old_parent = self.tree.peek_with(|t| t.parent_of(id));
             let mut paths = None;
             if let Some(root) = &fs_root {
                 let (Some(from), Some(into)) = (
@@ -991,7 +993,7 @@ impl FileExplorer {
         let mut err = None;
         for &id in &ids {
             // Snapshot the subtree first, so pasting into itself is safe.
-            let Some(mut src) = self.tree.peek().node(id).cloned() else { continue };
+            let Some(mut src) = self.tree.peek_with(|t| t.node(id).cloned()) else { continue };
             if let Some(root) = self.fs_root.peek().clone() {
                 let (Some(from), Some(dir)) = (
                     self.path_of(id),
@@ -1068,7 +1070,7 @@ impl FileExplorer {
         let name = name.trim().trim_matches('/').to_string();
         self.require(if kind == FsKind::Folder { Capability::CreateFolder } else { Capability::CreateFile })?;
         if let Some(p) = parent
-            && self.tree.peek().node(p).is_none_or(|n| n.kind != FsKind::Folder)
+            && self.tree.peek_with(|t| t.node(p).is_none_or(|n| n.kind != FsKind::Folder))
         {
             return self.fail(ExplorerError::Invalid("The parent is not a folder".into()));
         }

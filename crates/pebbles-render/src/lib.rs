@@ -74,7 +74,7 @@ pub use objects::{
     tabler,
 };
 pub use text::{SystemFonts, TextCensus, TextEnv, TextLayout, measure_text, monospace_cell};
-pub use tree::{IntrinsicCx, LayoutCx, PaintCx, RenderId, RenderNode, RenderTree};
+pub use tree::{Frames, IntrinsicCx, LayoutCx, PaintCx, RenderId, RenderNode, RenderTree};
 
 /// Re-export the active backend's retained scene type the paint layer targets.
 pub use crate::paint::Scene;

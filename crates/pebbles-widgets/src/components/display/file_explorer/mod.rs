@@ -500,18 +500,24 @@ impl FileExplorer {
     /// have none).
     pub fn path_of(&self, id: u64) -> Option<PathBuf> {
         let root = self.fs_root.get()?;
-        // Walk up through the parents, collecting names (borrowing the tree, no clone).
-        let mut names = self.tree.peek_with(|t| {
-            let mut names = vec![t.node(id)?.name.clone()];
-            let mut cur = t.parent_of(id);
-            while let Some(p) = cur {
-                names.push(t.node(p)?.name.clone());
-                cur = t.parent_of(p);
-            }
-            Some(names)
-        })?;
-        names.reverse();
-        Some(names.iter().fold(root, |acc, n| acc.join(n)))
+        // One walk down the tree (borrowed, no clone), putting the path together on the way back up.
+        fn walk<'a>(nodes: &'a [FsNode], id: u64, names: &mut Vec<&'a str>) -> bool {
+            nodes.iter().any(|n| {
+                let here = n.id == id || walk(&n.children, id, names);
+                if here {
+                    names.push(&n.name);
+                }
+                here
+            })
+        }
+        self.tree.peek_with(|t| {
+            let mut names = Vec::new();
+            walk(&t.root, id, &mut names).then(|| {
+                let mut path = root;
+                path.extend(names.iter().rev());
+                path
+            })
+        })
     }
 
     /// Expand/collapse a folder (loading its children from disk first, in
@@ -529,7 +535,7 @@ impl FileExplorer {
                 let t = self.tree.peek();
                 t.node(head).map(|n| self.compact_chain(n).iter().map(|c| c.id).collect()).unwrap_or_default()
             };
-            let open = chain.iter().all(|c| self.expanded.peek().contains(c));
+            let open = chain.iter().all(|c| self.expanded.peek_with(|s| s.contains(c)));
             self.expanded.update(|ex| {
                 for c in &chain {
                     if open {
@@ -636,7 +642,7 @@ impl FileExplorer {
         let anchor_id = self
             .active
             .peek()
-            .filter(|a| self.selected.peek().contains(a))
+            .filter(|a| self.selected.peek_with(|s| s.contains(a)))
             .or_else(|| self.selected.peek().last().copied());
         let anchor = anchor_id.and_then(|a| visible.iter().position(|&v| v == a));
         let end = visible.iter().position(|&v| v == id);
@@ -653,14 +659,9 @@ impl FileExplorer {
     /// Where new nodes land: the active folder, else the active file's parent,
     /// else the root.
     fn insertion_parent(&self) -> Option<u64> {
-        match self.active() {
-            Some(id) => match self.tree.peek().node(id) {
-                Some(_) if self.is_container(id) => Some(id),
-                Some(_) => self.tree.peek().parent_of(id),
-                None => None,
-            },
-            None => None,
-        }
+        let id = self.active()?;
+        self.tree.peek_with(|t| t.node(id).map(|_| ()))?;
+        if self.is_container(id) { Some(id) } else { self.tree.peek_with(|t| t.parent_of(id)) }
     }
 
     /// Expand every ancestor of `id` so it is visible — the "Reveal in
@@ -729,13 +730,13 @@ impl FileExplorer {
     }
 
     pub fn reveal(&self, id: u64) {
-        let mut cur = self.tree.peek().parent_of(id);
+        let mut cur = self.tree.peek_with(|t| t.parent_of(id));
         while let Some(p) = cur {
             self.expanded.update(|e| {
                 e.insert(p);
             });
             self.probe_items(Some(p));
-            cur = self.tree.peek().parent_of(p);
+            cur = self.tree.peek_with(|t| t.parent_of(p));
         }
     }
 
@@ -792,7 +793,7 @@ impl FileExplorer {
         // Prefill the editor with the CURRENT name (the standard rename UX —
         // the field selects the stem so typing replaces it, and arrow keys let
         // you edit in place instead of retyping the whole name).
-        let current = self.tree.peek().node(id).map(|n| n.name.clone()).unwrap_or_default();
+        let current = self.tree.peek_with(|t| t.node(id).map(|n| n.name.clone())).unwrap_or_default();
         // A folder item renames by its label (the hidden rest of its name is kept).
         let current =
             self.folder_item(id).filter(|it| current.starts_with(&it.label)).map_or(current, |it| it.label);
@@ -863,7 +864,7 @@ impl FileExplorer {
             return Ok(());
         }
         // A folder item: `Hello` renames `Greeting.gravel` to `Hello.gravel`.
-        let name = self.tree.peek().node(id).map(|n| n.name.clone()).unwrap_or_default();
+        let name = self.tree.peek_with(|t| t.node(id).map(|n| n.name.clone())).unwrap_or_default();
         if let Some(it) = self.folder_item(id)
             && let Some(rest) = name.strip_prefix(it.label.as_str())
             && !text.ends_with(rest)
@@ -994,8 +995,8 @@ impl FileExplorer {
     /// folder, else the root.
     fn os_drop_target(&self) -> Option<u64> {
         let h = self.row_hover.peek()?;
-        self.tree.peek().node(h)?;
-        if self.is_container(h) { Some(h) } else { self.tree.peek().parent_of(h) }
+        self.tree.peek_with(|t| t.node(h).map(|_| ()))?;
+        if self.is_container(h) { Some(h) } else { self.tree.peek_with(|t| t.parent_of(h)) }
     }
 
     /// The rows live in their own component so a fold, selection-structure or filter

@@ -83,19 +83,15 @@ fn render_row(p: &RowProps) -> AnyWidget {
     let is_folder = node.kind == FsKind::Folder && item.is_none();
     let ids: Vec<u64> = chain.iter().map(|c| c.id).collect();
     // Hooks run unconditionally (a row element may be reused for a file or a folder).
-    let open = create_memo(move || {
-        filtering || {
-            let exp = explorer.expanded.get();
-            ids.iter().all(|i| exp.contains(i))
-        }
-    })
-    .get();
+    let open =
+        create_memo(move || filtering || explorer.expanded.with(|exp| ids.iter().all(|i| exp.contains(i))))
+            .get();
     let expanded = is_folder && open;
-    let selected = create_memo(move || explorer.selected.get().contains(&id)).get();
+    let selected = create_memo(move || explorer.selected.with(|s| s.contains(&id))).get();
     // The FOCUS row gets the ring — driven by the focus signal (Mod+↑/↓ walks
     // it without selecting), falling back to the selection's active end.
     let active = create_memo(move || {
-        explorer.active.get().or_else(|| explorer.selected.get().last().copied()) == Some(id)
+        explorer.active.get().or_else(|| explorer.selected.with(|s| s.last().copied())) == Some(id)
     })
     .get();
     let renaming = create_memo(move || explorer.renaming.get() == Some(id)).get();
@@ -104,15 +100,15 @@ fn render_row(p: &RowProps) -> AnyWidget {
     let drop_target =
         create_memo(move || explorer.dragging.get() && explorer.drop_target.get() == Some(id)).get();
     // A cut-pending row renders dimmed (like VSCode) until pasted or cancelled.
-    let cut_pending = create_memo(
-        move || matches!(explorer.clipboard.get(), Some((ref ids, ClipMode::Cut)) if ids.contains(&id)),
-    )
+    let cut_pending = create_memo(move || {
+        explorer.clipboard.with(|c| matches!(c, Some((ids, ClipMode::Cut)) if ids.contains(&id)))
+    })
     .get();
     // The selection reads "inactive" while another input (an editor, a field)
     // holds the keyboard — VS Code's list.inactiveSelection. Only selected rows care.
     // (One memo of both: an unselected row never re-renders when the focus moves.)
     let inactive = create_memo(move || {
-        explorer.selected.get().contains(&id) && pebbles_core::focus::focus_signal().get().is_some()
+        explorer.selected.with(|s| s.contains(&id)) && pebbles_core::focus::focus_signal().get().is_some()
     })
     .get();
     let hovered = create_signal(false);
@@ -276,7 +272,7 @@ fn render_row(p: &RowProps) -> AnyWidget {
                     if explorer.dragging.peek() && is_folder && explorer.drop_ok(Some(id)) {
                         explorer.drop_target.set(Some(id));
                         explorer.root_drop.set(false);
-                        if !explorer.expanded.get().contains(&id) {
+                        if !explorer.expanded.with(|s| s.contains(&id)) {
                             let ex = explorer;
                             pebbles_core::animation::set_timeout(explorer.hover_key, 0.6, move || {
                                 // try_peek: the explorer may unmount while the
@@ -382,7 +378,7 @@ fn render_row(p: &RowProps) -> AnyWidget {
                 }
                 // Dragging an unselected node selects it; a selected node
                 // drags the whole selection with it.
-                if !explorer.selected.peek().contains(&id) {
+                if !explorer.selected.peek_with(|s| s.contains(&id)) {
                     explorer.select_only(id);
                 }
                 explorer.dragging.set(true);
@@ -464,7 +460,7 @@ fn render_row(p: &RowProps) -> AnyWidget {
         // clicking an unselected node selects just it (keeps the selection
         // otherwise) — the standard behavior.
         let sync: Rc<dyn Fn()> = Rc::new(move || {
-            if !explorer.selected.get().contains(&id) {
+            if !explorer.selected.with(|s| s.contains(&id)) {
                 explorer.select_only(id);
             }
         });

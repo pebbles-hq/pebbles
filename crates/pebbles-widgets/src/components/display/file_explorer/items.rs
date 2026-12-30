@@ -79,21 +79,19 @@ impl FileExplorer {
             return;
         }
         let kids: Vec<u64> = {
-            let t = self.tree.peek();
-            match folder {
-                Some(f) => t
-                    .node(f)
-                    .map(|n| n.children.iter().filter(|c| c.kind == FsKind::Folder).map(|c| c.id).collect()),
-                None => Some(t.root.iter().filter(|c| c.kind == FsKind::Folder).map(|c| c.id).collect()),
-            }
-            .unwrap_or_default()
+            let folders =
+                |v: &[FsNode]| v.iter().filter(|c| c.kind == FsKind::Folder).map(|c| c.id).collect();
+            self.tree.peek_with(|t| match folder {
+                Some(f) => t.node(f).map(|n| folders(&n.children)).unwrap_or_default(),
+                None => folders(&t.root),
+            })
         };
         let hook = self.file_rows_cfg.peek().on_expand.clone();
         for id in kids {
             let Some(it) = self.folder_item(id) else { continue };
             if !self.is_expandable_file(&it.open)
-                || self.probed.peek().contains(&it.open)
-                || self.file_rows.peek().contains_key(&it.open)
+                || self.probed.peek_with(|s| s.contains(&it.open))
+                || self.file_rows.peek_with(|s| s.contains_key(&it.open))
             {
                 continue;
             }
@@ -151,7 +149,7 @@ impl FileExplorer {
         if !self.is_expandable_file(&it.open) {
             return;
         }
-        let open = self.expanded.peek().contains(&id);
+        let open = self.expanded.peek_with(|s| s.contains(&id));
         self.expanded.update(|e| {
             if !e.remove(&id) {
                 e.insert(id);

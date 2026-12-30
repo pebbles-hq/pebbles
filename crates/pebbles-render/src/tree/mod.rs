@@ -599,7 +599,31 @@ impl RenderTree {
     /// `FittedBox` scale, a `Transform`…) — the same mapping [`hit_test`](Self::hit_test)
     /// inverts, so a rect published from here agrees with where the pointer lands.
     pub fn absolute_rect(&self, id: RenderId) -> Rect {
-        let frame = self.frame_of(id);
+        self.rect_in(id, self.frame_of(id))
+    }
+
+    /// [`absolute_rect`](Self::absolute_rect) for many nodes of one laid-out tree: what they share of the way up is
+    /// walked once. `frames` is only good until the next layout.
+    pub fn absolute_rect_with(&self, id: RenderId, frames: &mut Frames) -> Rect {
+        let mut cur = Some(id);
+        let mut above = Affine::IDENTITY;
+        frames.way.clear();
+        while let Some(c) = cur {
+            if let Some(f) = frames.known.get(&c) {
+                above = *f;
+                break;
+            }
+            frames.way.push(c);
+            cur = self.nodes[c].parent;
+        }
+        while let Some(c) = frames.way.pop() {
+            above *= local_frame(&self.nodes[c]);
+            frames.known.insert(c, above);
+        }
+        self.rect_in(id, above)
+    }
+
+    fn rect_in(&self, id: RenderId, frame: Affine) -> Rect {
         let size = self.nodes[id].size;
         let corners = [(0.0, 0.0), (size.width, 0.0), (0.0, size.height), (size.width, size.height)]
             .map(|(x, y)| frame * kurbo::Point::new(x, y));
@@ -615,20 +639,12 @@ impl RenderTree {
 
     /// A node's local space in the window's, every transform on the way applied.
     fn frame_of(&self, id: RenderId) -> Affine {
-        let mut chain = Vec::new();
+        let mut frame = Affine::IDENTITY;
         let mut cur = Some(id);
         while let Some(c) = cur {
-            chain.push(c);
-            cur = self.nodes[c].parent;
-        }
-        let mut frame = Affine::IDENTITY;
-        for &c in chain.iter().rev() {
             let node = &self.nodes[c];
-            let mut local = Affine::translate((node.offset.x, node.offset.y));
-            if let Some(t) = node_transform(node) {
-                local *= t;
-            }
-            frame *= local;
+            frame = local_frame(node) * frame;
+            cur = node.parent;
         }
         frame
     }
@@ -1011,6 +1027,19 @@ fn overlaps(a: Rect, b: Rect) -> bool {
 fn is_translation(t: Affine) -> bool {
     let c = t.as_coeffs();
     c[0] == 1.0 && c[1] == 0.0 && c[2] == 0.0 && c[3] == 1.0
+}
+
+/// A node's place in its parent's space, its transform applied.
+fn local_frame(node: &RenderNode) -> Affine {
+    let at = Affine::translate((node.offset.x, node.offset.y));
+    node_transform(node).map_or(at, |t| at * t)
+}
+
+/// What is known of a tree's window-space frames, for [`RenderTree::absolute_rect_with`].
+#[derive(Default)]
+pub struct Frames {
+    known: std::collections::HashMap<RenderId, Affine>,
+    way: Vec<RenderId>,
 }
 
 /// The affine to apply to a node's subtree in its own local space: the parent-set
