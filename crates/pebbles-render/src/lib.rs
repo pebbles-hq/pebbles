@@ -22,6 +22,7 @@ pub mod decoration;
 pub mod direction;
 pub mod fonts;
 pub mod inspect;
+mod lerp;
 pub mod object;
 pub mod objects;
 pub mod paint;
@@ -53,6 +54,7 @@ pub use fonts::{
     BUILTIN_FAMILIES, DEFAULT_FAMILY, available_families, builtin_families, builtin_fonts, font_family_names,
     has_family, is_builtin, register_runtime_font, register_user_font,
 };
+pub use lerp::Lerp;
 pub use object::{HitBehavior, RenderObject, SemanticsFlag};
 pub use objects::{
     Canvas, Cursor, FlexParentData, FontFeature, FontStyle, FontVariation, FontWeight, IconData, IconKind,

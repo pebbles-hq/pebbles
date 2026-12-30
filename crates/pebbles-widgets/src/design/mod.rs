@@ -11,6 +11,8 @@ pub mod fonts;
 pub(crate) mod look;
 pub mod modifiers;
 pub mod style;
+#[cfg(feature = "svg")]
+pub mod svg;
 pub mod text_direction;
 pub mod theme;
 pub mod widget_state;

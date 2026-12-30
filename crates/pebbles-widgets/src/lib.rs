@@ -66,7 +66,7 @@ pub use window::{
 // root to avoid colliding with `overlay::set_window_size` (popover sizing); reach it as
 // `window::set_window_size`.
 #[cfg(feature = "image-view")]
-pub use image_view::ImageView;
+pub use image_view::{ImageView, evict_image, use_image};
 pub use modifiers::ModifierExt;
 pub use native_menu::{MenuBar, NativeEntry, NativeMenu, menu, menu_bar};
 pub use overlay::{OverlayHost, hide_overlay, hide_passive, show_overlay, show_passive, show_passive_flip};

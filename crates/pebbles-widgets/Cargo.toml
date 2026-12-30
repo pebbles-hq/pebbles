@@ -26,6 +26,8 @@ image-view = [
     "dep:js-sys",
     "dep:web-sys",
 ]
+# SVG files in `ImageView` and `use_image`, drawn by a small rasteriser of its own.
+svg = ["dep:tiny-skia", "dep:kurbo", "dep:roxmltree"]
 # `pick_folder` — the native OS folder picker (pulls in rfd + an async runtime on Linux).
 file-dialogs = ["dep:rfd"]
 # NOTE: the Markdown reader/editor now lives in its OWN package,
@@ -36,6 +38,9 @@ file-dialogs = ["dep:rfd"]
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 base64 = { version = "0.22", optional = true }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"], optional = true }
+kurbo = { version = "0.13", optional = true }
+roxmltree = { version = "0.20", optional = true }
 pebbles-core.workspace = true
 pebbles-foundation.workspace = true
 pebbles-render.workspace = true

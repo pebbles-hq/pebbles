@@ -64,9 +64,9 @@ pub mod prelude {
         Affine, Background, BackgroundPaint, BezPath, BlendMode, Border, BorderRadius, BorderSide,
         BorderStyle, BoxConstraints, BoxDecoration, BoxShadow, BoxShape, CornerShape, Cursor,
         DecorationImage, FontFeature, FontStyle, FontVariation, FontWeight, Gradient, IconData, IconKind,
-        IconPrim, Image, ImageFit, ImageRepeat, PointerButton, PointerEvent, RefreshState, ScrollPhysics,
-        StackFit, TextDecoration, TextDecorationStyle, TextShadow, TextStroke, TextStyle, TileMode,
-        image_from_rgba8, set_icon_override, tabler,
+        IconPrim, Image, ImageFit, ImageRepeat, Lerp, PointerButton, PointerEvent, RefreshState,
+        ScrollPhysics, StackFit, TextDecoration, TextDecorationStyle, TextShadow, TextStroke, TextStyle,
+        TileMode, image_from_rgba8, set_icon_override, tabler,
     };
 
     // runtime (pebbles-core): reactivity (SolidJS-style) + function components + focus
@@ -116,7 +116,7 @@ pub mod prelude {
         styled, styles, text_direction, theme, theme_mode, theme_override, toggle_theme,
     };
     #[cfg(feature = "image-view")]
-    pub use pebbles_widgets::{ImageView, image_from_bytes, image_from_path};
+    pub use pebbles_widgets::{ImageView, evict_image, image_from_bytes, image_from_path, use_image};
 
     // accessibility semantics (screen-reader roles/labels/state)
     pub use pebbles_widgets::{

@@ -327,14 +327,19 @@ impl Ui {
 
     /// A drag began on the target (primary press).
     pub fn dispatch_pan_start(&mut self, source: u64, point: Offset) -> bool {
+        self.pan_at = Some((source, point));
         self.fire_source(source, point, PointerButton::Primary, |l| &l.on_pan_start)
     }
     /// The pointer moved during an active drag.
     pub fn dispatch_pan_update(&mut self, source: u64, point: Offset) -> bool {
-        self.fire_source(source, point, PointerButton::Primary, |l| &l.on_pan_update)
+        // How far since the last time (Flutter's `DragUpdateDetails.delta`).
+        let from = self.pan_at.filter(|(s, _)| *s == source).map_or(point, |(_, at)| at);
+        self.pan_at = Some((source, point));
+        self.fire_source_delta(source, point, point - from, |l| &l.on_pan_update)
     }
     /// The drag ended (primary released).
     pub fn dispatch_pan_end(&mut self, source: u64, point: Offset) -> bool {
+        self.pan_at = None;
         self.fire_source(source, point, PointerButton::Primary, |l| &l.on_pan_end)
     }
 
