@@ -74,3 +74,29 @@ fn the_stack_keeps_clear_of_the_overlay_bottom_inset() {
     let s = h.size_of(id);
     assert!(o.y + s.height <= 600.0 - 24.0 - 16.0 + 0.5, "above the inset: y={} h={}", o.y, s.height);
 }
+
+/// A path is one long word: it breaks inside the card instead of pushing the action off it.
+#[test]
+fn a_long_word_breaks_inside_the_card() {
+    let mut h = Harness::new().window(800.0, 600.0);
+    h.mount(|| OverlayHost::wrap(text("app")).into_widget());
+    h.draw();
+    let path = format!("Kept in /{}", "backup1798594750".repeat(8));
+    toast(path.clone()).description(path.clone()).action("Open", || {}).duration(0.0).show();
+    h.frames(30);
+    let action = *h.find_all_text("Open").first().expect("the action renders");
+    let (o, s) = (h.ui.render_tree().absolute_offset(action), h.size_of(action));
+    assert!(o.x + s.width <= 800.0 - 16.0, "action inside the window: x={} w={}", o.x, s.width);
+    let words = h.find_all_text(&path);
+    assert!(words.len() >= 2, "the title and the description");
+    for id in words {
+        let (at, size) = (h.ui.render_tree().absolute_offset(id), h.size_of(id));
+        assert!(
+            at.x + size.width <= o.x,
+            "ends before the action: x={} w={}; action x={}",
+            at.x,
+            size.width,
+            o.x
+        );
+    }
+}

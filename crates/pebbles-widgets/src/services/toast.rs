@@ -245,16 +245,17 @@ fn toast_card_inner(e: &ToastEntry) -> AnyWidget {
         textcol.push(text(d.clone()).size(12.5).color(dim).into_widget());
     }
     // The text takes the width left after the icon and the buttons and wraps there, so a
-    // long description (a CLI error) can't push the action and close button off the card
+    // long description (a CLI error) or one long word (a path) can't push the action and close button off the card
     // or the window (CSS `flex: 1; min-width: 0`).
     left.push(
         expanded(
             column(textcol).cross_axis_alignment(CrossAxisAlignment::Start).main_axis_size(MainAxisSize::Min),
         )
+        .min_zero()
         .into_widget(),
     );
 
-    let mut r: Vec<AnyWidget> = vec![expanded(row(left)).into_widget()];
+    let mut r: Vec<AnyWidget> = vec![expanded(row(left)).min_zero().into_widget()];
     if let Some((label, f)) = &e.action {
         let id = e.id;
         let f = f.clone();
