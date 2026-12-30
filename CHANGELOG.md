@@ -95,6 +95,9 @@ All notable changes to Pebbles are documented here. The format follows
 - Example: `windows`. Checked by hand on X11, in Chrome (WebGPU and WebGL2) and in Safari's engine (WebKitGTK); not yet: Windows, macOS,
   Wayland, Firefox.
 
+### Fixed: toast
+- One long word (a file's path) breaks inside the card. It pushed the action and the close button out of the window.
+
 ### Fixed: windows
 - `Channel::on` hears every message. Two sent within one frame were heard as one.
 - Each window keeps its own keyboard focus. `autofocus` works in a window opened from another one, keys no longer go to the widget
