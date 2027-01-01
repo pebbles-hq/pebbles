@@ -119,7 +119,7 @@ impl FileExplorer {
         kinds
             .into_iter()
             .filter_map(|(i, k)| match k {
-                FsKind::File => self.path_of(i),
+                FsKind::File => self.folder_item(i).map(|it| it.open).or_else(|| self.path_of(i)),
                 FsKind::Folder => self.folder_item(i).map(|it| it.open),
             })
             .filter(|p| self.is_expandable_file(p))

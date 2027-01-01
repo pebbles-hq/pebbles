@@ -72,12 +72,9 @@ impl FileExplorer {
             item_fn: Option<items::ItemFn>,
         }
         impl Cx<'_> {
-            /// The folder item a folder is, if any. Paths are carried down the walk: asking the
+            /// The folder item a folder or file is, if any. Paths are carried down the walk: asking the
             /// explorer by id would search the whole tree per row.
-            fn item(&self, n: &FsNode, path: Option<&Path>) -> Option<FolderItem> {
-                if n.kind != FsKind::Folder {
-                    return None;
-                }
+            fn item(&self, path: Option<&Path>) -> Option<FolderItem> {
                 (self.item_fn.as_ref()?)(path?)
             }
         }
@@ -96,7 +93,7 @@ impl FileExplorer {
                 }
                 // Compact folders: the chain is ONE row (its last folder).
                 let mut last_path = dir.map(|d| d.join(&n.name));
-                let item = cx.item(n, last_path.as_deref());
+                let item = cx.item(last_path.as_deref());
                 let mut chain = vec![n];
                 if cx.compact && !filtering && n.kind == FsKind::Folder && item.is_none() {
                     loop {
@@ -108,7 +105,7 @@ impl FileExplorer {
                         let next = &last.children[0];
                         let next_path = last_path.as_ref().map(|p| p.join(&next.name));
                         // A folder item ends a chain (it stays its own row).
-                        if cx.item(next, next_path.as_deref()).is_some() {
+                        if cx.item(next_path.as_deref()).is_some() {
                             break;
                         }
                         chain.push(next);
