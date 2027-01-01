@@ -75,7 +75,7 @@ fn render_row(p: &RowProps) -> AnyWidget {
     let node = chain.last().expect("non-empty");
     let id = node.id;
     // A folder item shows as one file-like row (see `items`).
-    let item = if node.kind == FsKind::Folder && chain.len() == 1 { explorer.folder_item(id) } else { None };
+    let item = if chain.len() == 1 { explorer.folder_item(id) } else { None };
     let chain_label = match &item {
         Some(it) => it.label.clone(),
         None => chain.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join("/"),

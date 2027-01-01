@@ -168,15 +168,15 @@ impl FileExplorer {
                 let Some(id) = self.active() else { return false };
                 let node = self.tree.peek_with(|t| t.node(id).cloned());
                 let Some(node) = node else { return false };
-                if node.kind != FsKind::Folder {
-                    return true; // engaged but nothing to expand — consume, like VSCode
-                }
                 // A folder item: its rows aren't tree rows (nothing to step into).
                 if self.folder_item(id).is_some() {
                     if !self.expanded.peek_with(|s| s.contains(&id)) {
                         self.toggle_folder(id);
                     }
                     return true;
+                }
+                if node.kind != FsKind::Folder {
+                    return true; // engaged but nothing to expand — consume, like VSCode
                 }
                 if !self.expanded.peek_with(|s| s.contains(&id)) {
                     self.toggle_folder(id);

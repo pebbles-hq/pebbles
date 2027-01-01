@@ -1,5 +1,7 @@
 //! Folder items: a folder the app presents as ONE row (a low-code item stored as
-//! `Greeting.gravel/` holding `Greeting.gravel` and friends, a bundle, a package…).
+//! `Greeting.gravel/` holding `Greeting.gravel` and friends, a bundle, a package…). A file can be
+//! one too: a bundle the app keeps in a single file, whose label, icon, opened path and rows are
+//! the app's in the same way.
 //!
 //! The row shows the app's label and icon, never its folder contents; a click opens the
 //! item's main file; it expands only when that file is an expandable file (see
@@ -36,18 +38,15 @@ impl FolderItem {
 pub(super) type ItemFn = Rc<dyn Fn(&Path) -> Option<FolderItem>>;
 
 impl FileExplorer {
-    /// Present some folders as single rows: `f(folder path)` returns how, or `None` for a
-    /// normal folder. It runs while rendering, so keep it cheap and IO-free (a name check).
+    /// Present some folders and files as single rows of the app's: `f(path)` returns how, or `None`
+    /// for a normal folder or file. It runs while rendering, so keep it cheap and IO-free (a name check).
     pub fn set_folder_items(&self, f: impl Fn(&Path) -> Option<FolderItem> + 'static) {
         self.item_fn.set(Some(Rc::new(f)));
     }
 
-    /// The folder item `id` is, if any (filesystem mode, a folder, the hook says so).
+    /// The folder item `id` is, if any (filesystem mode, a folder or a file, the hook says so).
     pub fn folder_item(&self, id: u64) -> Option<FolderItem> {
         let f = self.item_fn.get()?;
-        if self.tree.peek_with(|t| t.node(id).map(|n| n.kind))? != FsKind::Folder {
-            return None;
-        }
         f(&self.path_of(id)?)
     }
 
@@ -79,11 +78,10 @@ impl FileExplorer {
             return;
         }
         let kids: Vec<u64> = {
-            let folders =
-                |v: &[FsNode]| v.iter().filter(|c| c.kind == FsKind::Folder).map(|c| c.id).collect();
+            let ids = |v: &[FsNode]| v.iter().map(|c| c.id).collect();
             self.tree.peek_with(|t| match folder {
-                Some(f) => t.node(f).map(|n| folders(&n.children)).unwrap_or_default(),
-                None => folders(&t.root),
+                Some(f) => t.node(f).map(|n| ids(&n.children)).unwrap_or_default(),
+                None => ids(&t.root),
             })
         };
         let hook = self.file_rows_cfg.peek().on_expand.clone();

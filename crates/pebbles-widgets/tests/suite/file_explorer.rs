@@ -2394,6 +2394,57 @@ fn folder_items_are_one_row_that_act_on_their_folder() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A bundle kept in one file is an item too: the app's label, the path it says to open and its rows; rename keeps the ending.
+#[test]
+fn a_file_can_be_an_item() {
+    use pebbles_widgets::{FileRow, FolderItem};
+    let (dir, tree, ex) = fs_explorer("file-items");
+    std::fs::create_dir_all(dir.join("pages")).unwrap();
+    std::fs::write(dir.join("pages/Home.item"), "v").unwrap();
+    std::fs::write(dir.join("pages/notes.txt"), "n").unwrap();
+    assert!(ex.open_folder(&dir));
+    ex.set_folder_items(|p| {
+        let n = p.file_name()?.to_str()?.strip_suffix(".item")?;
+        Some(FolderItem::new(n, p.join(format!("{n}.view"))))
+    });
+    ex.set_expandable_files(|p| p.extension().is_some_and(|e| e == "view"), |_| {});
+    let opened = std::rc::Rc::new(RefCell::new(Vec::new()));
+    let o = opened.clone();
+    ex.on_open(move |e, _| o.borrow_mut().push(e.path.clone().unwrap()));
+    ex.toggle_folder(id_of(tree, "pages"));
+    let (home, view) = (id_of(tree, "pages/Home.item"), dir.join("pages/Home.item/Home.view"));
+    assert_eq!(ex.row_files(), vec![view.clone()], "its rows are asked for; a plain file's aren't");
+    ex.toggle_folder(home);
+    assert_eq!(ex.expanded_files(), vec![view.clone()]);
+    ex.set_file_rows(&view, Some(vec![FileRow::new("state:S", "State1").detail("String")]));
+    FS_EX.with(|c| *c.borrow_mut() = Some(ex));
+    let mut ui = Ui::new();
+    pebbles_widgets::Theme::tailwind().make_current();
+    let mut env = TextEnv::new();
+    let win = Size::new(400.0, 300.0);
+    ui.mount_root(View::new(palette::WHITE, component(fs_root_widget)).into_widget());
+    ui.layout(&mut env, win);
+    frame(&mut ui, &mut env, win);
+    let rt = ui.render_tree();
+    let texts: Vec<String> = rt
+        .find_all::<pebbles_render::RenderParagraph>()
+        .into_iter()
+        .filter_map(|id| {
+            rt.object_ref(id).downcast_ref::<pebbles_render::RenderParagraph>().map(|p| p.text.clone())
+        })
+        .collect();
+    for want in ["Home", "State1", "notes.txt"] {
+        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
+    }
+    ex.open_entry(home, pebbles_widgets::OpenMode::Open);
+    assert_eq!(opened.borrow().as_slice(), std::slice::from_ref(&view));
+    assert_eq!(ex.reveal_path(&view), Some(home));
+    ex.rename_selected()();
+    ex.commit_rename(home, "Start").unwrap();
+    assert!(dir.join("pages/Start.item").is_file());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 // ---------------------------------------------------------------------------
 // Virtual rows: a big tree costs a viewport, not the tree
 // ---------------------------------------------------------------------------
