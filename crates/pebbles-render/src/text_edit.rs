@@ -33,7 +33,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use kurbo::Rect;
+use kurbo::{Rect, Vec2};
 
 use crate::text::layout::LayoutParams;
 use crate::text::style::TextStyleSpec;
@@ -325,7 +325,8 @@ fn pure_word_right(s: &str, mut i: usize) -> usize {
 // ---------------------------------------------------------------------------
 
 enum Published {
-    Text(Rc<TextLayout>),
+    /// The layout, and how far it is scrolled to the left (a one-line field whose text is wider than the field).
+    Text(Rc<TextLayout>, f64),
     Lines(Rc<LineTable>),
 }
 
@@ -335,8 +336,13 @@ thread_local! {
 
 /// Publish a whole-content `layout` for `id` (single-line fields, selectable paragraphs).
 pub fn store(id: u64, layout: Rc<TextLayout>) {
+    store_scrolled(id, layout, 0.0);
+}
+
+/// [`store`], drawn `scroll` px to the left: points and caret places stay those of the field's own box.
+pub(crate) fn store_scrolled(id: u64, layout: Rc<TextLayout>, scroll: f64) {
     LAYOUTS.with(|m| {
-        m.borrow_mut().insert(id, Published::Text(layout));
+        m.borrow_mut().insert(id, Published::Text(layout, scroll));
     });
 }
 
@@ -423,7 +429,7 @@ pub fn ime_caret_census() -> usize {
 pub fn get(id: u64) -> Option<Rc<TextLayout>> {
     LAYOUTS.with(|r| {
         r.borrow().get(&id).and_then(|p| match p {
-            Published::Text(l) => Some(l.clone()),
+            Published::Text(l, _) => Some(l.clone()),
             Published::Lines(_) => None,
         })
     })
@@ -435,7 +441,7 @@ pub fn get_lines(id: u64) -> Option<Rc<LineTable>> {
     LAYOUTS.with(|r| {
         r.borrow().get(&id).and_then(|p| match p {
             Published::Lines(t) => Some(t.clone()),
-            Published::Text(_) => None,
+            Published::Text(..) => None,
         })
     })
 }
@@ -448,14 +454,22 @@ pub fn len() -> usize {
 /// Caret rect (local space of the publishing object) of `byte`, Downstream affinity, 1 px wide.
 /// Out-of-range bytes clamp to the end of the text.
 pub fn caret_rect(id: u64, byte: usize) -> Option<Rect> {
-    with_text(id, |l| l.caret_rect(byte, Affinity::Downstream, 1.0))
+    let scroll = scroll_of(id);
+    with_text(id, |l| l.caret_rect(byte, Affinity::Downstream, 1.0) - Vec2::new(scroll, 0.0))
         .or_else(|| with_lines(id, |t| t.caret_rect(byte, 1.0)))
+}
+
+fn scroll_of(id: u64) -> f64 {
+    LAYOUTS.with(|m| match m.borrow().get(&id) {
+        Some(Published::Text(_, scroll)) => *scroll,
+        _ => 0.0,
+    })
 }
 
 fn with_text<R>(id: u64, f: impl FnOnce(&TextLayout) -> R) -> Option<R> {
     LAYOUTS.with(|m| {
         m.borrow().get(&id).and_then(|p| match p {
-            Published::Text(l) => Some(f(l)),
+            Published::Text(l, _) => Some(f(l)),
             Published::Lines(_) => None,
         })
     })
@@ -465,7 +479,7 @@ fn with_lines<R>(id: u64, f: impl FnOnce(&LineTable) -> R) -> Option<R> {
     LAYOUTS.with(|m| {
         m.borrow().get(&id).and_then(|p| match p {
             Published::Lines(t) => Some(f(t)),
-            Published::Text(_) => None,
+            Published::Text(..) => None,
         })
     })
 }
@@ -700,11 +714,13 @@ pub fn line_down(id: u64, a: usize, f: usize, extend: bool) -> Option<(usize, us
 
 /// Map a point (in the text's local space) to a caret byte offset.
 pub fn hit(id: u64, x: f64, y: f64) -> Option<usize> {
-    with_text(id, |l| l.hit(x as f32, y as f32).0).or_else(|| with_lines(id, |t| lines_hit(t, x, y)))
+    let at = x + scroll_of(id);
+    with_text(id, |l| l.hit(at as f32, y as f32).0).or_else(|| with_lines(id, |t| lines_hit(t, x, y)))
 }
 /// The word (anchor, focus) under a point — for double-click select.
 pub fn word_at(id: u64, x: f64, y: f64) -> Option<(usize, usize)> {
-    with_text(id, |l| l.word_at(x as f32, y as f32)).or_else(|| {
+    let at = x + scroll_of(id);
+    with_text(id, |l| l.word_at(at as f32, y as f32)).or_else(|| {
         with_lines(id, |t| {
             if t.lines.is_empty() {
                 return (0, 0);
@@ -724,7 +740,8 @@ pub fn word_at(id: u64, x: f64, y: f64) -> Option<(usize, usize)> {
 }
 /// Extend the current selection's focus to a point — for drag-select.
 pub fn extend_to(id: u64, a: usize, _f: usize, x: f64, y: f64) -> Option<(usize, usize)> {
-    with_text(id, |l| (a, l.hit(x as f32, y as f32).0))
+    let at = x + scroll_of(id);
+    with_text(id, |l| (a, l.hit(at as f32, y as f32).0))
         .or_else(|| with_lines(id, |t| (a, lines_hit(t, x, y))))
 }
 

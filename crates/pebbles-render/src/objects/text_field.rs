@@ -7,9 +7,9 @@
 
 use std::rc::Rc;
 
-use kurbo::{Affine, Rect};
+use kurbo::{Affine, Rect, Vec2};
 use pebbles_foundation::{Axis, Color, Offset, Size};
-use peniko::Fill;
+use peniko::{Fill, Mix};
 
 use crate::constraints::BoxConstraints;
 use crate::object::RenderObject;
@@ -112,6 +112,11 @@ pub struct RenderTextField {
     /// focus flip re-layouts with the SAME key and keeps the table untouched.
     table_key: Option<u64>,
     line_px: f64,
+    /// A one-line field whose text is wider than the field: how far the text lies to the left, so that the caret is in
+    /// view while it is typed in (0 otherwise, as in a browser).
+    scroll: f64,
+    /// Whether the one-line text is wider than the field, so that it is cut at the field's edges.
+    wider: bool,
 }
 
 impl RenderTextField {
@@ -133,7 +138,27 @@ impl RenderTextField {
             table: None,
             table_key: None,
             line_px: 0.0,
+            scroll: 0.0,
+            wider: false,
         }
+    }
+
+    /// How far a one-line text wider than the field is scrolled to the left.
+    pub fn scroll_offset(&self) -> f64 {
+        self.scroll
+    }
+
+    /// Keep the caret of a one-line text in a field `width` wide in view.
+    fn scroll_to_caret(&mut self, layout: &TextLayout, caret: usize, width: f64) {
+        let full = f64::from(layout.width()) + self.style.caret_width;
+        self.wider = !self.multiline && f64::from(layout.width()) > width + 0.5;
+        if !self.wider || !self.focused {
+            self.scroll = 0.0;
+            return;
+        }
+        let x = layout.caret_rect(caret, Affinity::Downstream, 1.5).x0;
+        let scroll = self.scroll.clamp(0.0, (full - width).max(0.0));
+        self.scroll = scroll.min(x).max(x + self.style.caret_width - width);
     }
 
     /// The caret line at `bb` (field space), 1 px inside the line box.
@@ -241,7 +266,9 @@ impl RenderTextField {
         let (caret, _, _) = self.composed_meta();
         let local = match (&self.table, &self.cached) {
             (Some(table), _) => table.caret_rect(caret, 1.5),
-            (None, Some(layout)) => layout.caret_rect(caret, Affinity::Downstream, 1.5),
+            (None, Some(layout)) => {
+                layout.caret_rect(caret, Affinity::Downstream, 1.5) - Vec2::new(self.scroll, 0.0)
+            }
             (None, None) => return,
         };
         crate::text_edit::set_ime_caret(self.field_id, local + offset);
@@ -316,10 +343,13 @@ impl RenderObject for RenderTextField {
             (true, false) => constraints.max_width,
             (false, _) => own,
         };
+        let width = constraints.constrain(Size::new(width, height)).width;
+        let caret = if self.text.is_empty() && self.preedit.is_empty() { 0 } else { composed.caret };
+        self.scroll_to_caret(&layout, caret, width);
         // Publish for hit-testing / motion — but only real (unobscured) text, and not
         // while composing (the published layout would include the transient preedit).
         if self.obscure.is_none() && self.preedit.is_empty() && !self.text.is_empty() {
-            crate::text_edit::store(self.field_id, layout.clone());
+            crate::text_edit::store_scrolled(self.field_id, layout.clone(), self.scroll);
         } else {
             crate::text_edit::clear(self.field_id);
         }
@@ -369,6 +399,15 @@ impl RenderObject for RenderTextField {
             return;
         }
         let Some(layout) = &self.cached else { return };
+        // Nothing of a text wider than the field is drawn outside it (above and below the line its letters may reach out).
+        let cut = self.wider.then(|| {
+            let (size, out) = (cx.size(), self.line_px);
+            Rect::new(offset.x, offset.y - out, offset.x + size.width, offset.y + size.height + out)
+        });
+        if let Some(r) = &cut {
+            cx.scene.push_layer(Fill::NonZero, Mix::Normal, 1.0, Affine::IDENTITY, r);
+        }
+        let offset = Offset::new(offset.x - self.scroll, offset.y);
         let composed = self.composed();
         let composing = composed.preedit.is_some();
         let visible = cx.visible();
@@ -415,6 +454,9 @@ impl RenderObject for RenderTextField {
             let f = if has_text || composing { composed.caret } else { 0 };
             let bb = layout.caret_rect(f, Affinity::Downstream, 1.5);
             self.paint_caret(cx, offset, bb);
+        }
+        if cut.is_some() {
+            cx.scene.pop_layer();
         }
     }
 

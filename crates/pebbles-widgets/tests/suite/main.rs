@@ -33,6 +33,7 @@ mod engine;
 mod error_boundary;
 mod fidelity;
 mod field_lazy;
+mod field_scroll;
 mod file_drop;
 mod file_explorer;
 mod flutter_catalogue;

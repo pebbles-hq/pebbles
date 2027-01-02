@@ -233,12 +233,24 @@ impl<'s> Merged<'s> {
         if self.overline {
             attrs = attrs.overline();
         }
-        if !self.features.is_empty() {
-            let features = self
+        // CSS Text: spaced letters form no ligatures (an "fi" would hold one space too few), unless asked for by name.
+        let spaced = ls != 0.0 && size != 0.0;
+        if spaced || !self.features.is_empty() {
+            let mut features: Vec<_> = self
                 .features
                 .iter()
                 .map(|f| cosmic_text::Feature { tag: cosmic_text::FeatureTag::new(&f.tag), value: f.value })
                 .collect();
+            if spaced {
+                for tag in [
+                    cosmic_text::FeatureTag::STANDARD_LIGATURES,
+                    cosmic_text::FeatureTag::CONTEXTUAL_LIGATURES,
+                ] {
+                    if !features.iter().any(|f| f.tag == tag) {
+                        features.push(cosmic_text::Feature { tag, value: 0 });
+                    }
+                }
+            }
             attrs = attrs.font_features(cosmic_text::FontFeatures { features });
         }
         attrs
@@ -405,6 +417,26 @@ mod tests {
 
     fn span(range: Range<usize>) -> SpanSpec {
         SpanSpec::from(&TextSpanStyle::new(range))
+    }
+
+    /// CSS Text: letters that are spaced form no ligatures ("fi" in "confirmation" would hold one space too few).
+    #[test]
+    fn spaced_letters_form_no_ligatures() {
+        let mut f = fonts();
+        let off = |s: &TextStyleSpec, f: &mut _| {
+            let list = attrs_list_for(0..2, "fi", s, &[], f);
+            let d = list.defaults();
+            d.font_features.features.iter().map(|x| (x.tag, x.value)).collect::<Vec<_>>()
+        };
+        let (liga, clig) =
+            (cosmic_text::FeatureTag::STANDARD_LIGATURES, cosmic_text::FeatureTag::CONTEXTUAL_LIGATURES);
+        let mut s = spec(20.0);
+        assert!(off(&s, &mut f).is_empty());
+        s.letter_spacing = 0.5;
+        assert_eq!(off(&s, &mut f), vec![(liga, 0), (clig, 0)]);
+        // Asked for by name they stay.
+        s.features = vec![crate::objects::FontFeature { tag: *b"liga", value: 1 }];
+        assert_eq!(off(&s, &mut f), vec![(liga, 1), (clig, 0)]);
     }
 
     #[test]
