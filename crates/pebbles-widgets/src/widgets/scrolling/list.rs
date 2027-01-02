@@ -514,7 +514,7 @@ impl ListView {
     }
     /// Identify each item by a key: an item keeps its element (state, memoised subtree) when
     /// the window scrolls or rows are inserted/removed above it, instead of being matched
-    /// by slot — what makes scrolling and folding cost only the rows that really change.
+    /// by its index (the default) — what makes folding cost only the rows that really change.
     pub fn item_key<K: Into<pebbles_core::Key>>(mut self, f: impl Fn(usize) -> K + 'static) -> Self {
         self.item_key = Some(Rc::new(move |i| f(i).into()));
         self
@@ -787,10 +787,12 @@ fn render_list(p: &Props) -> ListViewport {
                 }
             }
         };
-        let placed = match &p.item_key {
-            Some(key) => placed.key(key(i)),
-            None => placed,
-        };
+        // Without a key of the caller's the index is the key (as Flutter's slivers keep their children by index): an item that
+        // stays in the window keeps its element, and a scroll step builds only the items that come into view.
+        let placed = placed.key(match &p.item_key {
+            Some(key) => key(i),
+            None => pebbles_core::Key::Int(i as u64),
+        });
         items.push(placed.into_widget());
         if let Some((se, sep_builder)) = &p.separator
             && i + 1 < p.count
@@ -809,7 +811,8 @@ fn render_list(p: &Props) -> ListViewport {
                     Positioned::new(sep_widget).left(sep_at).top(pad.top).bottom(pad.bottom).width(*se)
                 }
             };
-            items.push(placed_sep.into_widget());
+            // Apart from every index an item may have as its key.
+            items.push(placed_sep.key(pebbles_core::Key::Int(u64::MAX - i as u64)).into_widget());
         }
     }
 
@@ -1117,7 +1120,13 @@ fn render_grid(p: &GridProps) -> ListViewport {
                 .spacing(gap)
                 .cross_axis_alignment(pebbles_foundation::CrossAxisAlignment::Stretch);
             items.push(
-                Positioned::new(line).top(top).left(pad.left).right(pad.right).height(row_h).into_widget(),
+                Positioned::new(line)
+                    .top(top)
+                    .left(pad.left)
+                    .right(pad.right)
+                    .height(row_h)
+                    .key(pebbles_core::Key::Int(r as u64))
+                    .into_widget(),
             );
         }
     }
@@ -1140,7 +1149,8 @@ fn render_grid(p: &GridProps) -> ListViewport {
                 .top(top)
                 .left(col as f64 * cell_stride + pad.left)
                 .width(cs as f64 * cell_w + (cs as f64 - 1.0) * gap)
-                .height(height);
+                .height(height)
+                .key(pebbles_core::Key::Int(i as u64));
             items.push(placed.into_widget());
         }
     }
